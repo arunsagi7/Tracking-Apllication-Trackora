@@ -1,0 +1,181 @@
+import uuid
+from datetime import date, datetime
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, Field, StringConstraints
+
+from app.models.enums import ActivityState
+from app.schemas.common import InputModel, ORMModel
+
+MAX_BATCH = 500
+
+
+class PolicyResponse(ORMModel):
+    version: str
+    title: str
+    summary: str
+    collected: list[str]
+    not_collected: list[str]
+    purposes: list[str]
+    screen_sharing: list[str] = []
+    # Policy v4 (organizations that authorized admin-direct live monitoring); empty for v3.
+    audit_and_retention: list[str] = []
+    employee_rights: list[str] = []
+    sensitive_information: list[str] = []
+    direct_monitoring: bool = False
+    direct_monitoring_effective_at: datetime | None = None
+    accepted: bool
+    accepted_at: datetime | None
+
+
+class AcceptPolicyRequest(InputModel):
+    version: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+
+
+class TrackingStatus(ORMModel):
+    """The server's answer to "may the desktop app record right now?"."""
+
+    allowed: bool
+    reason: Literal["OK", "NO_EMPLOYEE_PROFILE", "EMPLOYEE_INACTIVE", "POLICY_NOT_ACCEPTED", "NOT_CLOCKED_IN", "ON_BREAK"]
+    policy_version: str
+    policy_accepted: bool
+    work_session_id: uuid.UUID | None
+    server_time: datetime
+
+
+class AppUsageIn(InputModel):
+    client_event_id: uuid.UUID
+    app_name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    process_id: Annotated[int, Field(ge=0, le=4294967295)]
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
+
+
+class StateIn(InputModel):
+    client_event_id: uuid.UUID
+    state: ActivityState
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
+
+
+class UploadRequest(InputModel):
+    """Only the work session id is sent. Employee and organization come from the access token."""
+
+    work_session_id: uuid.UUID
+    app_events: list[AppUsageIn] = Field(default_factory=list, max_length=MAX_BATCH)
+    state_events: list[StateIn] = Field(default_factory=list, max_length=MAX_BATCH)
+
+
+class RejectedEvent(ORMModel):
+    client_event_id: uuid.UUID
+    reason: str
+
+
+class UploadResult(ORMModel):
+    accepted: int
+    duplicates: int
+    rejected: int
+    rejected_events: list[RejectedEvent]
+
+
+class TimelineItem(ORMModel):
+    kind: Literal["APP", "STATE"]
+    started_at: datetime
+    ended_at: datetime
+    duration_seconds: int
+    app_name: str | None = None
+    process_id: int | None = None
+    state: ActivityState | None = None
+
+
+class Timeline(ORMModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    date: date
+    timezone: str
+    items: list[TimelineItem]
+
+
+class AppUsageRow(ORMModel):
+    app_name: str
+    total_seconds: int
+    employees: int
+
+
+class AppUsageSummary(ORMModel):
+    date_from: date
+    date_to: date
+    total_seconds: int
+    apps: list[AppUsageRow]
+
+
+class IdleRow(ORMModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    employee_name: str
+    department_name: str | None
+    idle_seconds: int
+    active_seconds: int
+    idle_periods: int
+
+
+class IdleSummary(ORMModel):
+    date_from: date
+    date_to: date
+    total_idle_seconds: int
+    total_active_seconds: int
+    employees: list[IdleRow]
+
+
+class ReportApp(ORMModel):
+    app_name: str
+    seconds: int
+
+
+class ReportRow(ORMModel):
+    employee_id: uuid.UUID
+    employee_code: str
+    employee_name: str
+    department_name: str | None
+    date: date
+    total_usage_seconds: int
+    idle_seconds: int
+    active_seconds: int
+    apps: list[ReportApp]
+
+
+class ActivityReport(ORMModel):
+    date_from: date
+    date_to: date
+    timezone: str
+    rows: list[ReportRow]
+
+
+# ---- Application icons (sent once per application by the desktop app) ---------------------------
+MAX_ICONS_PER_REQUEST = 20
+MAX_ICON_BYTES = 24 * 1024
+
+
+class AppIconIn(InputModel):
+    app_name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    display_name: Annotated[str, StringConstraints(max_length=120)] | None = None
+    png_base64: Annotated[str, StringConstraints(min_length=1, max_length=64 * 1024)]
+
+
+class AppIconUpload(InputModel):
+    icons: list[AppIconIn] = Field(min_length=1, max_length=MAX_ICONS_PER_REQUEST)
+
+
+class RejectedIcon(ORMModel):
+    app_name: str
+    reason: str
+
+
+class AppIconResult(ORMModel):
+    stored: int
+    already_known: int
+    rejected: list[RejectedIcon]
+
+
+class KnownAppIcons(ORMModel):
+    app_names: list[str]

@@ -1,0 +1,92 @@
+import uuid
+from typing import Annotated
+
+from pydantic import EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
+
+from app.core.password_policy import check_password
+from app.schemas.common import InputModel, ORMModel
+from app.schemas.organization import OrganizationResponse, Slug
+from app.schemas.user import UserResponse
+
+
+class RegisterRequest(InputModel):
+    """Public sign-up: creates a NEW organization and its first ADMIN. Nothing else.
+
+    ``extra="forbid"`` means a request that tries to send ``role`` or ``organization_id`` is
+    rejected with 422 instead of being silently honoured.
+    """
+
+    organization_name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    organization_slug: Slug
+    email: EmailStr
+    password: SecretStr
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, value: str) -> str:
+        return value.lower()
+
+    @model_validator(mode="after")
+    def _password_is_strong(self) -> "RegisterRequest":
+        check_password(self.password.get_secret_value(), self.email)
+        return self
+
+
+class RegisterResponse(ORMModel):
+    user: UserResponse
+    organization: OrganizationResponse
+
+
+class LoginRequest(InputModel):
+    email: EmailStr
+    # max_length stops a huge "password" from being used to tie up the Argon2 hasher
+    password: Annotated[SecretStr, Field(max_length=128)]
+    organization_slug: Slug
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class TokenResponse(ORMModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int  # seconds until the access token expires
+    refresh_token: str  # keep secret; exchange at POST /auth/refresh for a new pair
+    refresh_expires_in: int  # seconds until the refresh token expires
+
+
+class RefreshRequest(InputModel):
+    refresh_token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
+
+
+class LogoutRequest(InputModel):
+    """Optional body: send the refresh token too so the whole session is ended."""
+
+    refresh_token: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+
+class ChangePasswordRequest(InputModel):
+    current_password: Annotated[SecretStr, Field(max_length=128)]
+    new_password: Annotated[SecretStr, Field(max_length=128)]
+
+
+class SetPasswordRequest(InputModel):
+    new_password: Annotated[SecretStr, Field(max_length=128)]
+
+
+class OrganizationSummary(ORMModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+
+
+class MeResponse(UserResponse):
+    organization: OrganizationSummary
+    employee_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+
+
+class MessageResponse(ORMModel):
+    message: str

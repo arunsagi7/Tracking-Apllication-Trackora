@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Local page hosted by the Trackora desktop app (WebView2). It can reach only LiveKit (wss/https). -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; connect-src wss: https:; media-src blob: mediastream:; style-src 'unsafe-inline'; img-src 'self' data:">
+<title>Trackora screen sharing</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0F1F3D; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; background: #0F1F3D; display: block; }
+</style>
+</head>
+<body>
+<video id="preview" autoplay muted playsinline></video>
+<script src="livekit-client.umd.js"></script>
+<script src="screenshare.js"></script>
+</body>
+</html>

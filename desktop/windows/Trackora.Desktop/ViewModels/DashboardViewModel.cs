@@ -1,0 +1,295 @@
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using System.Windows.Threading;
+using Trackora.Core.Abstractions;
+using Trackora.Core.Models;
+using Trackora.Core.Rules;
+using Trackora.Core.Session;
+using Trackora.Desktop.Mvvm;
+
+namespace Trackora.Desktop.ViewModels
+{
+    public sealed class DashboardViewModel : ObservableObject, IDisposable
+    {
+        private static readonly TimeSpan ResyncEvery = TimeSpan.FromSeconds(60);
+
+        private readonly IEmployeeProfileService _profiles;
+        private readonly ISessionStatusService _statusService;
+        private readonly IAttendanceService _attendance;
+        private readonly IStartupRegistration _startup;
+        private readonly ISessionState _session;
+        private readonly Func<Task> _logout;
+        private readonly Uri? _policyUri;
+        private readonly DispatcherTimer _tick;
+        private DateTime _lastSync = DateTime.MinValue;
+        private bool _syncing;
+
+        private string _employeeName = "—", _employeeCode = "—", _department = "—", _designation = "";
+        private string _attendanceText = "Not recorded yet", _stateText = "Not clocked in";
+        private string _work = "00:00:00", _break = "00:00:00", _session1 = "00:00:00";
+        private string _clockInText = "—";
+        private string _organization = "—", _today = "—", _stateKind = "idle";
+        private bool _isTracking, _isBusy;
+        private string? _error, _info;
+        private bool _startWithWindows;
+
+        public DashboardViewModel(IEmployeeProfileService profiles, ISessionStatusService statusService,
+            IAttendanceService attendance, IStartupRegistration startup, ISessionState session, Uri? policyUri,
+            Func<Task> logout)
+        {
+            _profiles = profiles; _statusService = statusService; _attendance = attendance;
+            _startup = startup; _session = session; _policyUri = policyUri; _logout = logout;
+            try { _startWithWindows = _startup.IsEnabled; } catch (Exception) { _startWithWindows = false; }
+
+            ClockInCommand = new AsyncCommand(() => RunAsync(AttendanceAction.ClockIn), () => Can(AttendanceAction.ClockIn), OnError);
+            ClockOutCommand = new AsyncCommand(() => RunAsync(AttendanceAction.ClockOut), () => Can(AttendanceAction.ClockOut), OnError);
+            BreakStartCommand = new AsyncCommand(() => RunAsync(AttendanceAction.BreakStart), () => Can(AttendanceAction.BreakStart), OnError);
+            BreakEndCommand = new AsyncCommand(() => RunAsync(AttendanceAction.BreakEnd), () => Can(AttendanceAction.BreakEnd), OnError);
+            RefreshCommand = new AsyncCommand(() => SyncAsync(showErrors: true), () => !_isBusy, OnError);
+            LogoutCommand = new AsyncCommand(() => _logout(), null, OnError);
+            OpenPolicyCommand = new RelayCommand(OpenPolicy);
+
+            _tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _tick.Tick += (_, _) => OnTick();
+        }
+
+        public AsyncCommand ClockInCommand { get; }
+        public AsyncCommand ClockOutCommand { get; }
+        public AsyncCommand BreakStartCommand { get; }
+        public AsyncCommand BreakEndCommand { get; }
+        public AsyncCommand RefreshCommand { get; }
+        public AsyncCommand LogoutCommand { get; }
+        public RelayCommand OpenPolicyCommand { get; }
+
+        /// <summary>The tracking indicator and monitoring information screen (set by MainViewModel).</summary>
+        public ActivityMonitorViewModel? Monitor { get; set; }
+
+        /// <summary>Raised on the UI thread whenever the server-reported status changes (tray listens).</summary>
+        public event EventHandler? StatusChanged;
+
+        public string EmployeeName { get => _employeeName; private set => Set(ref _employeeName, value); }
+        public string EmployeeCode { get => _employeeCode; private set => Set(ref _employeeCode, value); }
+        public string Department { get => _department; private set => Set(ref _department, value); }
+        public string Designation { get => _designation; private set => Set(ref _designation, value); }
+        public string AttendanceText { get => _attendanceText; private set => Set(ref _attendanceText, value); }
+        public string StateText { get => _stateText; private set => Set(ref _stateText, value); }
+        public string WorkDuration { get => _work; private set => Set(ref _work, value); }
+        public string BreakDuration { get => _break; private set => Set(ref _break, value); }
+        public string SessionDuration { get => _session1; private set => Set(ref _session1, value); }
+        public string Organization { get => _organization; private set => Set(ref _organization, value); }
+        public string TodayText { get => _today; private set => Set(ref _today, value); }
+        /// <summary>working / break / idle: drives the status colour (green / orange / blue).</summary>
+        public string StateKind { get => _stateKind; private set => Set(ref _stateKind, value); }
+        public string ClockInText { get => _clockInText; private set => Set(ref _clockInText, value); }
+
+        public bool IsTracking
+        {
+            get => _isTracking;
+            private set { if (Set(ref _isTracking, value)) OnPropertyChanged(nameof(NotTracking)); }
+        }
+        public bool NotTracking => !_isTracking;
+        public bool IsBusy { get => _isBusy; private set => Set(ref _isBusy, value); }
+
+        public string? Error { get => _error; private set { if (Set(ref _error, value)) OnPropertyChanged(nameof(HasError)); } }
+        public bool HasError => !string.IsNullOrEmpty(_error);
+        public string? Info { get => _info; private set { if (Set(ref _info, value)) OnPropertyChanged(nameof(HasInfo)); } }
+        public bool HasInfo => !string.IsNullOrEmpty(_info);
+
+        public bool StartWithWindows
+        {
+            get => _startWithWindows;
+            set
+            {
+                if (_startWithWindows == value) return;
+                try
+                {
+                    _startup.SetEnabled(value);
+                    _startWithWindows = value;
+                    Info = value ? "Trackora will start in the tray when you sign in to Windows. It never clocks you in by itself."
+                                 : "Trackora will no longer start with Windows.";
+                }
+                catch (Exception)
+                {
+                    Error = "Could not change the Windows startup setting.";
+                }
+                OnPropertyChanged();
+            }
+        }
+
+        public string TrackingBanner =>
+            "Work session active. While you work, Trackora records which application is in the foreground " +
+            "and whether you are active or idle. It never records keystrokes, screenshots, window titles, " +
+            "websites, passwords or clipboard contents, and it records nothing on breaks or after you clock out.";
+
+        public string TrayText => ActionGuard.IsTrackingActive(_session.Status)
+            ? $"Trackora – {StatusText.StateLabel(_session.Status!.State)} (work session active)"
+            : "Trackora – no active work session";
+
+        public bool IsWorkSessionActive => ActionGuard.IsTrackingActive(_session.Status);
+
+        public async Task StartAsync()
+        {
+            _tick.Start();
+            await SyncAsync(showErrors: true);
+        }
+
+        public void Dispose() => _tick.Stop();
+
+        private bool Can(AttendanceAction a) => !_isBusy && ActionGuard.CanExecute(_session.Status, a);
+
+        private async Task SyncAsync(bool showErrors)
+        {
+            if (_syncing) return;
+            _syncing = true;
+            IsBusy = true;
+            RaiseCommands();
+            try
+            {
+                if (_session.Profile is null) await _profiles.GetMyProfileAsync();
+                await _statusService.GetMyStatusAsync();
+                _lastSync = DateTime.UtcNow;
+                if (showErrors) Error = null;
+            }
+            catch (ApiException ex) when (ex.Kind == ApiErrorKind.SessionExpired)
+            {
+                throw; // MainViewModel returns to the sign-in screen
+            }
+            catch (ApiException ex)
+            {
+                if (showErrors) Error = ex.Message;
+            }
+            finally
+            {
+                _syncing = false;
+                IsBusy = false;
+                Render();
+            }
+        }
+
+        private async Task RunAsync(AttendanceAction action)
+        {
+            Error = null; Info = null;
+            IsBusy = true;
+            RaiseCommands();
+            try
+            {
+                await _attendance.ExecuteAsync(action);
+                _lastSync = DateTime.UtcNow;
+            }
+            catch (ApiException ex) when (ex.Kind == ApiErrorKind.Conflict)
+            {
+                // The screen was stale. Show the server's reason and re-sync from the source of truth.
+                Error = ex.Message;
+                try { await _statusService.GetMyStatusAsync(); } catch (ApiException) { /* keep the error above */ }
+            }
+            catch (ApiException ex) when (ex.Kind == ApiErrorKind.SessionExpired)
+            {
+                throw;
+            }
+            catch (ApiException ex)
+            {
+                Error = ex.Message;
+            }
+            finally
+            {
+                IsBusy = false;
+                Render();
+            }
+        }
+
+        private void OnTick()
+        {
+            if (_session.Status is null) return;
+            UpdateDurations();
+            if (!_isBusy && DateTime.UtcNow - _lastSync > ResyncEvery)
+            {
+                _lastSync = DateTime.UtcNow; // avoid piling up retries while offline
+                RefreshCommand.Execute(null);
+            }
+        }
+
+        private void UpdateDurations()
+        {
+            var (work, brk, session) = LiveDurations.Compute(_session.Status, _session.SinceStatus);
+            WorkDuration = LiveDurations.Format(work);
+            BreakDuration = LiveDurations.Format(brk);
+            SessionDuration = LiveDurations.Format(session);
+        }
+
+        private void Render()
+        {
+            var p = _session.Profile;
+            if (p is not null)
+            {
+                EmployeeName = p.FullName;
+                EmployeeCode = p.EmployeeCode;
+                Department = p.Department?.Name ?? "No department";
+                Designation = p.Designation ?? string.Empty;
+            }
+            Organization = _session.User?.Organization.Name ?? "—";
+            var s = _session.Status;
+            if (s is not null)
+            {
+                TodayText = FormatDate(s.ServerTime, s.Timezone);
+                StateKind = s.State == WorkState.Working ? "working" : s.State == WorkState.OnBreak ? "break" : "idle";
+                StateText = StatusText.StateLabel(s.State);
+                AttendanceText = StatusText.AttendanceLabel(s.AttendanceStatus);
+                ClockInText = s.FirstClockIn is { } t ? FormatLocal(t, s.Timezone) : "—";
+                IsTracking = ActionGuard.IsTrackingActive(s);
+                UpdateDurations();
+            }
+            OnPropertyChanged(nameof(TrayText));
+            OnPropertyChanged(nameof(IsWorkSessionActive));
+            RaiseCommands();
+            StatusChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private static string FormatLocal(DateTimeOffset t, string ianaZone)
+        {
+            try
+            {
+                var zone = TimeZoneInfo.FindSystemTimeZoneById(ianaZone);
+                return TimeZoneInfo.ConvertTime(t, zone).ToString("dd MMM yyyy, hh:mm tt");
+            }
+            catch (Exception) // unknown zone name on this machine: show in the computer's zone
+            {
+                return t.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt");
+            }
+        }
+
+        private static string FormatDate(DateTimeOffset t, string ianaZone)
+        {
+            try { return TimeZoneInfo.ConvertTime(t, TimeZoneInfo.FindSystemTimeZoneById(ianaZone)).ToString("dddd, dd MMM yyyy"); }
+            catch (Exception) { return t.ToLocalTime().ToString("dddd, dd MMM yyyy"); }
+        }
+
+        private void RaiseCommands()
+        {
+            ClockInCommand.RaiseCanExecuteChanged();
+            ClockOutCommand.RaiseCanExecuteChanged();
+            BreakStartCommand.RaiseCanExecuteChanged();
+            BreakEndCommand.RaiseCanExecuteChanged();
+            RefreshCommand.RaiseCanExecuteChanged();
+        }
+
+        private void OnError(Exception ex)
+        {
+            // SessionExpired is rethrown by the handlers above and handled by MainViewModel through ISessionEvents.
+            if (ex is ApiException { Kind: ApiErrorKind.SessionExpired }) return;
+            Error = "Something went wrong. Please try again.";
+        }
+
+        private void OpenPolicy()
+        {
+            if (_policyUri is null)
+            {
+                Info = "Your organization has not published a monitoring policy link for this app. " +
+                       "Use \"Monitoring information\" to see exactly what Trackora records. Ask your administrator for the policy document.";
+                return;
+            }
+            try { Process.Start(new ProcessStartInfo(_policyUri.ToString()) { UseShellExecute = true }); }
+            catch (Exception) { Error = "Could not open the monitoring policy."; }
+        }
+    }
+}

@@ -1,0 +1,172 @@
+/* Animations for the layered workforce tower (ProductivityTower.tsx). All motion is switched off by
+   .pt-still (user toggle) and by prefers-reduced-motion. */
+
+/* A layer falls under gravity (accelerating), lands at 62 %, squashes a little, bounces once and settles. */
+.pt-scene .pt-drop {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: pt-drop 1150ms both;
+}
+@keyframes pt-drop {
+  0% { transform: translateY(-320px); opacity: 0; animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  12% { opacity: 1; }
+  62% { transform: translateY(0) scale(1, 1); animation-timing-function: ease-out; }
+  70% { transform: translateY(0) scale(1.012, 0.965); animation-timing-function: ease-out; }
+  80% { transform: translateY(-9px) scale(0.996, 1.01); animation-timing-function: ease-in; }
+  90% { transform: translateY(0) scale(1.004, 0.99); animation-timing-function: ease-out; }
+  95% { transform: translateY(-2px) scale(1, 1); animation-timing-function: ease-in; }
+  100% { transform: translateY(0) scale(1, 1); opacity: 1; }
+}
+
+/* puff of dust where a layer lands */
+.pt-scene .pt-dust {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: pt-dust 900ms ease-out both;
+}
+@keyframes pt-dust {
+  0% { opacity: 0; transform: scale(0.82); }
+  15% { opacity: 0.9; }
+  100% { opacity: 0; transform: scale(1.32); }
+}
+
+/* the floor shadow fades in as the tower is built */
+.pt-scene .pt-shadow {
+  animation: pt-shadow-in 1600ms ease-out 200ms both;
+}
+@keyframes pt-shadow-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pt-scene .pt-sheen {
+  animation: pt-sheen 9s ease-in-out infinite;
+}
+@keyframes pt-sheen {
+  0% { transform: translateX(-420px); }
+  45%, 100% { transform: translateX(420px); }
+}
+
+.pt-scene .pt-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: pt-line 650ms ease-out both;
+}
+@keyframes pt-line {
+  to { stroke-dashoffset: 0; }
+}
+
+.pt-scene .pt-callout {
+  animation: pt-callout 600ms ease-out both;
+}
+@keyframes pt-callout {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.pt-scene .pt-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pt-dot 2.4s ease-in-out infinite;
+}
+@keyframes pt-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.6); opacity: 0.55; }
+}
+
+/* hover: the layer is lifted a little on a spring and catches more light */
+.pt-scene .pt-lift {
+  transition: transform 420ms cubic-bezier(0.25, 1.6, 0.4, 1), filter 300ms ease;
+}
+.pt-scene .pt-lift.is-active {
+  transform: translateY(-12px);
+  filter: brightness(1.06) saturate(1.05);
+}
+/* dim with colour, not transparency, so the slabs behind never show through */
+.pt-scene .pt-lift.is-dim {
+  filter: saturate(0.35) brightness(1.12);
+}
+.pt-scene .pt-callout-box.is-dim {
+  opacity: 0.45;
+}
+.pt-scene .pt-callout-box {
+  transition: opacity 260ms ease, box-shadow 260ms ease, transform 260ms ease;
+}
+.pt-scene .pt-callout-box.is-active {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -12px rgba(154, 52, 18, 0.55);
+}
+
+.pt-scene .pt-bar {
+  transform-origin: left center;
+  animation: pt-bar 1100ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+@keyframes pt-bar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* ---- life in the little scenes ---- */
+.pt-scene .pt-steam {
+  animation: pt-steam 2.6s ease-out infinite;
+}
+@keyframes pt-steam {
+  0% { opacity: 0; transform: translateY(4px); }
+  30% { opacity: 0.75; }
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+.pt-scene .pt-zzz {
+  animation: pt-zzz 2.8s ease-out infinite;
+}
+@keyframes pt-zzz {
+  0% { opacity: 0; transform: translate(0, 2px); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translate(3px, -6px); }
+}
+.pt-scene .pt-code {
+  animation: pt-code 3.2s steps(6) infinite;
+}
+@keyframes pt-code {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-3px); }
+}
+.pt-scene .pt-barlet {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: pt-barlet 2.8s ease-in-out infinite alternate;
+}
+@keyframes pt-barlet {
+  0% { transform: scaleY(0.55); }
+  100% { transform: scaleY(1); }
+}
+.pt-scene .pt-sway {
+  animation: pt-sway 5s ease-in-out infinite;
+}
+@keyframes pt-sway {
+  0%, 100% { transform: rotate(-2.5deg); }
+  50% { transform: rotate(2.5deg); }
+}
+.pt-scene .pt-hand {
+  animation: pt-hand 6s linear infinite;
+}
+@keyframes pt-hand {
+  to { transform: rotate(360deg); }
+}
+
+.pt-scene.pt-still *,
+.pt-scene.pt-still *::before,
+.pt-scene.pt-still *::after {
+  animation: none !important;
+  stroke-dashoffset: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-scene *,
+  .pt-scene *::before,
+  .pt-scene *::after {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,132 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
+
+from app.api.deps import AuthServiceDep, CurrentUserDep, bearer_scheme
+from app.core.config import get_settings
+from app.core.exceptions import ForbiddenError
+from app.core.security import decode_access_token
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    LoginRequest,
+    LogoutRequest,
+    MeResponse,
+    MessageResponse,
+    RefreshRequest,
+    RegisterRequest,
+    RegisterResponse,
+    TokenResponse,
+)
+from app.schemas.organization import OrganizationResponse
+from app.schemas.user import UserResponse
+from app.services.auth_service import TokenPair
+
+router = APIRouter()
+
+
+def _client_ip(request: Request) -> str:
+    """The address used for per-IP login throttling.
+
+    Default: the socket peer. X-Forwarded-For is only trusted when TRUSTED_PROXY_HOPS says how many proxies
+    are in front of the API, and then only the part those proxies appended (counted from the right).
+    """
+    peer = request.client.host if request.client else "unknown"
+    hops = get_settings().TRUSTED_PROXY_HOPS
+    if hops <= 0:
+        return peer
+    forwarded = [part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+    return forwarded[-hops] if len(forwarded) >= hops else peer
+
+
+def _token_response(pair: TokenPair, response: Response) -> TokenResponse:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return TokenResponse(
+        access_token=pair.access_token,
+        expires_in=pair.expires_in,
+        refresh_token=pair.refresh_token,
+        refresh_expires_in=pair.refresh_expires_in,
+    )
+
+
+@router.post(
+    "/register",
+    response_model=RegisterResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new organization and its first ADMIN",
+)
+def register(data: RegisterRequest, service: AuthServiceDep) -> RegisterResponse:
+    """Public sign-up. Always creates a NEW organization plus one ADMIN user, in one transaction.
+
+    The role cannot be chosen here, and an existing organization cannot be joined.
+    """
+    if not get_settings().ALLOW_PUBLIC_REGISTRATION:
+        raise ForbiddenError("Public sign-up is disabled on this server. Ask an administrator to create your account.")
+    organization, user = service.register(data)
+    return RegisterResponse(
+        user=UserResponse.model_validate(user),
+        organization=OrganizationResponse.model_validate(organization),
+    )
+
+
+@router.post("/login", response_model=TokenResponse, summary="Log in and receive access + refresh tokens")
+def login(data: LoginRequest, request: Request, service: AuthServiceDep, response: Response) -> TokenResponse:
+    """Wrong email, wrong password, unknown organization and disabled accounts all return the
+    same 401, so the response does not reveal which accounts exist. After
+    LOGIN_MAX_ATTEMPTS failures the account is locked for LOGIN_LOCKOUT_MINUTES (429 + Retry-After)."""
+    return _token_response(service.login(data, _client_ip(request)), response)
+
+
+@router.post("/refresh", response_model=TokenResponse, summary="Exchange a refresh token for a new token pair")
+def refresh(data: RefreshRequest, service: AuthServiceDep, response: Response) -> TokenResponse:
+    """Rotating refresh: each refresh token works ONCE. Replaying a used token revokes the whole
+    session (every token from that login), because it may have been stolen."""
+    return _token_response(service.refresh(data.refresh_token), response)
+
+
+@router.get("/me", response_model=MeResponse, summary="Current user's profile")
+def me(user: CurrentUserDep) -> MeResponse:
+    return MeResponse(
+        **UserResponse.model_validate(user).model_dump(),
+        organization=user.organization,  # type: ignore[arg-type]  # validated from the ORM object
+        employee_id=user.employee.id if user.employee else None,
+        department_id=user.employee.department_id if user.employee else None,
+    )
+
+
+@router.post("/logout", response_model=MessageResponse, summary="Log out (revokes the tokens on the server)")
+def logout(
+    user: CurrentUserDep,
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
+    service: AuthServiceDep,
+    data: LogoutRequest | None = None,
+) -> MessageResponse:
+    """Puts the access token on a server-side denylist, so it stops working immediately. Send your
+    `refresh_token` in the body too to end the whole session; otherwise the refresh token stays
+    usable until it expires or is revoked."""
+    service.logout(user, decode_access_token(credentials.credentials), data.refresh_token if data else None)
+    return MessageResponse(message="Logged out. This access token can no longer be used.")
+
+
+@router.post(
+    "/change-password",
+    response_model=TokenResponse,
+    summary="Change your own password (ends all other sessions)",
+)
+def change_password(
+    data: ChangePasswordRequest,
+    request: Request,
+    user: CurrentUserDep,
+    service: AuthServiceDep,
+    response: Response,
+) -> TokenResponse:
+    """Every other session and token of this user stops working; the response contains a fresh
+    pair so the current device stays logged in."""
+    pair = service.change_password(
+        user,
+        data.current_password.get_secret_value(),
+        data.new_password.get_secret_value(),
+        _client_ip(request),
+    )
+    return _token_response(pair, response)

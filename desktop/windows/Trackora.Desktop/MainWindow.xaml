@@ -1,0 +1,18 @@
+<Window x:Class="Trackora.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Trackora.Desktop.ViewModels"
+        xmlns:views="clr-namespace:Trackora.Desktop.Views"
+        Title="Trackora" Width="1000" Height="700" MinWidth="560" MinHeight="600"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource BgBrush}"
+        FontFamily="Segoe UI">
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:LoginViewModel}">
+            <views:LoginView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
+            <views:DashboardView />
+        </DataTemplate>
+    </Window.Resources>
+    <ContentControl Content="{Binding Current}" />
+</Window>

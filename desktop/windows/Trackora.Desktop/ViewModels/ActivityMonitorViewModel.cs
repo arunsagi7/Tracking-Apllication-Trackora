@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Threading;
+using Trackora.Core.Activity;
+using Trackora.Core.Models;
+using Trackora.Core.Session;
+using Trackora.Desktop.Mvvm;
+
+namespace Trackora.Desktop.ViewModels
+{
+    /// <summary>
+    /// What the employee sees about activity tracking: a visible Active / Paused / Stopped indicator,
+    /// the current application, active or idle, and the monitoring information screen with the policy.
+    /// It also drives the periodic work (ticks, server confirmation, uploads).
+    /// </summary>
+    public sealed class ActivityMonitorViewModel : ObservableObject, IDisposable
+    {
+        private static readonly TimeSpan ConfirmEvery = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan FlushEvery = TimeSpan.FromSeconds(30);
+
+        private readonly TrackingCoordinator _coordinator;
+        private readonly ActivityTracker _tracker;
+        private readonly ActivityUploader _uploader;
+        private readonly IActivityQueue _queue;
+        private readonly IActivityApi _api;
+        private readonly ISessionState _session;
+        private readonly Dispatcher _ui;
+        private DispatcherTimer? _timer;
+        private DateTime _lastConfirm = DateTime.MinValue, _lastFlush = DateTime.MinValue;
+        private PolicyInfo? _policy;
+        private bool _infoVisible, _busy;
+        private string? _message;
+
+        public ActivityMonitorViewModel(TrackingCoordinator coordinator, ActivityTracker tracker, ActivityUploader uploader,
+            IActivityQueue queue, IActivityApi api, ISessionState session)
+        {
+            _coordinator = coordinator; _tracker = tracker; _uploader = uploader; _queue = queue; _api = api; _session = session;
+            _ui = Dispatcher.CurrentDispatcher;
+            _coordinator.Changed += (_, _) => OnUi(OnCoordinatorChanged);
+            _tracker.Changed += (_, _) => OnUi(RaiseIndicator);
+            _session.Changed += (_, _) => OnUi(OnSessionChanged);
+            ShowInfoCommand = new AsyncCommand(ShowInfoAsync, null, _ => Message = "Could not load the monitoring information.");
+            HideInfoCommand = new RelayCommand(() => IsInfoVisible = false);
+            AcceptPolicyCommand = new AsyncCommand(AcceptAsync, () => !_busy && _policy is { Accepted: false },
+                _ => Message = "Could not record your acceptance. Please try again.");
+        }
+
+        public RelayCommand HideInfoCommand { get; }
+        public AsyncCommand ShowInfoCommand { get; }
+        public AsyncCommand AcceptPolicyCommand { get; }
+
+        /// <summary>Raised when the indicator changes (the tray listens).</summary>
+        public event EventHandler? StateChanged;
+
+        public TrackingMode Mode => _tracker.Mode;
+        public string ModeKind => _tracker.Mode switch { TrackingMode.Active => "active", TrackingMode.Paused => "paused", _ => "stopped" };
+        public string ModeText => _tracker.Mode switch
+        {
+            TrackingMode.Active => "Tracking Active",
+            TrackingMode.Paused => "Tracking Paused",
+            _ => "Tracking Stopped",
+        };
+        public string Reason => _coordinator.Decision.Reason;
+
+        public string AppText => _tracker.Mode == TrackingMode.Active
+            ? (_tracker.IsIdle ? "No application recorded while idle" : _tracker.CurrentApp ?? "No application in the foreground")
+            : "Not recording";
+        public string StateText => _tracker.Mode == TrackingMode.Active ? (_tracker.IsIdle ? "Idle" : "Active") : "—";
+        public string IdleRuleText =>
+            $"You are shown as idle after {FormatSpan(_tracker.IdleThreshold)} without keyboard or mouse use.";
+
+        public int QueuedCount => _queue.Count;
+        public string UploadText
+        {
+            get
+            {
+                if (_uploader.LastError is not null && _queue.Count > 0)
+                    return $"{_queue.Count} event(s) saved on this PC, waiting to upload (server not reachable).";
+                if (_queue.Count > 0) return $"{_queue.Count} event(s) waiting to upload.";
+                return _uploader.LastSuccess is { } t ? $"All activity uploaded (last {t.ToLocalTime():hh:mm tt})." : "Nothing waiting to upload.";
+            }
+        }
+
+        public bool NeedsPolicy => _session.IsAuthenticated && _coordinator.LastServerStatus is { PolicyAccepted: false };
+        public bool IsInfoVisible { get => _infoVisible; private set => Set(ref _infoVisible, value); }
+        public string? Message { get => _message; private set { if (Set(ref _message, value)) OnPropertyChanged(nameof(HasMessage)); } }
+        public bool HasMessage => !string.IsNullOrEmpty(_message);
+
+        public string PolicyTitle => _policy?.Title ?? "Monitoring information";
+        public string PolicySummary => _policy?.Summary ?? "Loading…";
+        public string PolicyVersion => _policy is null ? "" : $"Policy version {_policy.Version}";
+        public IReadOnlyList<string> Collected => _policy?.Collected ?? Array.Empty<string>();
+        public IReadOnlyList<string> NotCollected => _policy?.NotCollected ?? Array.Empty<string>();
+        public IReadOnlyList<string> Purposes => _policy?.Purposes ?? Array.Empty<string>();
+        public IReadOnlyList<string> ScreenSharing => _policy?.ScreenSharing ?? Array.Empty<string>();
+        public bool HasScreenSharing => ScreenSharing.Count > 0;
+        /// <summary>The live-viewing heading must match the policy: v3 is consent-only, v4 allows authorized direct views.</summary>
+        public string ScreenSharingHeading => _policy is { DirectMonitoring: true }
+            ? "Live screen monitoring by authorized administrators"
+            : "Live screen sharing (only when you approve)";
+        public string DirectMonitoringNotice => _policy is { DirectMonitoring: true, DirectMonitoringEffectiveAt: { } at }
+            ? $"Takes effect on {at.ToLocalTime():dd MMM yyyy, HH:mm}. You are told on screen every time, with the viewer's name and reason, and you can stop it."
+            : _policy is { DirectMonitoring: true } ? "You are told on screen every time, with the viewer's name and reason, and you can stop it." : "";
+        public IReadOnlyList<string> AuditAndRetention => _policy?.AuditAndRetention ?? Array.Empty<string>();
+        public bool HasAuditAndRetention => AuditAndRetention.Count > 0;
+        public IReadOnlyList<string> EmployeeRights => _policy?.EmployeeRights ?? Array.Empty<string>();
+        public bool HasEmployeeRights => EmployeeRights.Count > 0;
+        public IReadOnlyList<string> SensitiveInformation => _policy?.SensitiveInformation ?? Array.Empty<string>();
+        public bool HasSensitiveInformation => SensitiveInformation.Count > 0;
+        public bool PolicyAccepted => _policy?.Accepted ?? false;
+        public bool CanAccept => _policy is { Accepted: false };
+        public string AcceptedText => _policy is { Accepted: true } p
+            ? $"You accepted this policy{(p.AcceptedAt is { } at ? " on " + at.ToLocalTime().ToString("dd MMM yyyy") : "")}."
+            : "You have not accepted this policy yet. Nothing is recorded until you do.";
+
+        public void Start()
+        {
+            if (_timer is not null) return;
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _timer.Tick += (_, _) => OnTimer();
+            _timer.Start();
+            _ = ConfirmAsync();
+        }
+
+        /// <summary>Stops recording and tries once, briefly, to upload what is left (sign-out, exit).</summary>
+        public async Task StopAndFlushAsync()
+        {
+            _tracker.Stop();
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await _coordinator.FlushAsync(force: true, cts.Token);
+            }
+            catch (Exception) { /* stays queued on disk for the next sign-in */ }
+        }
+
+        public void Dispose()
+        {
+            _timer?.Stop();
+            _timer = null;
+        }
+
+        private void OnTimer()
+        {
+            _coordinator.Tick();
+            RaiseIndicator();
+            var now = DateTime.UtcNow;
+            if (now - _lastConfirm > ConfirmEvery) _ = ConfirmAsync();
+            if (_queue.Count > 0 && (now - _lastFlush > FlushEvery || _queue.Count >= 100)) _ = FlushAsync();
+        }
+
+        private void OnSessionChanged()
+        {
+            // Clocked in (or back from a break) but not recording yet: ask the server straight away.
+            if (_session.IsAuthenticated && _session.Status?.State == WorkState.Working && _tracker.Mode != TrackingMode.Active)
+                _ = ConfirmAsync();
+            RaiseIndicator();
+        }
+
+        private void OnCoordinatorChanged()
+        {
+            RaiseIndicator();
+            if (_tracker.Mode != TrackingMode.Active && _queue.Count > 0) _ = FlushAsync(force: true); // clock-out / break: send what was recorded
+        }
+
+        private async Task ConfirmAsync()
+        {
+            _lastConfirm = DateTime.UtcNow;
+            try { await _coordinator.RefreshAsync(); }
+            catch (ApiException) { /* handled inside; session expiry is routed by ISessionEvents */ }
+            OnUi(RaiseIndicator);
+        }
+
+        private async Task FlushAsync(bool force = false)
+        {
+            _lastFlush = DateTime.UtcNow;
+            try { await _coordinator.FlushAsync(force); } catch (Exception) { /* retried later */ }
+            OnUi(RaiseIndicator);
+        }
+
+        private async Task ShowInfoAsync()
+        {
+            Message = null;
+            IsInfoVisible = true;
+            _policy = await _api.GetPolicyAsync();
+            RaisePolicy();
+        }
+
+        private async Task AcceptAsync()
+        {
+            if (_policy is null) return;
+            _busy = true; AcceptPolicyCommand.RaiseCanExecuteChanged();
+            try
+            {
+                _policy = await _api.AcceptPolicyAsync(_policy.Version);
+                Message = null;
+                RaisePolicy();
+                await ConfirmAsync();
+            }
+            finally { _busy = false; AcceptPolicyCommand.RaiseCanExecuteChanged(); }
+        }
+
+        private void RaisePolicy()
+        {
+            foreach (var n in new[] { nameof(PolicyTitle), nameof(PolicySummary), nameof(PolicyVersion), nameof(Collected),
+                         nameof(NotCollected), nameof(Purposes), nameof(ScreenSharing), nameof(HasScreenSharing), nameof(PolicyAccepted), nameof(CanAccept), nameof(AcceptedText),
+                         nameof(ScreenSharingHeading), nameof(DirectMonitoringNotice), nameof(AuditAndRetention), nameof(HasAuditAndRetention),
+                         nameof(EmployeeRights), nameof(HasEmployeeRights), nameof(SensitiveInformation), nameof(HasSensitiveInformation) })
+                OnPropertyChanged(n);
+            AcceptPolicyCommand.RaiseCanExecuteChanged();
+            RaiseIndicator();
+        }
+
+        private void RaiseIndicator()
+        {
+            foreach (var n in new[] { nameof(Mode), nameof(ModeKind), nameof(ModeText), nameof(Reason), nameof(AppText),
+                         nameof(StateText), nameof(IdleRuleText), nameof(QueuedCount), nameof(UploadText), nameof(NeedsPolicy) })
+                OnPropertyChanged(n);
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnUi(Action a)
+        {
+            if (_ui.CheckAccess()) a(); else _ui.BeginInvoke(a);
+        }
+
+        private static string FormatSpan(TimeSpan s) =>
+            s.TotalMinutes >= 1 && s.TotalSeconds % 60 == 0 ? $"{(int)s.TotalMinutes} minute{((int)s.TotalMinutes == 1 ? "" : "s")}" : $"{(int)s.TotalSeconds} seconds";
+    }
+}

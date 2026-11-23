@@ -1,0 +1,43 @@
+from sqlalchemy import text
+
+from app.database.base import Base
+from app.database.init_db import init_db
+from app.database.session import SessionLocal, check_database_connection, engine, get_db
+
+
+def test_database_connection_is_valid() -> None:
+    assert check_database_connection() is True
+
+
+def test_session_executes_query_and_closes() -> None:
+    with SessionLocal() as session:
+        assert session.execute(text("SELECT 1")).scalar_one() == 1
+
+
+def test_get_db_dependency_yields_and_cleans_up() -> None:
+    generator = get_db()
+    session = next(generator)
+    assert session.execute(text("SELECT 1")).scalar_one() == 1
+    generator.close()
+
+
+def test_engine_is_pooled_postgresql() -> None:
+    assert engine.dialect.name == "postgresql"
+    assert engine.pool.size() == 5  # type: ignore[attr-defined]
+
+
+def test_init_db_validates_connection() -> None:
+    assert init_db() is True
+
+
+def test_metadata_contains_exactly_the_expected_tables() -> None:
+    assert set(Base.metadata.tables) == {
+        "organizations", "users", "departments", "employees",  # Step 5
+        "login_attempts", "refresh_tokens", "revoked_access_tokens",  # Step 6 follow-up: sessions
+        "attendance", "work_sessions", "break_sessions", "organization_attendance_settings",  # Step 10
+        "monitoring_policy_acceptances", "application_usage_events", "activity_state_events",  # Step 12
+        "application_categories", "analytics_settings",  # Step 13
+        "screen_share_requests", "screen_share_audit_events", "desktop_presence",  # Live screen sharing
+        "application_icons",  # Application icons and product names
+        "live_monitoring_authorizations",  # Admin-direct live monitoring (organization authorization)
+    }

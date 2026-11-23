@@ -1,0 +1,117 @@
+"""The monitoring policy employees must accept before the desktop app records anything.
+
+Bump ``POLICY_VERSION`` whenever the text changes: every employee then has to accept again.
+The wording is deliberately specific about what is and is NOT collected.
+"""
+
+POLICY_VERSION = "2026-11-v3"
+POLICY_TITLE = "Trackora work-activity monitoring policy"
+POLICY_SUMMARY = (
+    "While you are clocked in, the Trackora desktop app records which application is in the foreground "
+    "and whether you are active or idle. This information is shown to your administrators and managers "
+    "to understand work time. Nothing is recorded outside a work session, during a break, or before you "
+    "sign in and accept this policy."
+)
+POLICY_COLLECTED = [
+    "The name of the application in the foreground (for example 'chrome' or 'excel') and its process number.",
+    "Once per application: the icon and product name built into its program file (for example 'Google Chrome'), so the dashboard can show it. This describes the application, not you.",
+    "When you switched to and away from each application, and how long you used it.",
+    "Whether you were active or idle (no keyboard or mouse use for longer than the idle limit, default 5 minutes), and when that changed.",
+]
+POLICY_NOT_COLLECTED = [
+    "Keystrokes, passwords or anything you type.",
+    "Screenshots or screen recordings. Trackora never records or stores your screen.",
+    "Your screen at any time you have not approved. A live view starts only after you approve a specific request.",
+    "Window titles, web addresses, document names or document contents.",
+    "Clipboard contents, messages or emails.",
+    "Anything while you are not clocked in or while you are on a break.",
+]
+POLICY_PURPOSES = [
+    "Show how work time is spent across applications.",
+    "Show idle and active time within a work session.",
+]
+POLICY_SCREEN_SHARING = [
+    "While you are clocked in and not on a break, an administrator of your organization, or your own department's "
+    "manager, can view your screen live without asking you first.",
+    "Every time, a red notice on your screen shows who is viewing and the reason they gave, and you can end it "
+    "with Stop Sharing.",
+    "They can also send you a request instead, which you can approve or decline.",
+    "Viewing stops immediately when you stop it, take a break, clock out or sign out.",
+    "The live view is not recorded or saved. Trackora keeps only a log of who viewed, the reason, and when it started and ended.",
+]
+
+
+# ---- Version 4: organizations that authorized admin-direct live monitoring -------------------------------
+#
+# Shown ONLY to employees of an organization whose SUPER_ADMIN recorded a live-monitoring authorization
+# (see app/services/live_monitoring.py). Every other organization keeps version 3 above, with per-request consent.
+# DRAFT WORDING: it must be approved by the organization's legal review before an authorization is recorded.
+
+DIRECT_POLICY_VERSION = "2026-12-v4"
+DIRECT_POLICY_TITLE = "Trackora work-activity and live screen monitoring policy"
+DIRECT_POLICY_SUMMARY = (
+    "While you are clocked in, the Trackora desktop app records which application is in the foreground and whether "
+    "you are active or idle. Your organization has also authorized live screen viewing: during your work session, an "
+    "authorized administrator, or your own department's manager, can view your screen live without asking you first "
+    "each time. You always see when this happens and you can always stop it. Nothing is recorded outside a work "
+    "session, during a break, or before you sign in and accept this policy."
+)
+DIRECT_POLICY_COLLECTED = [
+    *POLICY_COLLECTED,
+    "During live screen viewing only: a live picture of one screen, sent directly to the viewer and not stored.",
+]
+DIRECT_POLICY_NOT_COLLECTED = [
+    "Keystrokes, passwords or anything you type.",
+    "Screenshots or screen recordings. The live view is never recorded or saved, by Trackora or by the viewer's browser.",
+    "Your screen outside a work session, during a break, after clock-out or sign-out.",
+    "Your screen without the red indicator showing on your screen.",
+    "Sound from your computer or microphone, or your camera.",
+    "Window titles, web addresses, document names or document contents (except what is visible during a live view).",
+    "Clipboard contents, messages or emails (except what is visible during a live view).",
+]
+DIRECT_POLICY_PURPOSES = [
+    *POLICY_PURPOSES,
+    "Live screen viewing, for a specific work reason that the viewer must write down each time "
+    "(for example support, supervision of a task, or investigating a reported security incident).",
+]
+
+
+def direct_policy_live_monitoring(notice_days: int) -> list[str]:
+    return [
+        "Who can view: administrators of your organization, and the manager of your own department. Nobody else, "
+        "and nobody from another organization.",
+        "When: only while you are clocked in and not on a break, and only while the Trackora desktop app is running and "
+        "signed in. A live view lasts at most the time your organization configured, and ends automatically.",
+        "How you know: a red panel appears on your screen for the whole time, showing who is viewing and the reason "
+        "they gave. Windows also shows its own capture border. Trackora never hides either.",
+        "Your control: the red panel always has a Stop Sharing button. Stopping is your right; it is logged like every "
+        "other event, but it does not count against you.",
+        "Live viewing ends immediately when you stop it, the viewer stops, you start a break, clock out or sign out, "
+        "your sign-in expires, your connection is lost, or your organization withdraws its authorization.",
+        f"This takes effect no earlier than {notice_days} days after your organization published this notice, and "
+        "only after you accepted this version of the policy. Until then you are asked to approve each request.",
+    ]
+
+
+def direct_policy_audit(retention_days: int) -> list[str]:
+    return [
+        "Every live view is logged: who viewed, whose screen, the organization and department, the reason given, the "
+        "authorization and policy version it relied on, when it started and ended, and why it ended.",
+        "The log contains no picture of your screen.",
+        f"These log entries are kept for {retention_days} days and then deleted.",
+        "Only administrators of your organization can read the log.",
+    ]
+
+
+DIRECT_POLICY_RIGHTS = [
+    "You can ask your organization's administrator or HR for the log entries about you.",
+    "You can raise a concern or complaint about a live view through your organization's HR or grievance procedure, "
+    "and, where it applies, with the data-protection authority of your country.",
+    "Using Stop Sharing, raising a concern or making a complaint must not lead to any disadvantage for you.",
+]
+DIRECT_POLICY_SENSITIVE = [
+    "Please keep personal matters (banking, health, private messages) off your work screen during work time; "
+    "if something private is on screen when a live view starts, click Stop Sharing.",
+    "Viewers must not copy, photograph or share what they see, and must only use it for the reason they gave.",
+    "Information seen during a live view is handled under your organization's confidentiality and data-protection rules.",
+]

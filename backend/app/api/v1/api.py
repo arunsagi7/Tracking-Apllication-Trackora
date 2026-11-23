@@ -1,0 +1,17 @@
+from fastapi import APIRouter
+
+from app.api.v1.endpoints import activity, analytics, attendance, auth, departments, employees, health, organizations, screen_share
+
+api_router = APIRouter()
+api_router.include_router(health.router, tags=["Health"])
+# Public: register + login. /auth/me and /auth/logout require a token.
+api_router.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+# Everything below requires a valid access token; each route states which roles may call it.
+api_router.include_router(organizations.router, prefix="/organizations", tags=["Organizations"])
+api_router.include_router(departments.router, prefix="/departments", tags=["Departments"])
+api_router.include_router(employees.router, prefix="/employees", tags=["Employees"])
+api_router.include_router(attendance.router, prefix="/attendance", tags=["Attendance"])
+api_router.include_router(activity.policy_router, prefix="/monitoring", tags=["Monitoring policy"])
+api_router.include_router(activity.router, prefix="/activity", tags=["Activity"])
+api_router.include_router(analytics.router, prefix="/analytics", tags=["Analytics"])
+api_router.include_router(screen_share.router, prefix="/screen-share", tags=["Screen sharing"])

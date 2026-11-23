@@ -1,0 +1,26 @@
+namespace Trackora.Core.Activity;
+
+public interface IForegroundAppProvider { ForegroundApp? GetForegroundApp(); }
+
+/// <summary>How long since the last keyboard or mouse input. Timing only: never what was typed or clicked.</summary>
+public interface IIdleTimeProvider { TimeSpan GetIdleTime(); }
+
+public interface ITimeSource { DateTimeOffset UtcNow { get; } }
+
+public interface IActivityQueue
+{
+    int Count { get; }
+    long Dropped { get; }
+    void Enqueue(ActivityEvent item);
+    /// <summary>Oldest events of one employee first.</summary>
+    IReadOnlyList<ActivityEvent> Peek(Guid employeeId, int max);
+    void Remove(IEnumerable<Guid> eventIds);
+}
+
+public interface IActivityApi
+{
+    Task<PolicyInfo> GetPolicyAsync(CancellationToken ct = default);
+    Task<PolicyInfo> AcceptPolicyAsync(string version, CancellationToken ct = default);
+    Task<TrackingStatusDto> GetTrackingStatusAsync(CancellationToken ct = default);
+    Task<UploadResultDto> UploadAsync(UploadRequestDto request, CancellationToken ct = default);
+}

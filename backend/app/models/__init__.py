@@ -1,0 +1,21 @@
+"""Importing this package registers every model on Base.metadata (used by Alembic)."""
+
+from app.models.activity import ActivityStateEvent, ApplicationUsageEvent, MonitoringPolicyAcceptance
+from app.models.analytics import AnalyticsSettings, ApplicationCategory, ApplicationIcon
+from app.models.attendance import Attendance, BreakSession, OrganizationAttendanceSettings, WorkSession
+from app.models.department import Department
+from app.models.employee import Employee
+from app.models.enums import ActivityState, AttendanceStatus, EmploymentStatus, SessionStatus, UserRole
+from app.models.organization import Organization
+from app.models.screen_share import (
+    DesktopPresence, LiveMonitoringAuthorization, ScreenShareAuditEvent, ScreenShareRequest,
+)
+from app.models.security import LoginAttempt, RefreshToken, RevokedAccessToken
+from app.models.user import User
+
+__all__ = [
+    "ActivityState", "ActivityStateEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
+    "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest",
+    "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
+    "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
+]

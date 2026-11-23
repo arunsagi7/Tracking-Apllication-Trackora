@@ -1,0 +1,325 @@
+<UserControl x:Class="Trackora.Desktop.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource NavyBrush}" Padding="24,14">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Logout" Style="{StaticResource SecondaryButton}"
+                        Padding="14,6" Command="{Binding LogoutCommand}" />
+                <TextBlock Text="Trackora" Foreground="White" FontSize="20" FontWeight="Bold"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="24" MaxWidth="900" HorizontalAlignment="Stretch">
+
+                <Border Background="{StaticResource SuccessBgBrush}" BorderBrush="#BBF7D0" BorderThickness="1"
+                        CornerRadius="10" Padding="16,12" Margin="0,0,0,16"
+                        Visibility="{Binding IsTracking, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="12" Height="12" Fill="{StaticResource SuccessBrush}" Margin="0,0,10,0"
+                                 VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding TrackingBanner}" TextWrapping="Wrap" MaxWidth="780"
+                                   Foreground="#166534" FontSize="13" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Monitoring information"
+                                    Style="{StaticResource LinkButton}" Command="{Binding Monitor.ShowInfoCommand}" />
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="12" Height="12" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{StaticResource MutedBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Monitor.ModeKind}" Value="active">
+                                                    <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Monitor.ModeKind}" Value="paused">
+                                                    <Setter Property="Fill" Value="{StaticResource OrangeBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding Monitor.ModeText}" FontWeight="SemiBold" FontSize="16" />
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Text="{Binding Monitor.Reason}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <WrapPanel Margin="0,12,0,0">
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Current application" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding Monitor.AppText}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Text="You are" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding Monitor.StateText}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding Monitor.IdleRuleText}" Style="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Monitor.UploadText}" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        <Border Background="{StaticResource InfoBgBrush}" BorderBrush="#BFDBFE" BorderThickness="1"
+                                CornerRadius="8" Padding="12,8" Margin="0,10,0,0"
+                                Visibility="{Binding Monitor.NeedsPolicy, Converter={StaticResource BoolToVis}}">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Review and accept" Style="{StaticResource PrimaryButton}"
+                                        Padding="12,5" Command="{Binding Monitor.ShowInfoCommand}" />
+                                <TextBlock Text="Your organization's monitoring policy needs your acceptance before anything is recorded."
+                                           TextWrapping="Wrap" Foreground="#1E40AF" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource DangerBgBrush}" BorderBrush="#FECACA" BorderThickness="1"
+                        CornerRadius="10" Padding="16,12" Margin="0,0,0,16"
+                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" />
+                </Border>
+                <Border Background="{StaticResource InfoBgBrush}" BorderBrush="#BFDBFE" BorderThickness="1"
+                        CornerRadius="10" Padding="16,12" Margin="0,0,0,16"
+                        Visibility="{Binding HasInfo, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Info}" TextWrapping="Wrap" Foreground="#1E40AF" />
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                    <StackPanel>
+                        <TextBlock Text="{Binding EmployeeName}" FontSize="22" FontWeight="Bold"
+                                   Foreground="{StaticResource NavyBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Designation}" Style="{StaticResource Muted}" />
+                        <WrapPanel Margin="0,14,0,0">
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Organization" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding Organization}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Today" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding TodayText}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Employee code" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding EmployeeCode}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Department" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding Department}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Today's attendance" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding AttendanceText}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Text="First clock-in" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding ClockInText}" FontWeight="SemiBold" FontSize="15" />
+                            </StackPanel>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource LinkButton}"
+                                    Command="{Binding RefreshCommand}" />
+                            <TextBlock Text="Current work session" FontWeight="SemiBold" FontSize="16" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding StateText}" FontSize="30" FontWeight="Bold" Margin="0,8,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource BlueBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding StateKind}" Value="working">
+                                            <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StateKind}" Value="break">
+                                            <Setter Property="Foreground" Value="{StaticResource OrangeBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0"
+                                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                        <WrapPanel Margin="0,16,0,0">
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Working today" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding WorkDuration}" FontSize="26" FontWeight="SemiBold"
+                                           FontFamily="Consolas" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,40,8">
+                                <TextBlock Text="Breaks today" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding BreakDuration}" FontSize="26" FontWeight="SemiBold"
+                                           FontFamily="Consolas" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,0,8">
+                                <TextBlock Text="This session" Style="{StaticResource Muted}" />
+                                <TextBlock Text="{Binding SessionDuration}" FontSize="26" FontWeight="SemiBold"
+                                           FontFamily="Consolas" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                   Text="Times are measured by the Trackora server. This screen only counts the seconds between updates." />
+
+                        <WrapPanel Margin="0,18,0,0">
+                            <Button Content="Clock In" Style="{StaticResource PrimaryButton}" Margin="0,0,10,10"
+                                    MinWidth="120" Command="{Binding ClockInCommand}" />
+                            <Button Content="Start Break" Style="{StaticResource SecondaryButton}" Margin="0,0,10,10"
+                                    MinWidth="120" Command="{Binding BreakStartCommand}" />
+                            <Button Content="End Break" Style="{StaticResource SecondaryButton}" Margin="0,0,10,10"
+                                    MinWidth="120" Command="{Binding BreakEndCommand}" />
+                            <Button Content="Clock Out" Style="{StaticResource DangerButton}" Margin="0,0,0,10"
+                                    MinWidth="120" Command="{Binding ClockOutCommand}" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel>
+                        <CheckBox Content="Start Trackora in the tray when I sign in to Windows"
+                                  IsChecked="{Binding StartWithWindows}" />
+                        <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="22,2,0,0"
+                                   Text="You still have to sign in and clock in yourself. Nothing starts automatically." />
+                        <Button Content="View monitoring policy" Style="{StaticResource LinkButton}"
+                                HorizontalAlignment="Left" Margin="0,12,0,0" Command="{Binding OpenPolicyCommand}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+
+    <Border Background="{StaticResource BgBrush}" Visibility="{Binding Monitor.IsInfoVisible, Converter={StaticResource BoolToVis}}">
+        <DockPanel>
+            <Border DockPanel.Dock="Top" Background="{StaticResource NavyBrush}" Padding="24,14">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Close" Style="{StaticResource SecondaryButton}"
+                            Padding="14,6" Command="{Binding Monitor.HideInfoCommand}" />
+                    <TextBlock Text="Monitoring information" Foreground="White" FontSize="20" FontWeight="Bold"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="24" MaxWidth="900">
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Monitor.PolicyTitle}" FontSize="20" FontWeight="Bold"
+                                       Foreground="{StaticResource NavyBrush}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitor.PolicyVersion}" Style="{StaticResource Muted}" />
+                            <TextBlock Text="{Binding Monitor.PolicySummary}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="What Trackora records, only while you are clocked in and not on a break"
+                                       FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding Monitor.Collected}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding Monitor.IdleRuleText}" Style="{StaticResource Muted}"
+                                       TextWrapping="Wrap" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="What Trackora never records" FontWeight="SemiBold" FontSize="16" />
+                            <ItemsControl ItemsSource="{Binding Monitor.NotCollected}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16"
+                            Visibility="{Binding Monitor.HasScreenSharing, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Monitor.ScreenSharingHeading}" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitor.DirectMonitoringNotice}" Foreground="{StaticResource DangerBrush}"
+                                       TextWrapping="Wrap" Margin="0,4,0,0" />
+                            <ItemsControl ItemsSource="{Binding Monitor.ScreenSharing}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16"
+                            Visibility="{Binding Monitor.HasAuditAndRetention, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Audit and how long records are kept" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding Monitor.AuditAndRetention}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16"
+                            Visibility="{Binding Monitor.HasEmployeeRights, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Your rights" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding Monitor.EmployeeRights}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16"
+                            Visibility="{Binding Monitor.HasSensitiveInformation, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="Sensitive and personal information" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding Monitor.SensitiveInformation}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="Why this is collected" FontWeight="SemiBold" FontSize="16" />
+                            <ItemsControl ItemsSource="{Binding Monitor.Purposes}" Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Monitor.AcceptedText}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitor.Message}" Foreground="{StaticResource DangerBrush}"
+                                       TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Visibility="{Binding Monitor.HasMessage, Converter={StaticResource BoolToVis}}" />
+                            <Button Content="I have read this and I accept" Style="{StaticResource PrimaryButton}"
+                                    HorizontalAlignment="Left" Margin="0,12,0,0" Padding="16,8"
+                                    Command="{Binding Monitor.AcceptPolicyCommand}"
+                                    Visibility="{Binding Monitor.CanAccept, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+    </Grid>
+</UserControl>

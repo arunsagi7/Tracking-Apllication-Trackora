@@ -1,0 +1,26 @@
+<Window x:Class="Trackora.Desktop.ScreenShare.ShareRequestWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Trackora – screen sharing request" Width="440" SizeToContent="Height"
+        ResizeMode="NoResize" Topmost="True" WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgBrush}">
+    <Border Style="{StaticResource CardStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock Text="Screen sharing request" FontSize="18" FontWeight="Bold" Foreground="{StaticResource NavyBrush}" />
+            <TextBlock x:Name="WhoText" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="14" />
+            <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Style="{StaticResource Muted}" FontSize="13">
+                • Nothing is shared unless you click Allow.<LineBreak />
+                • You choose the screen to share in the next step.<LineBreak />
+                • Nothing is recorded or saved.<LineBreak />
+                • A red panel stays on screen while sharing, with a Stop Sharing button.<LineBreak />
+                • Sharing stops if you take a break, clock out or sign out.
+            </TextBlock>
+            <TextBlock x:Name="CountdownText" Style="{StaticResource Muted}" Margin="0,12,0,0" />
+            <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <Button x:Name="DeclineButton" Content="Decline" Style="{StaticResource SecondaryButton}" Padding="16,8" Margin="0,0,10,0" IsCancel="True" />
+                <Button x:Name="AllowButton" Content="Allow and choose screen" Style="{StaticResource PrimaryButton}" Padding="16,8" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

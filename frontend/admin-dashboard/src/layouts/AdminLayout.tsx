@@ -1,0 +1,21 @@
+import { Outlet, useLocation } from 'react-router-dom'
+import { Header } from '@/layouts/Header'
+import { Sidebar } from '@/layouts/Sidebar'
+import { cn } from '@/utils/cn'
+
+export function AdminLayout() {
+  const { pathname } = useLocation()
+  const isDashboard = pathname === '/dashboard' || pathname === '/'
+
+  return (
+    <div className="min-h-screen bg-canvas">
+      <Sidebar />
+      <div className="lg:pl-64">
+        <Header />
+        <main className={cn('w-full', !isDashboard && 'mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6')}>
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}

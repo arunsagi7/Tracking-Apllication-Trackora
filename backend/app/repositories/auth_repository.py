@@ -1,0 +1,90 @@
+"""Persistence for login throttling, refresh tokens and revoked access tokens."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
+
+from app.models.security import LoginAttempt, RefreshToken, RevokedAccessToken
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class AuthRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    # ---- login throttling ----------------------------------------------------------
+    def failure_count_for_key(self, key_hash: str, since: datetime) -> tuple[int, datetime | None]:
+        """Failures for this account since ``since`` and the time of the oldest one."""
+        row = self.db.execute(
+            select(func.count(), func.min(LoginAttempt.attempted_at)).where(
+                LoginAttempt.key_hash == key_hash, LoginAttempt.attempted_at >= since
+            )
+        ).one()
+        return row[0], row[1]
+
+    def failure_count_for_ip(self, ip: str, since: datetime) -> tuple[int, datetime | None]:
+        row = self.db.execute(
+            select(func.count(), func.min(LoginAttempt.attempted_at)).where(
+                LoginAttempt.ip == ip, LoginAttempt.attempted_at >= since
+            )
+        ).one()
+        return row[0], row[1]
+
+    def record_failure(self, key_hash: str, ip: str, keep_since: datetime) -> None:
+        self.db.add(LoginAttempt(key_hash=key_hash, ip=ip))
+        # housekeeping: attempts older than the counting window can never matter again
+        self.db.execute(delete(LoginAttempt).where(LoginAttempt.attempted_at < keep_since))
+        self.db.flush()
+
+    def clear_failures(self, key_hash: str) -> None:
+        self.db.execute(delete(LoginAttempt).where(LoginAttempt.key_hash == key_hash))
+        self.db.flush()
+
+    # ---- refresh tokens ------------------------------------------------------------
+    def add_refresh_token(
+        self, user_id: uuid.UUID, family_id: uuid.UUID, token_hash: str, expires_at: datetime
+    ) -> RefreshToken:
+        token = RefreshToken(user_id=user_id, family_id=family_id, token_hash=token_hash, expires_at=expires_at)
+        self.db.add(token)
+        self.db.flush()
+        return token
+
+    def get_refresh_token_for_update(self, token_hash: str) -> RefreshToken | None:
+        """Row-locked so two simultaneous refreshes of one token cannot both succeed."""
+        return self.db.scalar(
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
+        )
+
+    def revoke_refresh_token(self, token: RefreshToken) -> None:
+        token.revoked_at = _now()
+        self.db.flush()
+
+    def revoke_family(self, family_id: uuid.UUID) -> None:
+        self.db.execute(
+            update(RefreshToken)
+            .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=_now())
+        )
+
+    def revoke_all_for_user(self, user_id: uuid.UUID) -> None:
+        self.db.execute(
+            update(RefreshToken)
+            .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=_now())
+        )
+
+    # ---- revoked access tokens -----------------------------------------------------
+    def revoke_access_token(self, jti: str, user_id: uuid.UUID, expires_at: datetime) -> None:
+        if self.db.get(RevokedAccessToken, jti) is None:
+            self.db.add(RevokedAccessToken(jti=jti, user_id=user_id, expires_at=expires_at))
+        # an expired token is rejected anyway, so its denylist row can go
+        self.db.execute(delete(RevokedAccessToken).where(RevokedAccessToken.expires_at < _now() - timedelta(minutes=1)))
+        self.db.flush()
+
+    def is_access_token_revoked(self, jti: str) -> bool:
+        return self.db.get(RevokedAccessToken, jti) is not None

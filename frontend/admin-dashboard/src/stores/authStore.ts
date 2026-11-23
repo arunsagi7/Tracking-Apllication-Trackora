@@ -1,0 +1,102 @@
+import { create } from 'zustand'
+import { setSessionExpiredHandler } from '@/services/apiClient'
+import { authService } from '@/services/authService'
+import { tokenStore } from '@/services/tokenStore'
+import type { AuthUser, LoginCredentials, OrganizationSummary } from '@/types/auth'
+
+/** 'checking' = app just opened / validating with the backend; never treated as signed in. */
+type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated'
+
+interface AuthState {
+  user: AuthUser | null
+  organization: OrganizationSummary | null
+  status: AuthStatus
+  isLoading: boolean
+  /** Shown on the login page after the session ended on its own (expired / revoked token). */
+  sessionNotice: string | null
+  login: (credentials: LoginCredentials) => Promise<void>
+  logout: () => Promise<void>
+  fetchCurrentUser: () => Promise<void>
+  initializeAuth: () => Promise<void>
+  clearSessionNotice: () => void
+}
+
+const SIGNED_OUT = { user: null, organization: null, status: 'unauthenticated' as const, isLoading: false }
+
+export const useAuthStore = create<AuthState>((set, get) => ({
+  user: null,
+  organization: null,
+  status: 'checking',
+  isLoading: false,
+  sessionNotice: null,
+
+  /** Throws on failure so the login form can show the message; never leaves a half-signed-in state. */
+  async login(credentials) {
+    set({ isLoading: true })
+    try {
+      const tokens = await authService.login(credentials)
+      tokenStore.set(tokens.access_token, tokens.refresh_token)
+      // A token alone proves nothing: ask the backend who this is before declaring success.
+      await get().fetchCurrentUser()
+      if (get().status !== 'authenticated') throw new Error('Could not verify the new session.')
+      set({ sessionNotice: null })
+    } catch (error) {
+      tokenStore.clear()
+      set({ ...SIGNED_OUT })
+      throw error
+    } finally {
+      set({ isLoading: false })
+    }
+  },
+
+  async logout() {
+    // Best effort: tell the server to revoke the tokens, but always end the local session.
+    try {
+      if (tokenStore.getAccessToken()) await authService.logout()
+    } catch {
+      /* server unreachable or token already invalid: the local session still ends below */
+    }
+    tokenStore.clear()
+    set({ ...SIGNED_OUT, sessionNotice: null })
+  },
+
+  async fetchCurrentUser() {
+    try {
+      const user = await authService.me()
+      set({ user, organization: user.organization, status: 'authenticated' })
+    } catch (error) {
+      tokenStore.clear()
+      set({ ...SIGNED_OUT })
+      throw error
+    }
+  },
+
+  /**
+   * Called once on app start. Tokens live only in memory, so after a page load there is normally
+   * nothing to validate and the user is sent to the login page. If a token somehow exists it is
+   * verified with GET /auth/me rather than trusted.
+   */
+  async initializeAuth() {
+    if (!tokenStore.getAccessToken()) {
+      set({ ...SIGNED_OUT })
+      return
+    }
+    try {
+      await get().fetchCurrentUser()
+    } catch {
+      /* fetchCurrentUser already reset the state */
+    }
+  },
+
+  clearSessionNotice: () => set({ sessionNotice: null }),
+}))
+
+// If any API call finds the session dead (expired / revoked / invalid token), drop to the login page.
+setSessionExpiredHandler(() => {
+  if (useAuthStore.getState().status === 'authenticated') {
+    useAuthStore.setState({
+      ...SIGNED_OUT,
+      sessionNotice: 'Your session has expired. Please sign in again.',
+    })
+  }
+})

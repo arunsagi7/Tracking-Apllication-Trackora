@@ -1,0 +1,27 @@
+
+# --- Additional entries (scaffold step) ---
+# Python virtualenvs at any level
+.venv/
+venv/
+__pycache__/
+.mypy_cache/
+.ruff_cache/
+# Node
+node_modules/
+dist/
+frontend/admin-dashboard/.vite/
+*.tsbuildinfo
+# .NET
+bin/
+obj/
+*.csproj.user
+TestResults/
+.nuget/
+# macOS / Swift
+.build/
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+# Env files (keep examples)
+.env.*
+!.env.example
