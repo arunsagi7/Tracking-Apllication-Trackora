@@ -3,11 +3,25 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { useEffect } from 'react'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { PublicRoute } from '@/components/auth/PublicRoute'
+import { SuperAdminRoute } from '@/components/auth/SuperAdminRoute'
+import { EmployeeRoute } from '@/components/auth/EmployeeRoute'
+import { StaffRoute } from '@/components/auth/StaffRoute'
+import { EmployeeLayout } from '@/layouts/EmployeeLayout'
 import { AdminLayout } from '@/layouts/AdminLayout'
 import { useAuthStore } from '@/stores/authStore'
 
 const LoginPage = lazy(() => import('@/pages/Authentication/LoginPage'))
 const DashboardPage = lazy(() => import('@/pages/Dashboard/DashboardPage'))
+const EmployeeOverviewPage = lazy(() => import('@/pages/Employee/OverviewPage'))
+const MyAttendancePage = lazy(() => import('@/pages/Employee/MyAttendancePage'))
+const MyActivityPage = lazy(() => import('@/pages/Employee/MyActivityPage'))
+const MyAppsPage = lazy(() => import('@/pages/Employee/MyAppsPage'))
+const MyHistoryPage = lazy(() => import('@/pages/Employee/MyHistoryPage'))
+const MyReportsPage = lazy(() => import('@/pages/Employee/MyReportsPage'))
+const MyProfilePage = lazy(() => import('@/pages/Employee/MyProfilePage'))
+const OrganizationsPage = lazy(() => import('@/pages/Platform/OrganizationsPage'))
+const AddOrganizationPage = lazy(() => import('@/pages/Platform/AddOrganizationPage'))
+const OrganizationDetailPage = lazy(() => import('@/pages/Platform/OrganizationDetailPage'))
 const LiveMonitoringPage = lazy(() => import('@/pages/LiveMonitoring/LiveMonitoringPage'))
 const EmployeesPage = lazy(() => import('@/pages/Employees/EmployeesPage'))
 const DepartmentsPage = lazy(() => import('@/pages/Departments/DepartmentsPage'))
@@ -33,9 +47,27 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
         </Route>
         <Route element={<ProtectedRoute />}>
+          <Route element={<EmployeeRoute />}>
+            <Route element={<EmployeeLayout />}>
+              <Route path="/me" element={<EmployeeOverviewPage />} />
+              <Route path="/me/attendance" element={<MyAttendancePage />} />
+              <Route path="/me/activity" element={<MyActivityPage />} />
+              <Route path="/me/apps" element={<MyAppsPage />} />
+              <Route path="/me/history" element={<MyHistoryPage />} />
+              <Route path="/me/reports" element={<MyReportsPage />} />
+              <Route path="/me/profile" element={<MyProfilePage />} />
+              <Route path="/me/*" element={<Navigate to="/me" replace />} />
+            </Route>
+          </Route>
+          <Route element={<StaffRoute />}>
         <Route element={<AdminLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route element={<SuperAdminRoute />}>
+            <Route path="/platform/organizations" element={<OrganizationsPage />} />
+            <Route path="/platform/organizations/new" element={<AddOrganizationPage />} />
+            <Route path="/platform/organizations/:id" element={<OrganizationDetailPage />} />
+          </Route>
           <Route path="/live-monitoring" element={<LiveMonitoringPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeProfilePage />} />
@@ -49,6 +81,7 @@ export default function App() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
+          </Route>
         </Route>
       </Routes>
     </Suspense>

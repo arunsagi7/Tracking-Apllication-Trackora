@@ -2,9 +2,10 @@ import uuid
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import ActivityServiceDep, CurrentUserDep, ManagerDep
+from app.api.ratelimit import rate_limit_activity
 from app.schemas.activity import (
     AcceptPolicyRequest,
     AppIconResult,
@@ -13,7 +14,10 @@ from app.schemas.activity import (
     ActivityReport,
     AppUsageSummary,
     IdleSummary,
+    MyActivitySummary,
     PolicyResponse,
+    ReclassifyIdleRequest,
+    ReclassifyResult,
     Timeline,
     TrackingStatus,
     UploadRequest,
@@ -47,7 +51,8 @@ def tracking_status(service: ActivityServiceDep):
     return service.tracking_status()
 
 
-@router.post("/events", response_model=UploadResult, summary="Upload a batch of activity events (idempotent)")
+@router.post("/events", response_model=UploadResult, summary="Upload a batch of activity events (idempotent)",
+             dependencies=[Depends(rate_limit_activity)])
 def upload_events(data: UploadRequest, service: ActivityServiceDep):
     return service.upload(data)
 
@@ -68,6 +73,18 @@ def upload_app_icons(data: AppIconUpload, service: ActivityServiceDep):
 @router.get("/timeline", response_model=Timeline, summary="Activity timeline of one day (own, or an employee for ADMIN/MANAGER)")
 def timeline(service: ActivityServiceDep, _: CurrentUserDep, employee_id: uuid.UUID | None = None, day: date | None = None):
     return service.timeline(employee_id, day)
+
+
+@router.get("/my-summary", response_model=MyActivitySummary,
+            summary="My own active/idle totals, daily series and app usage over a date range")
+def my_summary(service: ActivityServiceDep, _: CurrentUserDep, date_from: DateFrom = None, date_to: DateTo = None):
+    return service.my_summary(date_from, date_to)
+
+
+@router.post("/idle/reclassify", response_model=ReclassifyResult,
+             summary="Mark one of my own idle segments as work (recorded in the audit)")
+def reclassify_idle(data: ReclassifyIdleRequest, service: ActivityServiceDep, _: CurrentUserDep):
+    return service.reclassify_idle(data.client_event_id, data.reason)
 
 
 @router.get("/apps", response_model=AppUsageSummary, summary="Application usage totals (ADMIN, MANAGER)")

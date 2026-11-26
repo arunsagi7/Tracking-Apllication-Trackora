@@ -29,6 +29,7 @@ export function employeePermissions(user: AuthUser | null) {
   return {
     canCreate: admin,
     canDelete: admin,
+    canResetPassword: admin,
     canEdit: admin || manager,
     /** Managers may only change designation, phone and employment status. */
     limitedEdit: manager,

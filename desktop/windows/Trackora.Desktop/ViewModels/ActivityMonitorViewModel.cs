@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Extensions.Logging;
 using Trackora.Core.Activity;
 using Trackora.Core.Models;
 using Trackora.Core.Session;
 using Trackora.Desktop.Mvvm;
+using Trackora.Desktop.Activity;
 
 namespace Trackora.Desktop.ViewModels
 {
@@ -19,6 +22,7 @@ namespace Trackora.Desktop.ViewModels
     {
         private static readonly TimeSpan ConfirmEvery = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan FlushEvery = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan IdleLogEvery = TimeSpan.FromSeconds(30);   // diagnostics cadence
 
         private readonly TrackingCoordinator _coordinator;
         private readonly ActivityTracker _tracker;
@@ -32,14 +36,44 @@ namespace Trackora.Desktop.ViewModels
         private PolicyInfo? _policy;
         private bool _infoVisible, _busy;
         private string? _message;
+        private IdleCountdownWindow? _idleCountdown;
+        private IdleReturnWindow? _idleReturn;
+        private readonly ILogger _log;
+        private TrackingMode? _loggedMode;
+        private string? _loggedReason;
+        private DateTime _lastIdleLog = DateTime.MinValue;
+        private bool _policyPrompted;   // the policy screen was opened automatically once for this sign-in
 
         public ActivityMonitorViewModel(TrackingCoordinator coordinator, ActivityTracker tracker, ActivityUploader uploader,
-            IActivityQueue queue, IActivityApi api, ISessionState session)
+            IActivityQueue queue, IActivityApi api, ISessionState session, ILogger<ActivityMonitorViewModel> log)
         {
             _coordinator = coordinator; _tracker = tracker; _uploader = uploader; _queue = queue; _api = api; _session = session;
+            _log = log;
             _ui = Dispatcher.CurrentDispatcher;
             _coordinator.Changed += (_, _) => OnUi(OnCoordinatorChanged);
             _tracker.Changed += (_, _) => OnUi(RaiseIndicator);
+            _tracker.IdleWarningStarted += untilIdle =>
+            {
+                _log.LogInformation("Idle countdown started: inactive {Inactive:F0}s (threshold {Warn:F0}s), {Left:F0}s until idle",
+                    _tracker.LastIdleSpan?.TotalSeconds ?? -1, _tracker.IdleWarningThreshold.TotalSeconds, untilIdle.TotalSeconds);
+                OnUi(() => ShowCountdown(untilIdle));
+            };
+            _tracker.IdleWarningCanceled += (_, _) =>
+            {
+                _log.LogInformation("Idle countdown canceled: input resumed (inactive {Inactive:F0}s)", _tracker.LastIdleSpan?.TotalSeconds ?? -1);
+                OnUi(CloseCountdown);
+            };
+            _tracker.IdleConfirmed += (_, _) =>
+            {
+                _log.LogInformation("Idle confirmed: no input for {Inactive:F0}s, employee is now IDLE", _tracker.LastIdleSpan?.TotalSeconds ?? -1);
+                OnUi(CloseCountdown);
+            };
+            _tracker.ReturnedFromIdle += info =>
+            {
+                _log.LogInformation("Returned from idle after {Idle:F0}s (idle event {Id}); showing the return dialog",
+                    info.IdleDuration.TotalSeconds, info.IdleEventId);
+                OnUi(() => ShowReturn(info));
+            };
             _session.Changed += (_, _) => OnUi(OnSessionChanged);
             ShowInfoCommand = new AsyncCommand(ShowInfoAsync, null, _ => Message = "Could not load the monitoring information.");
             HideInfoCommand = new RelayCommand(() => IsInfoVisible = false);
@@ -69,7 +103,10 @@ namespace Trackora.Desktop.ViewModels
             : "Not recording";
         public string StateText => _tracker.Mode == TrackingMode.Active ? (_tracker.IsIdle ? "Idle" : "Active") : "—";
         public string IdleRuleText =>
-            $"You are shown as idle after {FormatSpan(_tracker.IdleThreshold)} without keyboard or mouse use.";
+            $"After {FormatSpan(_tracker.IdleWarningThreshold)} without a key press, mouse click or scroll " +
+            "(moving the pointer alone does not count), a " +
+            $"{FormatSpan(_tracker.IdleCountdown)} on-screen countdown warns you before you are counted as idle. " +
+            "When you return you can keep that time as idle or mark it as work.";
 
         public int QueuedCount => _queue.Count;
         public string UploadText
@@ -140,6 +177,9 @@ namespace Trackora.Desktop.ViewModels
         {
             _timer?.Stop();
             _timer = null;
+            CloseCountdown();
+            _idleReturn?.CloseQuietly();
+            _idleReturn = null;
         }
 
         private void OnTimer()
@@ -147,12 +187,14 @@ namespace Trackora.Desktop.ViewModels
             _coordinator.Tick();
             RaiseIndicator();
             var now = DateTime.UtcNow;
+            LogIdleSample(now);
             if (now - _lastConfirm > ConfirmEvery) _ = ConfirmAsync();
             if (_queue.Count > 0 && (now - _lastFlush > FlushEvery || _queue.Count >= 100)) _ = FlushAsync();
         }
 
         private void OnSessionChanged()
         {
+            if (!_session.IsAuthenticated) _policyPrompted = false;   // ask again after the next sign-in
             // Clocked in (or back from a break) but not recording yet: ask the server straight away.
             if (_session.IsAuthenticated && _session.Status?.State == WorkState.Working && _tracker.Mode != TrackingMode.Active)
                 _ = ConfirmAsync();
@@ -161,6 +203,9 @@ namespace Trackora.Desktop.ViewModels
 
         private void OnCoordinatorChanged()
         {
+            LogDecision();
+            PromptPolicyIfNeeded();
+            if (_tracker.Mode != TrackingMode.Active) CloseCountdown(); // break / clock-out / sign-out overrides idle detection
             RaiseIndicator();
             if (_tracker.Mode != TrackingMode.Active && _queue.Count > 0) _ = FlushAsync(force: true); // clock-out / break: send what was recorded
         }
@@ -169,8 +214,8 @@ namespace Trackora.Desktop.ViewModels
         {
             _lastConfirm = DateTime.UtcNow;
             try { await _coordinator.RefreshAsync(); }
-            catch (ApiException) { /* handled inside; session expiry is routed by ISessionEvents */ }
-            OnUi(RaiseIndicator);
+            catch (ApiException ex) { _log.LogWarning("Tracking confirmation failed: {Kind}", ex.Kind); /* session expiry is routed by ISessionEvents */ }
+            OnUi(() => { LogDecision(); PromptPolicyIfNeeded(); RaiseIndicator(); });
         }
 
         private async Task FlushAsync(bool force = false)
@@ -219,6 +264,109 @@ namespace Trackora.Desktop.ViewModels
                          nameof(StateText), nameof(IdleRuleText), nameof(QueuedCount), nameof(UploadText), nameof(NeedsPolicy) })
                 OnPropertyChanged(n);
             StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void ShowCountdown(TimeSpan untilIdle)
+        {
+            if (_tracker.Mode != TrackingMode.Active || _idleCountdown is not null)
+            {
+                _log.LogWarning("Idle countdown not shown: mode {Mode}, countdown already open {Open}", _tracker.Mode, _idleCountdown is not null);
+                return;
+            }
+            try
+            {
+                _idleCountdown = new IdleCountdownWindow(untilIdle);
+                _idleCountdown.Closed += (s, _) => { if (ReferenceEquals(_idleCountdown, s)) _idleCountdown = null; }; // closed by the user
+                _idleCountdown.Show();
+                _log.LogInformation("Idle countdown window shown");
+            }
+            catch (Exception ex)
+            {
+                _idleCountdown = null;
+                _log.LogError(ex, "Idle countdown window could not be shown");
+            }
+        }
+
+        private void CloseCountdown()
+        {
+            _idleCountdown?.CloseQuietly();
+            _idleCountdown = null;
+        }
+
+        private void ShowReturn(IdleReturn info)
+        {
+            _idleReturn?.CloseQuietly();
+            _idleReturn = new IdleReturnWindow(info.IdleDuration);
+            _idleReturn.Answered += async (_, reclassify) =>
+            {
+                _idleReturn = null;
+                if (reclassify) await ReclassifyAsync(info.IdleEventId);
+            };
+            _idleReturn.Show();
+            _idleReturn.Activate();
+        }
+
+        private async Task ReclassifyAsync(Guid idleEventId)
+        {
+            try
+            {
+                await _coordinator.FlushAsync(force: true);   // make sure the idle segment is on the server first
+                await _api.ReclassifyIdleAsync(idleEventId, "Employee marked idle time as work");
+                _log.LogInformation("Idle event {Id} reclassified as work", idleEventId);
+                OnUi(() => Message = null);
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning("Idle event {Id} could not be reclassified: {Error}", idleEventId, ex.GetType().Name + ": " + ex.Message);
+                OnUi(() => Message = "Could not record your choice. That time stays counted as idle.");
+            }
+        }
+
+        /// <summary>
+        /// Tracking (and idle detection) cannot start until the employee accepts the current policy version.
+        /// Open the policy screen once per sign-in so the employee sees it; acceptance is still their own click.
+        /// </summary>
+        private void PromptPolicyIfNeeded()
+        {
+            if (!NeedsPolicy || _policyPrompted || IsInfoVisible) return;
+            _policyPrompted = true;
+            _log.LogInformation("Opening the monitoring policy: version {Version} must be accepted before tracking starts",
+                _coordinator.LastServerStatus?.PolicyVersion);
+            _ = OpenPolicyAsync();
+        }
+
+        private async Task OpenPolicyAsync()
+        {
+            try { await ShowInfoAsync(); }
+            catch (Exception ex)
+            {
+                _log.LogWarning("Could not load the monitoring policy: {Error}", ex.GetType().Name);
+                Message = "Could not load the monitoring information.";
+            }
+        }
+
+        /// <summary>Diagnostics: log each change of tracking mode/reason (e.g. "Stopped: Accept the monitoring policy").</summary>
+        private void LogDecision()
+        {
+            var mode = _tracker.Mode; var reason = _coordinator.Decision.Reason;
+            if (mode == _loggedMode && reason == _loggedReason) return;
+            _loggedMode = mode; _loggedReason = reason;
+            var server = _coordinator.LastServerStatus;
+            _log.Log(mode == TrackingMode.Active ? LogLevel.Information : LogLevel.Warning,
+                "Tracking {Mode}: {Reason} (server allowed={Allowed}, reason={ServerReason}, policyAccepted={Policy}, policyVersion={Version})",
+                mode, reason, server?.Allowed, server?.Reason, server?.PolicyAccepted, server?.PolicyVersion);
+            if (mode == TrackingMode.Active)
+                _log.LogInformation("Idle rule: countdown after {Warn:F0}s without input, idle after a further {Countdown:F0}s",
+                    _tracker.IdleWarningThreshold.TotalSeconds, _tracker.IdleCountdown.TotalSeconds);
+        }
+
+        /// <summary>Diagnostics: last input time and inactivity, every 30 s while recording.</summary>
+        private void LogIdleSample(DateTime now)
+        {
+            if (_tracker.Mode != TrackingMode.Active || now - _lastIdleLog < IdleLogEvery) return;
+            _lastIdleLog = now;
+            _log.LogInformation("Idle check: last input {LastInput:HH:mm:ss}Z, inactive {Inactive:F0}s, warning {Warning}, idle {Idle}",
+                _tracker.LastInputAt?.UtcDateTime, _tracker.LastIdleSpan?.TotalSeconds ?? -1, _tracker.IsWarning, _tracker.IsIdle);
         }
 
         private void OnUi(Action a)

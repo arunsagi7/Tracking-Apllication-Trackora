@@ -79,7 +79,7 @@ namespace Trackora.Desktop.ViewModels
         {
             _dashboard?.Dispose();
             _dashboard = new DashboardViewModel(_profiles, _status, _attendance, _startup, _session,
-                _options.MonitoringPolicyUri, LogoutAsync);
+                _options.MonitoringPolicyUri, _options.WebAppUri, LogoutAsync);
             _dashboard.StatusChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
             _dashboard.Monitor = _monitor;
             Current = _dashboard;

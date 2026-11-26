@@ -1,13 +1,16 @@
 import {
+  AppWindow,
   Building2,
   CalendarCheck,
   ChartColumn,
+  History,
   Image,
   LayoutDashboard,
   Radio,
   ScrollText,
   Settings,
   TrendingUp,
+  UserRound,
   Users,
   Video,
 } from 'lucide-react'
@@ -15,6 +18,7 @@ import type { NavItem } from '@/types'
 
 export const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+  { label: 'Organizations', path: '/platform/organizations', icon: Building2, roles: ['SUPER_ADMIN'] },
   { label: 'Live Monitoring', path: '/live-monitoring', icon: Radio },
   { label: 'Employees', path: '/employees', icon: Users },
   { label: 'Departments', path: '/departments', icon: Building2, roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] },
@@ -25,4 +29,15 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Analytics', path: '/analytics', icon: TrendingUp, roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] },
   { label: 'Reports', path: '/reports', icon: ChartColumn },
   { label: 'Settings', path: '/settings', icon: Settings },
+]
+
+/** The employee self-service dashboard navigation (/me/*). */
+export const EMPLOYEE_NAV_ITEMS: NavItem[] = [
+  { label: 'Overview', path: '/me', icon: LayoutDashboard },
+  { label: 'My Attendance', path: '/me/attendance', icon: CalendarCheck },
+  { label: 'Activity', path: '/me/activity', icon: TrendingUp },
+  { label: 'Applications', path: '/me/apps', icon: AppWindow },
+  { label: 'Work History', path: '/me/history', icon: History },
+  { label: 'Reports', path: '/me/reports', icon: ChartColumn },
+  { label: 'My Profile', path: '/me/profile', icon: UserRound },
 ]

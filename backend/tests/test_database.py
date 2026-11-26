@@ -36,8 +36,10 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "login_attempts", "refresh_tokens", "revoked_access_tokens",  # Step 6 follow-up: sessions
         "attendance", "work_sessions", "break_sessions", "organization_attendance_settings",  # Step 10
         "monitoring_policy_acceptances", "application_usage_events", "activity_state_events",  # Step 12
+        "activity_reclassification_events",  # Employee idle-time reclassification audit
         "application_categories", "analytics_settings",  # Step 13
         "screen_share_requests", "screen_share_audit_events", "desktop_presence",  # Live screen sharing
         "application_icons",  # Application icons and product names
         "live_monitoring_authorizations",  # Admin-direct live monitoring (organization authorization)
+        "rate_limit_events",  # DB-backed rate limiting (Phase A2)
     }

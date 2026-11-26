@@ -513,7 +513,7 @@ export function ProductivityTower({ overview, trendPoints, appsData, departments
       </div>
 
       <DataState loading={loading} error={error} hasData={overview !== null || trendPoints.length > 0} onRetry={onRetry}
-        empty={total === 0} emptyIcon={Boxes} emptyTitle="Nothing to chart yet">
+        empty={total === 0 && view !== 'ops'} emptyIcon={Boxes} emptyTitle="Nothing to chart yet">
         {view === 'chart' ? (
           <div className="p-5">
             <h2 id="pt-title" className="text-sm font-semibold text-ink">Daily comparison</h2>
@@ -537,8 +537,16 @@ export function ProductivityTower({ overview, trendPoints, appsData, departments
             </div>
           </div>
         ) : view === 'ops' ? (
+          <>
+          {total === 0 && (
+            <div role="note" className="flex items-center gap-2 border-b border-[#2a3a5c] bg-[#16223a] px-5 py-2.5 text-xs text-[#a9b6cc]">
+              <Boxes size={14} aria-hidden />
+              <span><b className="font-semibold text-[#eef3fb]">Nothing to chart yet</b> · No activity was recorded for the selected dates. The office fills in once employees clock in with the desktop app.</span>
+            </div>
+          )}
           <OpsCenter overview={overview} layers={layers} activeSeconds={totals.active} idleSeconds={totals.idle}
             departments={departments} appsData={appsData} trendPoints={trendPoints} periodLabel={periodLabel} still={still} runKey={runKey} />
+          </>
         ) : (
           <div className={cn('pt-scene px-4 pb-6 pt-5 sm:px-6', still && 'pt-still')} data-testid="productivity-tower">
             {/* heading, in the poster's style */}

@@ -151,6 +151,41 @@ class ActivityReport(ORMModel):
     rows: list[ReportRow]
 
 
+class MyDailyActivity(ORMModel):
+    date: date
+    active_seconds: int
+    idle_seconds: int
+
+
+class MyAppUsage(ORMModel):
+    app_name: str
+    total_seconds: int
+
+
+class ReclassifyIdleRequest(InputModel):
+    client_event_id: uuid.UUID
+    reason: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+
+class ReclassifyResult(ORMModel):
+    reclassified: bool
+    client_event_id: uuid.UUID
+    state: str
+    seconds: int
+
+
+class MyActivitySummary(ORMModel):
+    """The signed-in employee's own activity over a date range (self-service, no cross-employee data)."""
+
+    date_from: date
+    date_to: date
+    timezone: str
+    total_active_seconds: int
+    total_idle_seconds: int
+    daily: list[MyDailyActivity]
+    apps: list[MyAppUsage]
+
+
 # ---- Application icons (sent once per application by the desktop app) ---------------------------
 MAX_ICONS_PER_REQUEST = 20
 MAX_ICON_BYTES = 24 * 1024

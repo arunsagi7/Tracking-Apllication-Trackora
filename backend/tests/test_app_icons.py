@@ -41,7 +41,7 @@ def worker(client, org):
 def test_policy_discloses_icons_and_needs_new_acceptance(client, org):
     who = make_staff(client, org, "EMPLOYEE", code="ICN-P")
     body = client.get(POL, headers=who["headers"]).json()
-    assert body["version"] == "2026-11-v3" and body["accepted"] is False
+    assert body["version"] == policy.POLICY_VERSION and body["accepted"] is False
     assert any("icon" in line for line in body["collected"])
     # nothing is accepted before the employee accepts the current policy
     assert client.post(ICONS, json={"icons": [icon()]}, headers=who["headers"]).status_code == 403

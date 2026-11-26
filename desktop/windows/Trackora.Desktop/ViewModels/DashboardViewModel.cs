@@ -21,6 +21,7 @@ namespace Trackora.Desktop.ViewModels
         private readonly ISessionState _session;
         private readonly Func<Task> _logout;
         private readonly Uri? _policyUri;
+        private readonly Uri? _webAppUri;
         private readonly DispatcherTimer _tick;
         private DateTime _lastSync = DateTime.MinValue;
         private bool _syncing;
@@ -36,10 +37,10 @@ namespace Trackora.Desktop.ViewModels
 
         public DashboardViewModel(IEmployeeProfileService profiles, ISessionStatusService statusService,
             IAttendanceService attendance, IStartupRegistration startup, ISessionState session, Uri? policyUri,
-            Func<Task> logout)
+            Uri? webAppUri, Func<Task> logout)
         {
             _profiles = profiles; _statusService = statusService; _attendance = attendance;
-            _startup = startup; _session = session; _policyUri = policyUri; _logout = logout;
+            _startup = startup; _session = session; _policyUri = policyUri; _webAppUri = webAppUri; _logout = logout;
             try { _startWithWindows = _startup.IsEnabled; } catch (Exception) { _startWithWindows = false; }
 
             ClockInCommand = new AsyncCommand(() => RunAsync(AttendanceAction.ClockIn), () => Can(AttendanceAction.ClockIn), OnError);
@@ -49,6 +50,7 @@ namespace Trackora.Desktop.ViewModels
             RefreshCommand = new AsyncCommand(() => SyncAsync(showErrors: true), () => !_isBusy, OnError);
             LogoutCommand = new AsyncCommand(() => _logout(), null, OnError);
             OpenPolicyCommand = new RelayCommand(OpenPolicy);
+            OpenDashboardCommand = new RelayCommand(OpenDashboard);
 
             _tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _tick.Tick += (_, _) => OnTick();
@@ -61,6 +63,10 @@ namespace Trackora.Desktop.ViewModels
         public AsyncCommand RefreshCommand { get; }
         public AsyncCommand LogoutCommand { get; }
         public RelayCommand OpenPolicyCommand { get; }
+        public RelayCommand OpenDashboardCommand { get; }
+
+        /// <summary>True when a web dashboard URL is configured, so the "Open my dashboard" button is shown.</summary>
+        public bool HasWebApp => _webAppUri is not null;
 
         /// <summary>The tracking indicator and monitoring information screen (set by MainViewModel).</summary>
         public ActivityMonitorViewModel? Monitor { get; set; }
@@ -290,6 +296,18 @@ namespace Trackora.Desktop.ViewModels
             }
             try { Process.Start(new ProcessStartInfo(_policyUri.ToString()) { UseShellExecute = true }); }
             catch (Exception) { Error = "Could not open the monitoring policy."; }
+        }
+
+        private void OpenDashboard()
+        {
+            if (_webAppUri is null)
+            {
+                Info = "No web dashboard address is configured for this app. Ask your administrator, " +
+                       "or set TRACKORA_WEB_APP_URL to your Trackora web address.";
+                return;
+            }
+            try { Process.Start(new ProcessStartInfo(_webAppUri.ToString()) { UseShellExecute = true }); }
+            catch (Exception) { Error = "Could not open the web dashboard."; }
         }
     }
 }

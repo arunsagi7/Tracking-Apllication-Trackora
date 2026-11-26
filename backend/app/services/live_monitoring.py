@@ -74,7 +74,7 @@ def direct_state(db: Session, organization_id: uuid.UUID, now: datetime) -> Dire
     No organization authorization, notice period or extra policy acceptance is needed (product decision,
     23 Nov 2026). The employee is still shown who is viewing and why, and can stop it, every time.
     """
-    if not get_settings().LIVE_MONITORING_DIRECT_ALLOWED:
+    if not get_settings().direct_monitoring_allowed:
         return "DISABLED_ON_SERVER"
     return "DIRECT_ACTIVE"
 

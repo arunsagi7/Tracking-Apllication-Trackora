@@ -23,4 +23,5 @@ public interface IActivityApi
     Task<PolicyInfo> AcceptPolicyAsync(string version, CancellationToken ct = default);
     Task<TrackingStatusDto> GetTrackingStatusAsync(CancellationToken ct = default);
     Task<UploadResultDto> UploadAsync(UploadRequestDto request, CancellationToken ct = default);
+    Task<ReclassifyResultDto> ReclassifyIdleAsync(Guid clientEventId, string? reason, CancellationToken ct = default);
 }

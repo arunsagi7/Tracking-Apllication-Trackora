@@ -47,9 +47,10 @@ class Settings(BaseSettings):
     # socket peer. With N > 0 the client IP is the Nth address from the RIGHT of X-Forwarded-For (the part the
     # proxies appended, which a client cannot forge). Without this, every user behind a proxy shares one IP.
     TRUSTED_PROXY_HOPS: int = Field(default=0, ge=0, le=5)
-    # Public sign-up creates a brand-new organization. Turn it off on a deployed server once your own
-    # organization exists, so strangers cannot create tenants.
-    ALLOW_PUBLIC_REGISTRATION: bool = True
+    # Public sign-up creates a brand-new organization. OFF by default so a deployment never exposes
+    # unrestricted tenant creation by accident; enable it deliberately (and add email verification +
+    # rate limiting, see docs/security/REGISTRATION_AND_MONITORING.md) only when open sign-up is intended.
+    ALLOW_PUBLIC_REGISTRATION: bool = False
     JWT_ISSUER: str = "trackora"
     JWT_AUDIENCE: str = "trackora-api"
 
@@ -74,16 +75,35 @@ class Settings(BaseSettings):
     SCREEN_SHARE_HEARTBEAT_TIMEOUT_SECONDS: int = Field(default=60, ge=20, le=300)
     SCREEN_SHARE_ONLINE_SECONDS: int = Field(default=45, ge=15, le=300)         # desktop app counts as online if it polled this recently
 
-    # Admin-direct live monitoring (no per-request Allow/Decline). Off unless ALL of these hold: this switch is on,
-    # a SUPER_ADMIN recorded an organization authorization (legal review reference, policy v4), its notice period
-    # has passed, and the employee accepted policy v4 after the notice was published.
-    # Must stay False in production until MFA for administrators exists (enforced below).
-    # Admin-direct live viewing of the organization's own employees. On by default; set False to switch it off
-    # server-wide (every open direct view ends at the next check). The employee always sees who is viewing and why.
-    LIVE_MONITORING_DIRECT_ALLOWED: bool = True
+    # Admin-direct live monitoring (no per-request Allow/Decline). OFF by default. The employee always sees who is
+    # viewing and why, and can stop it. In PRODUCTION this switch is not enough on its own: direct monitoring also
+    # requires administrator MFA to be actually enforced (ADMIN_MFA_ENFORCED). If the switch is on in production
+    # without MFA the app refuses to start (see _direct_monitoring_fails_closed) and the runtime gate
+    # direct_monitoring_allowed stays False, so it can never be enabled silently. Set True only for authorized
+    # non-production testing. See docs/security/REGISTRATION_AND_MONITORING.md.
+    LIVE_MONITORING_DIRECT_ALLOWED: bool = False
+    # Whether administrator multi-factor authentication is implemented AND enforced. MFA does not exist yet, so this
+    # stays False; it is the safeguard that production direct live monitoring depends on. Do not set True without
+    # real, enforced admin MFA: doing so is a deliberate, auditable change, not an accident.
+    ADMIN_MFA_ENFORCED: bool = False
     LIVE_MONITORING_NOTICE_DAYS: int = Field(default=7, ge=1, le=90)           # notice before direct mode takes effect
     LIVE_MONITORING_MAX_DIRECT_PER_HOUR: int = Field(default=10, ge=1, le=100)  # per viewer, against misuse
     LIVE_MONITORING_AUDIT_RETENTION_DAYS: int = Field(default=365, ge=30, le=3650)
+
+    # Rate limiting (DB-backed sliding window; see app/services/rate_limiter.py). Counts requests per subject.
+    # Multi-replica safe (Postgres is the shared counter). Employee activity ingestion fails open on limiter error.
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_REGISTER_MAX: int = Field(default=5, ge=1, le=100000)
+    RATE_LIMIT_REGISTER_WINDOW_MINUTES: int = Field(default=60, ge=1, le=10080)
+    RATE_LIMIT_ACTIVITY_MAX: int = Field(default=60, ge=1, le=1000000)
+    RATE_LIMIT_ACTIVITY_WINDOW_MINUTES: int = Field(default=5, ge=1, le=10080)
+    RATE_LIMIT_SCREENSHARE_ADMIN_MAX: int = Field(default=10, ge=1, le=100000)
+    RATE_LIMIT_SCREENSHARE_ADMIN_WINDOW_MINUTES: int = Field(default=60, ge=1, le=10080)
+    RATE_LIMIT_SCREENSHARE_EMPLOYEE_MAX: int = Field(default=240, ge=1, le=1000000)
+    RATE_LIMIT_SCREENSHARE_EMPLOYEE_WINDOW_MINUTES: int = Field(default=5, ge=1, le=10080)
+    RATE_LIMIT_CLEANUP_PROBABILITY: float = Field(default=0.02, ge=0.0, le=1.0)
+    RATE_LIMIT_RETENTION_MINUTES: int = Field(default=120, ge=1, le=10080)
+    RATE_LIMIT_CLEANUP_BATCH: int = Field(default=500, ge=1, le=1000000)
 
     @field_validator("JWT_SECRET_KEY")
     @classmethod
@@ -121,6 +141,19 @@ class Settings(BaseSettings):
             raise ValueError("LIVEKIT_API_SECRET looks too short - copy the full secret from the LiveKit Cloud dashboard")
         return self
 
+    @model_validator(mode="after")
+    def _direct_monitoring_fails_closed(self) -> "Settings":
+        # Fail closed: production admin-direct live monitoring stays OFF until administrator MFA is actually
+        # enforced. If the switch is enabled in production without MFA, refuse to start rather than silently
+        # monitoring employees. This is enforcement in code, not an advisory comment.
+        if self.is_production and self.LIVE_MONITORING_DIRECT_ALLOWED and not self.ADMIN_MFA_ENFORCED:
+            raise ValueError(
+                "LIVE_MONITORING_DIRECT_ALLOWED is enabled in production but administrator MFA is not enforced "
+                "(ADMIN_MFA_ENFORCED is false). Production direct live monitoring is disabled until MFA is "
+                "implemented and enforced. Refusing to start."
+            )
+        return self
+
     @property
     def livekit_configured(self) -> bool:
         return bool(self.LIVEKIT_URL and self.LIVEKIT_API_KEY and self.LIVEKIT_API_SECRET)
@@ -135,6 +168,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @property
+    def direct_monitoring_allowed(self) -> bool:
+        """Effective gate for admin-direct live monitoring. Fail-closed: in production it also requires
+        administrator MFA to be enforced, so the raw switch alone can never enable it there."""
+        return self.LIVE_MONITORING_DIRECT_ALLOWED and (not self.is_production or self.ADMIN_MFA_ENFORCED)
 
     @property
     def cors_origins(self) -> list[str]:

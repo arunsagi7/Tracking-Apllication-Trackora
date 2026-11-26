@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 
 from app.api.deps import AuthServiceDep, CurrentUserDep, bearer_scheme
+from app.api.ratelimit import rate_limit_register
 from app.core.config import get_settings
 from app.core.exceptions import ForbiddenError
 from app.core.security import decode_access_token
@@ -55,6 +56,7 @@ def _token_response(pair: TokenPair, response: Response) -> TokenResponse:
     response_model=RegisterResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new organization and its first ADMIN",
+    dependencies=[Depends(rate_limit_register)],
 )
 def register(data: RegisterRequest, service: AuthServiceDep) -> RegisterResponse:
     """Public sign-up. Always creates a NEW organization plus one ADMIN user, in one transaction.

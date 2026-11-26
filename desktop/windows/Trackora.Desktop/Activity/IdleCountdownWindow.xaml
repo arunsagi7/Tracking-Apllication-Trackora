@@ -1,0 +1,17 @@
+<Window x:Class="Trackora.Desktop.Activity.IdleCountdownWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Trackora" Width="420" SizeToContent="Height"
+        ResizeMode="NoResize" Topmost="True" ShowActivated="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource BgBrush}">
+    <Border Style="{StaticResource CardStyle}" Margin="16">
+        <StackPanel>
+            <TextBlock Text="Are you still there?" FontSize="18" FontWeight="Bold" Foreground="{StaticResource NavyBrush}" />
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="14" />
+            <TextBlock x:Name="CountdownText" FontSize="40" FontWeight="Bold" HorizontalAlignment="Center"
+                       Margin="0,8,0,0" Foreground="{StaticResource NavyBrush}" />
+            <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"
+                       Text="A key press, mouse click or scroll keeps you active — moving the pointer alone will not. Only timestamps are used, never what you type." />
+        </StackPanel>
+    </Border>
+</Window>

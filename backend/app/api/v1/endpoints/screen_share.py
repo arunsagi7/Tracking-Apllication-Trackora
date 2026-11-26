@@ -3,9 +3,10 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import ScreenShareServiceDep
+from app.api.ratelimit import rate_limit_ss_admin, rate_limit_ss_employee
 from app.schemas.common import Page
 from app.schemas.screen_share import (
     AuditEventOut, CreateAuthorization, CreateShareRequest, Heartbeat, LiveMonitoringStatus, MonitorList, MyPending,
@@ -22,7 +23,8 @@ def employees(service: ScreenShareServiceDep):
     return service.list_employees()
 
 
-@router.post("/requests", response_model=ShareRequestOut, status_code=201, summary="Ask an employee to share their screen")
+@router.post("/requests", response_model=ShareRequestOut, status_code=201, summary="Ask an employee to share their screen",
+             dependencies=[Depends(rate_limit_ss_admin)])
 def create_request(data: CreateShareRequest, service: ScreenShareServiceDep):
     return service.create_request(data.employee_id)
 
@@ -62,7 +64,8 @@ def sessions(service: ScreenShareServiceDep, page: Annotated[int, Query(ge=1)] =
 
 
 @router.post("/direct", response_model=ShareRequestOut, status_code=201,
-             summary="Start live monitoring directly (needs an authorization in force and a reason)")
+             summary="Start live monitoring directly (needs an authorization in force and a reason)",
+             dependencies=[Depends(rate_limit_ss_admin)])
 def start_direct(data: StartDirectView, service: ScreenShareServiceDep):
     return service.start_direct(data.employee_id, data.reason)
 
@@ -105,32 +108,38 @@ def my_pending(service: ScreenShareServiceDep):
     return service.my_pending()
 
 
-@router.post("/my/{request_id}/approve", response_model=PublisherToken, summary="Employee approves: returns the publish token")
+@router.post("/my/{request_id}/approve", response_model=PublisherToken, summary="Employee approves: returns the publish token",
+             dependencies=[Depends(rate_limit_ss_employee)])
 def approve(request_id: uuid.UUID, service: ScreenShareServiceDep):
     return service.approve(request_id)
 
 
 @router.post("/my/{request_id}/direct-token", response_model=PublisherToken,
-             summary="Desktop app: publish token for a direct live view (shown with the red indicator)")
+             summary="Desktop app: publish token for a direct live view (shown with the red indicator)",
+             dependencies=[Depends(rate_limit_ss_employee)])
 def direct_token(request_id: uuid.UUID, service: ScreenShareServiceDep):
     return service.direct_publisher_token(request_id)
 
 
-@router.post("/my/{request_id}/reject", response_model=ShareRequestOut, summary="Employee declines")
+@router.post("/my/{request_id}/reject", response_model=ShareRequestOut, summary="Employee declines",
+             dependencies=[Depends(rate_limit_ss_employee)])
 def reject(request_id: uuid.UUID, service: ScreenShareServiceDep):
     return service.reject(request_id)
 
 
-@router.post("/my/{request_id}/started", response_model=ShareRequestOut, summary="Desktop app: the screen is now being published")
+@router.post("/my/{request_id}/started", response_model=ShareRequestOut, summary="Desktop app: the screen is now being published",
+             dependencies=[Depends(rate_limit_ss_employee)])
 def started(request_id: uuid.UUID, service: ScreenShareServiceDep):
     return service.started(request_id)
 
 
-@router.post("/my/{request_id}/heartbeat", response_model=Heartbeat, summary="Desktop app: still sharing (every ~15 s)")
+@router.post("/my/{request_id}/heartbeat", response_model=Heartbeat, summary="Desktop app: still sharing (every ~15 s)",
+             dependencies=[Depends(rate_limit_ss_employee)])
 def heartbeat(request_id: uuid.UUID, service: ScreenShareServiceDep):
     return service.heartbeat(request_id)
 
 
-@router.post("/my/{request_id}/stop", response_model=ShareRequestOut, summary="Employee stops sharing")
+@router.post("/my/{request_id}/stop", response_model=ShareRequestOut, summary="Employee stops sharing",
+             dependencies=[Depends(rate_limit_ss_employee)])
 def stop(request_id: uuid.UUID, service: ScreenShareServiceDep):
     return service.stop(request_id)

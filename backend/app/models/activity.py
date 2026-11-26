@@ -108,3 +108,32 @@ class ActivityStateEvent(CreatedAtMixin, Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     duration_seconds: Mapped[int] = mapped_column(Integer)
+    # Employee self-service: an IDLE segment the employee chose to count as work. ``state`` stays the
+    # ground truth (IDLE); ``reclassified_to`` (ACTIVE) records their deliberate choice. Summaries use
+    # COALESCE(reclassified_to, state). Never set automatically.
+    reclassified_to: Mapped[ActivityState | None] = mapped_column(
+        Enum(ActivityState, name="activity_state", create_type=False), nullable=True)
+    reclassified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ActivityReclassificationEvent(CreatedAtMixin, Base):
+    """Append-only audit of an employee reclassifying one of their own IDLE segments as work."""
+
+    __tablename__ = "activity_reclassification_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"], ["employees.id", "employees.organization_id"],
+            name="fk_activity_reclass_employee_org",
+        ),
+        ForeignKeyConstraint(["state_event_id"], ["activity_state_events.id"], name="fk_activity_reclass_state_event"),
+        Index("ix_activity_reclass_org_time", "organization_id", "occurred_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    employee_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    state_event_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    from_state: Mapped[ActivityState] = mapped_column(Enum(ActivityState, name="activity_state", create_type=False))
+    to_state: Mapped[ActivityState] = mapped_column(Enum(ActivityState, name="activity_state", create_type=False))
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

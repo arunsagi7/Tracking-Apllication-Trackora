@@ -1,10 +1,11 @@
-import { AlertCircle, ArrowLeft, Pencil, RefreshCw } from 'lucide-react'
+import { AlertCircle, ArrowLeft, KeyRound, Pencil, RefreshCw } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { PageHeader } from '@/components/common/PageHeader'
 import { EmployeeFormModal } from '@/components/employees/EmployeeFormModal'
+import { ResetPasswordModal } from '@/components/employees/ResetPasswordModal'
 import { EmploymentBadge } from '@/components/employees/EmploymentBadge'
 import { useDepartments } from '@/hooks/useDepartments'
 import { employeeService } from '@/services/employeeService'
@@ -27,12 +28,13 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
 export default function EmployeeProfilePage() {
   const { id = '' } = useParams()
   const user = useAuthStore((s) => s.user)
-  const { canEdit, limitedEdit } = employeePermissions(user)
+  const { canEdit, limitedEdit, canResetPassword } = employeePermissions(user)
   const { departments, loading: departmentsLoading } = useDepartments(canEdit)
 
   const [result, setResult] = useState<{ key: string; employee: EmployeeRecord | null; error: { message: string; notFound: boolean } | null } | null>(null)
   const [tick, setTick] = useState(0)
   const [editing, setEditing] = useState(false)
+  const [resetting, setResetting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
   const key = `${id}:${tick}`
@@ -92,7 +94,18 @@ export default function EmployeeProfilePage() {
       <PageHeader
         title={fullName(employee)}
         description={employee.designation ?? 'Employee profile'}
-        actions={canEdit ? <Button variant="primary" onClick={() => setEditing(true)}><Pencil size={16} aria-hidden /> Edit</Button> : undefined}
+        actions={
+          canEdit || canResetPassword ? (
+            <div className="flex flex-wrap gap-2">
+              {canResetPassword && (
+                <Button variant="secondary" onClick={() => setResetting(true)}><KeyRound size={16} aria-hidden /> Reset password</Button>
+              )}
+              {canEdit && (
+                <Button variant="primary" onClick={() => setEditing(true)}><Pencil size={16} aria-hidden /> Edit</Button>
+              )}
+            </div>
+          ) : undefined
+        }
       />
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
       <Card className="p-6">
@@ -116,6 +129,13 @@ export default function EmployeeProfilePage() {
           limitedEdit={limitedEdit}
           onClose={() => setEditing(false)}
           onSaved={(saved) => { setResult({ key, employee: saved, error: null }); setEditing(false); setNotice('Changes saved.') }}
+        />
+      )}
+      {resetting && (
+        <ResetPasswordModal
+          employee={employee}
+          onClose={() => setResetting(false)}
+          onDone={() => { setResetting(false); setNotice('Password updated. The employee has been signed out of all their sessions.') }}
         />
       )}
     </>

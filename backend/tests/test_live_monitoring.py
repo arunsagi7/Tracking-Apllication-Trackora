@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 import jwt
 import pytest
+from pydantic import ValidationError
 
 from app.core import monitoring_policy as policy
 from app.core.config import get_settings
@@ -101,9 +102,9 @@ def status(client, admin, rid):
 # ---- off by default, and who may switch it on -------------------------------------------------------------
 
 
-def test_direct_viewing_needs_no_authorization_notice_or_policy_acceptance(client, org, worker, set_now, lk):
+def test_direct_viewing_needs_no_authorization_notice_or_policy_acceptance(client, org, worker, set_now, lk, switch):
     admin = org_headers(org)
-    assert get_settings().LIVE_MONITORING_DIRECT_ALLOWED is True  # on by default
+    assert get_settings().direct_monitoring_allowed is True  # enabled for this test via the switch fixture (non-production)
     at_work(client, worker, set_now)  # the worker never accepted any policy
     lst = client.get(f"{SS}/employees", headers=admin).json()
     row = next(i for i in lst["items"] if i["employee_id"] == worker["id"])
@@ -157,9 +158,17 @@ def test_authorization_needs_the_server_switch_and_complete_legal_fields(client,
     assert authorize(client, root, org, legal_review_approved_on="2099-01-01").status_code == 422  # not reviewed yet
 
 
-def test_the_switch_is_on_by_default_in_every_environment_and_can_be_turned_off():
-    assert _settings().LIVE_MONITORING_DIRECT_ALLOWED is True  # ENVIRONMENT=production
-    assert _settings(LIVE_MONITORING_DIRECT_ALLOWED=False).LIVE_MONITORING_DIRECT_ALLOWED is False
+def test_direct_monitoring_is_off_by_default_and_fails_closed_in_production():
+    # OFF by default in every environment, including production (_settings() uses ENVIRONMENT=production).
+    assert _settings().LIVE_MONITORING_DIRECT_ALLOWED is False
+    assert _settings().direct_monitoring_allowed is False
+    # Non-production may enable it for authorized testing.
+    assert _settings(ENVIRONMENT="development", LIVE_MONITORING_DIRECT_ALLOWED=True).direct_monitoring_allowed is True
+    # Production with the switch on but MFA not enforced refuses to start (fail closed).
+    with pytest.raises(ValidationError):
+        _settings(LIVE_MONITORING_DIRECT_ALLOWED=True)
+    # Production is allowed only once administrator MFA is actually enforced.
+    assert _settings(LIVE_MONITORING_DIRECT_ALLOWED=True, ADMIN_MFA_ENFORCED=True).direct_monitoring_allowed is True
 
 
 # ---- notice period and policy v4 ------------------------------------------------------------------------

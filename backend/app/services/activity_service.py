@@ -42,6 +42,11 @@ from app.schemas.activity import (
     AppUsageSummary,
     IdleRow,
     IdleSummary,
+    MyActivitySummary,
+    MyAppUsage,
+    MyDailyActivity,
+    ReclassifyIdleRequest,
+    ReclassifyResult,
     PolicyResponse,
     RejectedEvent,
     ReportApp,
@@ -323,7 +328,7 @@ class ActivityService:
             for a in self.repo.timeline_apps(self.organization_id, employee.id, start, end)
         ] + [
             TimelineItem(kind="STATE", started_at=s.started_at, ended_at=s.ended_at, duration_seconds=s.duration_seconds,
-                         state=s.state)
+                         state=s.reclassified_to or s.state)
             for s in self.repo.timeline_states(self.organization_id, employee.id, start, end)
         ]
         items.sort(key=lambda i: (i.started_at, i.kind))
@@ -388,3 +393,43 @@ class ActivityService:
                 idle_seconds=r["idle"], active_seconds=r["active"],
                 apps=[ReportApp(app_name=k, seconds=v) for k, v in apps]))
         return ActivityReport(date_from=start, date_to=end, timezone=tz_name, rows=result)
+
+    def my_summary(self, d_from, d_to) -> MyActivitySummary:
+        """The signed-in employee's own active/idle totals, per-day series and app usage for a range.
+
+        Self-only: scoped to this employee's id, so no other employee's data can appear.
+        """
+        employee = self._my_employee()
+        start, end = self._range(d_from, d_to)
+        tz_name = self._tz_name()
+        daily: dict = {}
+        for _eid, _code, _first, _last, _dept, day, state, seconds in self.repo.report_state_rows(
+                self.organization_id, start, end, tz_name, None, employee.id):
+            bucket = daily.setdefault(day, {"active": 0, "idle": 0})
+            bucket["idle" if state == ActivityState.IDLE else "active"] += int(seconds)
+        series = [MyDailyActivity(date=day, active_seconds=v["active"], idle_seconds=v["idle"])
+                  for day, v in sorted(daily.items())]
+        apps = [MyAppUsage(app_name=name, total_seconds=secs)
+                for name, secs, _count in self.repo.app_totals(
+                    self.organization_id, start, end, tz_name, None, employee.id)]
+        return MyActivitySummary(
+            date_from=start, date_to=end, timezone=tz_name,
+            total_active_seconds=sum(x.active_seconds for x in series),
+            total_idle_seconds=sum(x.idle_seconds for x in series),
+            daily=series, apps=apps)
+
+    def reclassify_idle(self, client_event_id, reason) -> ReclassifyResult:
+        """The employee marks one of their OWN idle segments as work. Idle stays the ground truth;
+        the choice is recorded on the row and in an append-only audit. Never done automatically.
+        """
+        employee = self._my_employee()
+        event = self.repo.find_state_event(self.organization_id, employee.id, client_event_id)
+        if event is None:
+            raise NotFoundError("Activity segment not found")
+        if event.state != ActivityState.IDLE:
+            raise BusinessRuleError("Only idle time can be reclassified as work")
+        if event.reclassified_to is None:
+            self.repo.reclassify_state_event(event, ActivityState.ACTIVE, reason, self._now())
+            self.db.commit()
+        return ReclassifyResult(reclassified=True, client_event_id=client_event_id,
+                                state=ActivityState.ACTIVE.value, seconds=event.duration_seconds)

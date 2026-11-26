@@ -5,7 +5,12 @@ from sqlalchemy import Date, cast, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.models.activity import ActivityStateEvent, ApplicationUsageEvent, MonitoringPolicyAcceptance
+from app.models.activity import (
+    ActivityReclassificationEvent,
+    ActivityStateEvent,
+    ApplicationUsageEvent,
+    MonitoringPolicyAcceptance,
+)
 from app.models.attendance import WorkSession
 from app.models.department import Department
 from app.models.employee import Employee
@@ -102,13 +107,14 @@ class ActivityRepository:
     def state_totals_by_employee(self, organization_id, d_from, d_to, tz, department_id, employee_id):
         m = ActivityStateEvent
         _, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)
+        effective = func.coalesce(m.reclassified_to, m.state)
         q = (select(Employee.id, Employee.employee_code, Employee.first_name, Employee.last_name,
-                    Department.name, m.state, func.sum(m.duration_seconds), func.count())
+                    Department.name, effective, func.sum(m.duration_seconds), func.count())
              .join(Employee, (Employee.id == m.employee_id) & (Employee.organization_id == m.organization_id))
              .outerjoin(Department, Department.id == Employee.department_id)
              .where(*cond)
              .group_by(Employee.id, Employee.employee_code, Employee.first_name, Employee.last_name,
-                       Department.name, m.state))
+                       Department.name, effective))
         return list(self.db.execute(q))
 
     def report_app_rows(self, organization_id, d_from, d_to, tz, department_id, employee_id):
@@ -126,14 +132,31 @@ class ActivityRepository:
     def report_state_rows(self, organization_id, d_from, d_to, tz, department_id, employee_id):
         m = ActivityStateEvent
         day, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)
+        effective = func.coalesce(m.reclassified_to, m.state)
         q = (select(Employee.id, Employee.employee_code, Employee.first_name, Employee.last_name,
-                    Department.name, day.label("day"), m.state, func.sum(m.duration_seconds))
+                    Department.name, day.label("day"), effective, func.sum(m.duration_seconds))
              .join(Employee, (Employee.id == m.employee_id) & (Employee.organization_id == m.organization_id))
              .outerjoin(Department, Department.id == Employee.department_id)
              .where(*cond)
              .group_by(Employee.id, Employee.employee_code, Employee.first_name, Employee.last_name,
-                       Department.name, day, m.state))
+                       Department.name, day, effective))
         return list(self.db.execute(q))
+
+    def find_state_event(self, organization_id, employee_id, client_event_id):
+        m = ActivityStateEvent
+        return self.db.scalar(select(m).where(
+            m.organization_id == organization_id, m.employee_id == employee_id,
+            m.client_event_id == client_event_id))
+
+    def reclassify_state_event(self, event, to_state, reason, now):
+        """Record the employee's choice on the row and append an audit event. Caller ensures it is IDLE."""
+        self.db.add(ActivityReclassificationEvent(
+            organization_id=event.organization_id, employee_id=event.employee_id,
+            state_event_id=event.id, from_state=event.state, to_state=to_state,
+            reason=reason, occurred_at=now))
+        event.reclassified_to = to_state
+        event.reclassified_at = now
+        self.db.flush()
 
 
 __all__ = ["ActivityRepository", "ActivityState"]

@@ -32,7 +32,7 @@ export function OverviewTab({ filters }: { filters: AnalyticsFilters }) {
   return (
     <div className="w-full">
       <DataState loading={overview.loading} error={overview.error} hasData={o !== null} onRetry={overview.reload}>
-        {o !== null && !noActivity && (
+        {o !== null && (
           <ProductivityTower
             overview={o}
             trendPoints={trend.data?.points ?? []}

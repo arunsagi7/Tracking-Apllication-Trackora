@@ -276,6 +276,65 @@ def test_employee_sees_own_but_not_others(client, org, ready):
         assert client.get(f"{ACT}/{path}?date_from={DAY}&date_to={DAY}", headers=who["headers"]).status_code == 403
 
 
+def test_my_summary_returns_own_activity(client, ready):
+    who, sid = ready
+    seed(client, who, sid)
+    r = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["total_active_seconds"], body["total_idle_seconds"]) == (1500, 600)
+    assert {a["app_name"]: a["total_seconds"] for a in body["apps"]} == {"chrome": 1200, "excel": 300}
+    assert body["daily"] == [{"date": DAY, "active_seconds": 1500, "idle_seconds": 600}]
+
+
+def test_my_summary_is_isolated_and_available_to_employees(client, org, ready):
+    who, sid = ready
+    seed(client, who, sid)
+    other = make_staff(client, org, "EMPLOYEE", code="W-9")
+    # An employee may read their OWN summary, even though apps/idle/report are manager-only (403) for them.
+    assert client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).status_code == 200
+    # A different employee sees only their own (empty) data, never W-1's.
+    theirs = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=other["headers"]).json()
+    assert theirs["total_active_seconds"] == 0 and theirs["apps"] == [] and theirs["daily"] == []
+
+
+def test_employee_can_reclassify_own_idle_as_work(client, ready):
+    who, sid = ready
+    idle_id = str(uuid.uuid4())
+    upload(client, who, sid, states=[
+        state_event("ACTIVE", "09:05", "09:20"),
+        state_event("IDLE", "09:20", "09:30", eid=idle_id),
+    ])
+    before = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).json()
+    assert (before["total_active_seconds"], before["total_idle_seconds"]) == (900, 600)
+    r = client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id, "reason": "reviewing a document"}, headers=who["headers"])
+    assert r.status_code == 200, r.text
+    assert r.json()["reclassified"] is True and r.json()["state"] == "ACTIVE"
+    after = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).json()
+    assert (after["total_active_seconds"], after["total_idle_seconds"]) == (1500, 0)
+
+
+def test_reclassify_is_idempotent_and_isolated(client, org, ready):
+    who, sid = ready
+    idle_id = str(uuid.uuid4())
+    upload(client, who, sid, states=[state_event("IDLE", "09:20", "09:30", eid=idle_id)])
+    assert client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id}, headers=who["headers"]).status_code == 200
+    assert client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id}, headers=who["headers"]).status_code == 200
+    # still exactly one idle->active reclassification in effect: 600s now active, 0 idle
+    after = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).json()
+    assert (after["total_active_seconds"], after["total_idle_seconds"]) == (600, 0)
+    other = make_staff(client, org, "EMPLOYEE", code="W-8")
+    assert client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id}, headers=other["headers"]).status_code == 404
+
+
+def test_cannot_reclassify_active_time(client, ready):
+    who, sid = ready
+    active_id = str(uuid.uuid4())
+    upload(client, who, sid, states=[state_event("ACTIVE", "09:05", "09:20", eid=active_id)])
+    r = client.post(f"{ACT}/idle/reclassify", json={"client_event_id": active_id}, headers=who["headers"])
+    assert r.status_code == 422
+
+
 def test_admin_sees_employee_timeline_and_summaries(client, org, ready):
     who, sid = ready
     seed(client, who, sid)

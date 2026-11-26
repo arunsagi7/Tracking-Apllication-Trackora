@@ -41,31 +41,62 @@ public sealed record UploadRequestDto(Guid WorkSessionId, List<AppEventDto> AppE
 public sealed record RejectedEventDto(Guid ClientEventId, string Reason);
 public sealed record UploadResultDto(int Accepted, int Duplicates, int Rejected, List<RejectedEventDto> RejectedEvents);
 
+/// <summary>POST /activity/idle/reclassify: the employee marks one of their own idle segments as work.</summary>
+public sealed record ReclassifyIdleRequestDto(Guid ClientEventId, string? Reason);
+public sealed record ReclassifyResultDto(bool Reclassified, Guid ClientEventId, string State, int Seconds);
+
+/// <summary>Raised when the employee returns after an idle period, so the app can offer to reclassify it.</summary>
+public sealed record IdleReturn(Guid IdleEventId, TimeSpan IdleDuration, DateTimeOffset IdleStart, DateTimeOffset IdleEnd);
+
 public sealed class ActivityTrackerOptions
 {
-    public static readonly TimeSpan MinIdleThreshold = TimeSpan.FromSeconds(30);
-    public static readonly TimeSpan MaxIdleThreshold = TimeSpan.FromHours(2);
-    public static readonly TimeSpan DefaultIdleThreshold = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan MinIdleWarning = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan MaxIdleWarning = TimeSpan.FromHours(2);
+    public static readonly TimeSpan DefaultIdleWarning = TimeSpan.FromMinutes(4);
+    public static readonly TimeSpan MinCountdown = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan MaxCountdown = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan DefaultCountdown = TimeSpan.FromSeconds(30);
 
-    private TimeSpan _idle = DefaultIdleThreshold;
+    private TimeSpan _warning = DefaultIdleWarning;
+    private TimeSpan _countdown = DefaultCountdown;
 
-    /// <summary>No keyboard or mouse use for this long means "idle". Default 5 minutes, clamped to 30 s - 2 h.</summary>
-    public TimeSpan IdleThreshold
+    /// <summary>No keyboard or mouse use for this long triggers the on-screen countdown. Default 4 minutes,
+    /// clamped to 30 s - 2 h.</summary>
+    public TimeSpan IdleWarningThreshold
     {
-        get => _idle;
-        init => _idle = value < MinIdleThreshold ? MinIdleThreshold : value > MaxIdleThreshold ? MaxIdleThreshold : value;
+        get => _warning;
+        init => _warning = value < MinIdleWarning ? MinIdleWarning : value > MaxIdleWarning ? MaxIdleWarning : value;
     }
 
-    /// <summary>Long stretches are saved in pieces so little is lost if the PC loses power.</summary>
+    /// <summary>The visible countdown shown before idle actually begins. Default 30 s, clamped to 5 s - 2 min.</summary>
+    public TimeSpan IdleCountdown
+    {
+        get => _countdown;
+        init => _countdown = value < MinCountdown ? MinCountdown : value > MaxCountdown ? MaxCountdown : value;
+    }
+
+    /// <summary>Time from the last input until the employee is counted idle: warning threshold + countdown.
+    /// Grace model: everything before this point is still ACTIVE.</summary>
+    public TimeSpan IdleThreshold => IdleWarningThreshold + IdleCountdown;
+
+    /// <summary>Long ACTIVE stretches are saved in pieces so little is lost if the PC loses power. Idle is
+    /// never split: one idle segment per away period.</summary>
     public TimeSpan MaxSegment { get; init; } = TimeSpan.FromMinutes(5);
 
-    public const string IdleVariable = "TRACKORA_IDLE_THRESHOLD_SECONDS";
+    public const string WarningVariable = "TRACKORA_IDLE_WARNING_SECONDS";
+    public const string CountdownVariable = "TRACKORA_IDLE_COUNTDOWN_SECONDS";
+    // Backward compatibility: the old single idle-threshold variable now sets the warning threshold.
+    public const string LegacyIdleVariable = "TRACKORA_IDLE_THRESHOLD_SECONDS";
 
     public static ActivityTrackerOptions FromEnvironment(Func<string, string?>? get = null)
     {
         get ??= Environment.GetEnvironmentVariable;
-        return int.TryParse(get(IdleVariable), out var seconds) && seconds > 0
-            ? new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromSeconds(seconds) }
-            : new ActivityTrackerOptions();
+        var defaults = new ActivityTrackerOptions();
+        var warning = ParseSeconds(get(WarningVariable)) ?? ParseSeconds(get(LegacyIdleVariable)) ?? defaults.IdleWarningThreshold;
+        var countdown = ParseSeconds(get(CountdownVariable)) ?? defaults.IdleCountdown;
+        return new ActivityTrackerOptions { IdleWarningThreshold = warning, IdleCountdown = countdown };
     }
+
+    private static TimeSpan? ParseSeconds(string? value) =>
+        int.TryParse(value, out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
 }

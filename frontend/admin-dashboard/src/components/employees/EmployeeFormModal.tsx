@@ -221,7 +221,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
                     <option value="MANAGER">Manager</option>
                   </select>
                 </Field>
-                <Field id="password" label="Initial password" error={errors.password} hint="Leave empty to create the profile without a login. Min 12 characters with upper, lower, number and symbol.">
+                <Field id="password" label="Initial password" error={errors.password} hint="Leave empty to create the profile without a login. Min 8 characters with at least one letter and one number.">
                   <input id="password" type="password" value={form.password} onChange={(e) => set('password', e.target.value)} maxLength={128} aria-invalid={err('password')} aria-describedby={describe('password')} className={fieldClass(err('password'))} autoComplete="new-password" />
                 </Field>
               </div>

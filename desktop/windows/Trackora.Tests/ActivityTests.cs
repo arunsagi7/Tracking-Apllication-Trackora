@@ -39,6 +39,13 @@ internal sealed class FakeActivityApi : IActivityApi
         Uploads.Add(request);
         return Task.FromResult(new UploadResultDto(request.AppEvents.Count + request.StateEvents.Count, 0, 0, new()));
     }
+    public List<Guid> Reclassified { get; } = new();
+    public Task<ReclassifyResultDto> ReclassifyIdleAsync(Guid clientEventId, string? reason, CancellationToken ct = default)
+    {
+        if (Fail is not null) throw Fail;
+        Reclassified.Add(clientEventId);
+        return Task.FromResult(new ReclassifyResultDto(true, clientEventId, "ACTIVE", 0));
+    }
 }
 
 public class TrackerTests
@@ -112,43 +119,50 @@ public class TrackerTests
     }
 
     [Fact]
-    public void Idle_StartsAtLastInput_NotAtDetection()
+    public void Idle_StartsAfterGrace_NotAtLastInput()
     {
-        var t = Make(new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromMinutes(5) });
-        t.Start(_emp, _ws); _fg.Current = App("code", 1);
+        var o = new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(30), IdleCountdown = TimeSpan.FromSeconds(30) };
+        var t = Make(o); t.Start(_emp, _ws); _fg.Current = App("code", 1);
         var start = _clock.UtcNow;
-        t.Tick();                                              // t+0   active, input just happened
-        _clock.Advance(100); _idle.Idle = TimeSpan.Zero; t.Tick();  // t+100 user still typing
-        _clock.Advance(100); _idle.Idle = TimeSpan.FromSeconds(100); t.Tick(); // t+200 quiet for 100 s
-        Assert.False(t.IsIdle);                                // below the 5-minute threshold
-        _clock.Advance(250); _idle.Idle = TimeSpan.FromSeconds(350); t.Tick(); // t+450 quiet for 350 s
+        t.Tick();                                                       // t+0  active
+        _clock.Advance(100); _idle.Idle = TimeSpan.Zero; t.Tick();      // t+100 last input here
+        _clock.Advance(40); _idle.Idle = TimeSpan.FromSeconds(40); t.Tick();  // t+140 quiet 40s -> warning, not idle
+        Assert.False(t.IsIdle); Assert.True(t.IsWarning);
+        _clock.Advance(40); _idle.Idle = TimeSpan.FromSeconds(80); t.Tick();  // t+180 quiet 80s >= 60s -> idle
         Assert.True(t.IsIdle);
         var active = All().Single(e => e.State == "ACTIVE");
-        Assert.Equal("ACTIVE", active.State);
         Assert.Equal(start, active.StartedAt);
-        Assert.Equal(start.AddSeconds(100), active.EndedAt);   // idle began at the last input, t+100
+        Assert.Equal(start.AddSeconds(160), active.EndedAt);            // idle begins at lastInput(+100) + 60s grace
         var app = All().Single(e => e.Kind == ActivityKind.App);
-        Assert.Equal(active.EndedAt, app.EndedAt);             // app use ends where idle begins
+        Assert.Equal(active.EndedAt, app.EndedAt);                      // app use ends where idle begins
     }
 
     [Fact]
-    public void IdleThreshold_DefaultsToFiveMinutes_AndIsConfigurable()
+    public void IdleThreshold_IsWarningPlusCountdown_WithDefaultsAndEnv()
     {
-        Assert.Equal(TimeSpan.FromMinutes(5), new ActivityTrackerOptions().IdleThreshold);
-        Assert.Equal(TimeSpan.FromMinutes(2), new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromMinutes(2) }.IdleThreshold);
-        Assert.Equal(ActivityTrackerOptions.MinIdleThreshold, new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromSeconds(1) }.IdleThreshold);
-        Assert.Equal(ActivityTrackerOptions.MaxIdleThreshold, new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromDays(3) }.IdleThreshold);
-        Assert.Equal(TimeSpan.FromSeconds(90), ActivityTrackerOptions.FromEnvironment(k => "90").IdleThreshold);
-        Assert.Equal(TimeSpan.FromMinutes(5), ActivityTrackerOptions.FromEnvironment(k => "abc").IdleThreshold);
-        Assert.Equal(TimeSpan.FromMinutes(5), ActivityTrackerOptions.FromEnvironment(k => null).IdleThreshold);
+        var def = new ActivityTrackerOptions();
+        Assert.Equal(TimeSpan.FromMinutes(4), def.IdleWarningThreshold);
+        Assert.Equal(TimeSpan.FromSeconds(30), def.IdleCountdown);
+        Assert.Equal(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(30), def.IdleThreshold);
+        Assert.Equal(ActivityTrackerOptions.MinIdleWarning, new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(1) }.IdleWarningThreshold);
+        Assert.Equal(ActivityTrackerOptions.MaxIdleWarning, new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromDays(3) }.IdleWarningThreshold);
+        var fromEnv = ActivityTrackerOptions.FromEnvironment(k =>
+            k == ActivityTrackerOptions.WarningVariable ? "120" : k == ActivityTrackerOptions.CountdownVariable ? "15" : null);
+        Assert.Equal(TimeSpan.FromSeconds(120), fromEnv.IdleWarningThreshold);
+        Assert.Equal(TimeSpan.FromSeconds(15), fromEnv.IdleCountdown);
+        var legacy = ActivityTrackerOptions.FromEnvironment(k => k == ActivityTrackerOptions.LegacyIdleVariable ? "90" : null);
+        Assert.Equal(TimeSpan.FromSeconds(90), legacy.IdleWarningThreshold);
+        var none = ActivityTrackerOptions.FromEnvironment(k => null);
+        Assert.Equal(TimeSpan.FromMinutes(4), none.IdleWarningThreshold);
+        Assert.Equal(TimeSpan.FromSeconds(30), none.IdleCountdown);
     }
 
     [Fact]
     public void ActiveRecovery_ClosesIdleAndOpensApp()
     {
-        var t = Make(new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromSeconds(60) });
-        t.Start(_emp, _ws); _fg.Current = App("code", 1); t.Tick();
-        _clock.Advance(120); _idle.Idle = TimeSpan.FromSeconds(120); t.Tick();           // idle, backdated to start
+        var o = new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(30), IdleCountdown = TimeSpan.FromSeconds(30) };
+        var t = Make(o); t.Start(_emp, _ws); _fg.Current = App("code", 1); t.Tick();
+        _clock.Advance(120); _idle.Idle = TimeSpan.FromSeconds(120); t.Tick();             // quiet 120s >= 60 -> idle
         Assert.True(t.IsIdle); Assert.Null(t.CurrentApp);
         _clock.Advance(100); _idle.Idle = TimeSpan.FromSeconds(1); t.Tick();               // user is back
         Assert.False(t.IsIdle); Assert.Equal("code", t.CurrentApp);
@@ -159,11 +173,45 @@ public class TrackerTests
     [Fact]
     public void NoAppUsageIsRecordedWhileIdle()
     {
-        var t = Make(new ActivityTrackerOptions { IdleThreshold = TimeSpan.FromSeconds(60) });
-        t.Start(_emp, _ws); _fg.Current = App("code", 1); t.Tick();
+        var o = new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(30), IdleCountdown = TimeSpan.FromSeconds(30) };
+        var t = Make(o); t.Start(_emp, _ws); _fg.Current = App("code", 1); t.Tick();
         _clock.Advance(100); _idle.Idle = TimeSpan.FromSeconds(100); t.Tick();
         _fg.Current = App("chrome", 2); _clock.Advance(60); _idle.Idle = TimeSpan.FromSeconds(160); t.Tick(); t.Stop();
         Assert.DoesNotContain(All(), e => e.AppName == "chrome");
+    }
+
+    [Fact]
+    public void Warning_FiresThenCancels_WhenActivityResumes()
+    {
+        var o = new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(30), IdleCountdown = TimeSpan.FromSeconds(30) };
+        var t = Make(o); t.Start(_emp, _ws); _fg.Current = App("code", 1); t.Tick();
+        TimeSpan? warned = null; var canceled = false;
+        t.IdleWarningStarted += u => warned = u;
+        t.IdleWarningCanceled += (_, _) => canceled = true;
+        _clock.Advance(40); _idle.Idle = TimeSpan.FromSeconds(40); t.Tick();   // quiet 40s -> warning
+        Assert.True(t.IsWarning); Assert.NotNull(warned);
+        _clock.Advance(5); _idle.Idle = TimeSpan.Zero; t.Tick();               // moved the mouse
+        Assert.False(t.IsWarning); Assert.True(canceled); Assert.False(t.IsIdle);
+        Assert.DoesNotContain(All(), e => e.State == "IDLE");                  // never became idle
+    }
+
+    [Fact]
+    public void Return_ClosesExactlyOneIdleSegment_AndRaisesReturnedFromIdle()
+    {
+        var o = new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(30), IdleCountdown = TimeSpan.FromSeconds(30) };
+        var t = Make(o); t.Start(_emp, _ws); _fg.Current = App("code", 1); t.Tick();
+        IdleReturn? ret = null; var confirmed = false;
+        t.IdleConfirmed += (_, _) => confirmed = true;
+        t.ReturnedFromIdle += r => ret = r;
+        _clock.Advance(40); _idle.Idle = TimeSpan.FromSeconds(40); t.Tick();     // warning
+        _clock.Advance(600); _idle.Idle = TimeSpan.FromSeconds(640); t.Tick();   // long idle, well over MaxSegment
+        Assert.True(t.IsIdle); Assert.True(confirmed);
+        _clock.Advance(100); _idle.Idle = TimeSpan.FromSeconds(1); t.Tick();     // back
+        Assert.False(t.IsIdle);
+        var idles = All().Where(e => e.State == "IDLE").ToList();
+        Assert.Single(idles);                                                   // ONE idle segment per away period
+        Assert.NotNull(ret);
+        Assert.Equal(idles[0].EventId, ret!.IdleEventId);                       // the return carries the idle segment id
     }
 
     [Fact]
@@ -480,5 +528,51 @@ public class UploaderTests
         Assert.Equal(local.AddMinutes(7), t.UtcNow);
         t.Sync(local.AddMinutes(9));                           // a real change is applied
         Assert.Equal(local.AddMinutes(9), t.UtcNow);
+    }
+}
+
+public class MeaningfulInputClockTests
+{
+    [Fact]
+    public void FirstSample_SeedsSoIdleStartsFromNow()
+    {
+        var c = new MeaningfulInputClock();
+        // Large uptime tick, no prior events: idle is ~0 on the first sample (no false startup idle).
+        Assert.Equal(TimeSpan.Zero, c.IdleSince(1_000_000u, 1_000_000u));
+    }
+
+    [Fact]
+    public void MouseMoveAlone_DoesNotResetIdle()
+    {
+        var c = new MeaningfulInputClock();
+        c.OnMeaningfulMouse(1000);
+        Assert.Equal(TimeSpan.Zero, c.IdleSince(1000, 1000));                    // seed + click
+        c.OnMouseMove(2000);
+        Assert.Equal(TimeSpan.FromMilliseconds(1000), c.IdleSince(2000, 2000));  // move does not reset
+        c.OnMouseMove(5000);
+        Assert.Equal(TimeSpan.FromMilliseconds(4000), c.IdleSince(5000, 5000));  // still since the click
+    }
+
+    [Fact]
+    public void Click_ResetsIdle()
+    {
+        var c = new MeaningfulInputClock();
+        Assert.Equal(TimeSpan.Zero, c.IdleSince(1000, 1000));                    // seed
+        c.OnMouseMove(2000);
+        Assert.Equal(TimeSpan.FromMilliseconds(1000), c.IdleSince(2000, 2000));
+        c.OnMeaningfulMouse(3000);
+        Assert.Equal(TimeSpan.Zero, c.IdleSince(3000, 3000));                    // click resets
+    }
+
+    [Fact]
+    public void KeyPress_IsInferred_AndResetsIdle_WithoutHookingKeyboard()
+    {
+        var c = new MeaningfulInputClock();
+        Assert.Equal(TimeSpan.Zero, c.IdleSince(1000, 1000));                    // seed
+        c.OnMouseMove(2000);
+        Assert.Equal(TimeSpan.FromMilliseconds(1000), c.IdleSince(2000, 2000));  // move does not reset
+        Assert.Equal(TimeSpan.Zero, c.IdleSince(4000, 4000));                    // last-any-input > mouse => keyboard
+        c.OnMouseMove(4500);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), c.IdleSince(4500, 4500));   // since the keystroke
     }
 }

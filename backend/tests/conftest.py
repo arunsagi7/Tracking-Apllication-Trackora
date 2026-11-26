@@ -19,6 +19,12 @@ os.environ["ENVIRONMENT"] = "testing"
 os.environ["SECRET_KEY"] = "test-only-secret-key"
 os.environ["JWT_SECRET_KEY"] = "test-only-jwt-signing-secret-0123456789abcdef"
 os.environ.pop("ACCESS_TOKEN_EXPIRE_MINUTES", None)
+# Tenant-creating fixtures register organizations; public registration is OFF by default (hardened),
+# so the test environment enables it explicitly. Production keeps the safe default.
+os.environ["ALLOW_PUBLIC_REGISTRATION"] = "true"
+# Rate limiting is OFF for the general suite so fixtures that create several orgs are not throttled;
+# the dedicated rate-limit tests enable it explicitly.
+os.environ["RATE_LIMIT_ENABLED"] = "false"
 if "TEST_DATABASE_URL" in os.environ:
     os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
 

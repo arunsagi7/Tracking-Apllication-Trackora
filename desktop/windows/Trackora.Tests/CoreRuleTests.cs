@@ -161,6 +161,31 @@ public class CoreRuleTests
     public void ApiOptions_PolicyUrlMustBeHttps() =>
         Assert.Throws<InvalidOperationException>(() => ApiOptions.Create("https://a.com", "http://evil.example/policy"));
 
+    [Fact]
+    public void ApiOptions_WebApp_DefaultsToLocalDevServerWhenApiIsLocal()
+    {
+        var o = ApiOptions.FromEnvironment(_ => null);
+        Assert.Equal("http://localhost:5173/", o.WebAppUri!.ToString());
+    }
+
+    [Fact]
+    public void ApiOptions_WebApp_NotAssumedWhenApiIsRemote()
+    {
+        var o = ApiOptions.Create("https://api.acme.com");
+        Assert.Null(o.WebAppUri);
+    }
+
+    [Fact]
+    public void ApiOptions_WebApp_UsesExplicitUrl()
+    {
+        var o = ApiOptions.Create("https://api.acme.com", null, "https://app.acme.com");
+        Assert.Equal("https://app.acme.com/", o.WebAppUri!.ToString());
+    }
+
+    [Fact]
+    public void ApiOptions_WebApp_RejectsRemoteHttp() =>
+        Assert.Throws<InvalidOperationException>(() => ApiOptions.Create("https://a.com", null, "http://app.example"));
+
     [Theory]
     [InlineData("Authorization: Bearer abc.def.ghi")]
     [InlineData("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl here")]

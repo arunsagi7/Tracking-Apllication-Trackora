@@ -136,7 +136,7 @@ class ScreenShareService:
         close_stale_sessions(self.db, self.organization_id, rules, now, employee_id=employee_id)
         timeout = timedelta(seconds=self.settings.SCREEN_SHARE_HEARTBEAT_TIMEOUT_SECONDS)
         longest = timedelta(minutes=self.settings.SCREEN_SHARE_MAX_MINUTES)
-        direct_allowed = self.settings.LIVE_MONITORING_DIRECT_ALLOWED
+        direct_allowed = self.settings.direct_monitoring_allowed
         for req in reqs:
             session = self.db.get(WorkSession, req.work_session_id)
             employee = self.db.get(Employee, req.employee_id)
@@ -353,7 +353,7 @@ class ScreenShareService:
         self._scope_employee(req.employee_id)  # still allowed to see this employee (role or department may have changed)
         if req.status not in ("APPROVED", "ACTIVE"):
             raise BusinessRuleError("The employee has not approved this request, or sharing has ended")
-        if req.mode == "DIRECT" and not self.settings.LIVE_MONITORING_DIRECT_ALLOWED:
+        if req.mode == "DIRECT" and not self.settings.direct_monitoring_allowed:
             raise BusinessRuleError("Direct monitoring is switched off on this server")  # sweep() has already ended it
         ttl = self.settings.SCREEN_SHARE_TOKEN_TTL_SECONDS
         token = livekit.viewer_token(req.room_name, f"viewer-{self.user.id}", self.user.email, ttl)
@@ -491,7 +491,7 @@ class ScreenShareService:
 
     # ---- admin-direct live monitoring: viewer side ---------------------------------------
     def _require_direct_switch(self) -> None:
-        if not self.settings.LIVE_MONITORING_DIRECT_ALLOWED:
+        if not self.settings.direct_monitoring_allowed:
             raise ForbiddenError("Direct live monitoring is switched off on this server")
 
     def _rate_limit_direct(self, now: datetime) -> None:
@@ -603,7 +603,7 @@ class ScreenShareService:
                 MonitoringPolicyAcceptance.employee_id.in_(active))) or 0
         return LiveMonitoringStatus(
             organization_id=org_id, state=live_monitoring.direct_state(self.db, org_id, now),
-            server_allows_direct=self.settings.LIVE_MONITORING_DIRECT_ALLOWED,
+            server_allows_direct=self.settings.direct_monitoring_allowed,
             notice_days=self.settings.LIVE_MONITORING_NOTICE_DAYS,
             current_policy_version=live_monitoring.current_policy_version(self.db, org_id),
             direct_policy_version=policy.DIRECT_POLICY_VERSION,

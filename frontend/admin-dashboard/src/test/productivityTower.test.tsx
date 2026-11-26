@@ -73,6 +73,8 @@ describe('ProductivityTower', () => {
     render(<MemoryRouter><ProductivityTower overview={fx.emptyOverview} trendPoints={[]} appsData={null} /></MemoryRouter>)
     expect(screen.getByText('Nothing to chart yet')).toBeInTheDocument()
     expect(screen.queryByTestId('productivity-tower')).not.toBeInTheDocument()
+    // The 3D office design stays visible for a new organization, with the note above it.
+    expect(screen.getByTestId('ops-center')).toBeInTheDocument()
   })
 
   it('opens on the operations center with real numbers in its panels', async () => {

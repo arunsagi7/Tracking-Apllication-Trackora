@@ -53,3 +53,22 @@ class RevokedAccessToken(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RateLimitEvent(Base):
+    """One counted request against a rate-limit bucket (e.g. ``register`` by IP, ``activity`` by employee id).
+
+    Rows are only ever COUNTED within a sliding window and pruned in bounded batches; they are never read
+    individually. See app/services/rate_limiter.py.
+    """
+
+    __tablename__ = "rate_limit_events"
+    __table_args__ = (
+        Index("ix_rate_limit_bucket_subject_time", "bucket", "subject", "created_at"),
+        Index("ix_rate_limit_created_at", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    bucket: Mapped[str] = mapped_column(String(40))
+    subject: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

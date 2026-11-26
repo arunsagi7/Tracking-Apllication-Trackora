@@ -21,11 +21,14 @@ export interface PodData {
   employees: number
   withActivity: number
   activePct: number | null // active / (active + idle) in the selected range, null without data
+  note?: string // optional: replaces the percentage on the label (platform dashboard: "3 working now")
+  noteTitle?: string // optional tooltip for the note
 }
 
 interface Props {
   pods: PodData[] // at most 6 are drawn
   daily: number[] // active seconds per day, for the hologram
+  dailyTitle?: string // hologram heading; defaults to "Active time per day"
   workingNow: number // people seated in the hub (live)
   still: boolean
   onFail: () => void
@@ -377,9 +380,9 @@ function build(host: HTMLDivElement, labels: HTMLDivElement, p: Props, stillRef:
     const lamp = new THREE.PointLight(0xfff2e0, 4, 6, 1.8); lamp.position.set(0.3, 2.6, 0.4); inner.add(lamp)
 
     const el = document.createElement('div'); el.className = 'ops-tag'
-    const pct = d.activePct === null ? 'no data' : `${Math.round(d.activePct)}%`
-    el.innerHTML = `<svg class="i" viewBox="0 0 24 24">${ICONS[iconFor(d.name)]}</svg><div><b>${esc(d.name)}</b><span>${d.employees} Employee${d.employees === 1 ? '' : 's'} <em>•</em> <em>${pct}</em></span></div>`
-    el.title = d.activePct === null ? 'No activity data in this period' : 'Active share: active ÷ (active + idle) time'
+    const pct = d.note ?? (d.activePct === null ? 'no data' : `${Math.round(d.activePct)}%`)
+    el.innerHTML = `<svg class="i" viewBox="0 0 24 24">${ICONS[iconFor(d.name)]}</svg><div><b>${esc(d.name)}</b><span>${d.employees} Employee${d.employees === 1 ? '' : 's'} <em>•</em> <em>${esc(pct)}</em></span></div>`
+    el.title = d.noteTitle ?? (d.activePct === null ? 'No activity data in this period' : 'Active share: active ÷ (active + idle) time')
     const lab = new CSS2DObject(el); lab.position.set(-0.4, 3.0, -dd / 2 + 0.2); inner.add(lab)
     const pod: Pod = { group: g, glowMat, el, hover: 0, center: new THREE.Vector3(x, 0, z) }
     ;(plat.userData.pick as THREE.Object3D[]).forEach((m) => { m.userData.pod = pod; pickables.push(m) })
@@ -466,7 +469,7 @@ function build(host: HTMLDivElement, labels: HTMLDivElement, p: Props, stillRef:
       const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, 'rgba(96, 165, 250,.22)'); bg.addColorStop(1, 'rgba(37, 99, 235,.08)')
       g.fillStyle = bg; g.fillRect(0, 0, w, h)
       g.strokeStyle = 'rgba(120, 175, 255,.9)'; g.lineWidth = 4; g.strokeRect(2, 2, w - 4, h - 4)
-      g.fillStyle = 'rgba(214, 230, 255,.95)'; g.font = `700 30px ${font}`; g.fillText('Active time per day', 28, 52)
+      g.fillStyle = 'rgba(214, 230, 255,.95)'; g.font = `700 30px ${font}`; g.fillText(p.dailyTitle ?? 'Active time per day', 28, 52)
       const bw = (w - 80) / vals.length
       vals.forEach((v, i) => {
         const bh = (v / max) * 260; const x = 40 + i * bw
@@ -598,13 +601,13 @@ export default function OpsScene(p: Props & { onReset?: (reset: () => void) => v
 
   const cb = useRef({ onFocus: p.onFocus, onReady: p.onReady, onReset: p.onReset })
   useEffect(() => { cb.current = { onFocus: p.onFocus, onReady: p.onReady, onReset: p.onReset } })
-  const key = JSON.stringify([p.pods, p.daily, p.workingNow])
+  const key = JSON.stringify([p.pods, p.daily, p.workingNow, p.dailyTitle ?? null])
   useEffect(() => {
     if (!host.current || !labels.current) return
-    const [pods, daily, workingNow] = JSON.parse(key) as [PodData[], number[], number]
+    const [pods, daily, workingNow, dailyTitle] = JSON.parse(key) as [PodData[], number[], number, string | null]
     try {
       api.current = build(host.current, labels.current, {
-        pods, daily, workingNow, still: stillRef.current, onFail: () => fail.current(),
+        pods, daily, workingNow, dailyTitle: dailyTitle ?? undefined, still: stillRef.current, onFail: () => fail.current(),
         onFocus: (f) => cb.current.onFocus?.(f), onReady: () => cb.current.onReady?.(),
       }, stillRef)
     } catch {

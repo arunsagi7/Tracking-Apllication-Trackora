@@ -141,7 +141,12 @@ namespace Trackora.Desktop
             sc.AddSingleton<ServerAlignedTime>();
             sc.AddSingleton<ITimeSource>(sp => sp.GetRequiredService<ServerAlignedTime>());
             sc.AddSingleton<IForegroundAppProvider, WindowsForegroundAppProvider>();
-            sc.AddSingleton<IIdleTimeProvider, WindowsIdleTimeProvider>();
+            // Idle detection ignores bare mouse movement (only clicks, scroll and key presses count).
+            // Set TRACKORA_IDLE_IGNORE_MOUSE_MOVE=false to fall back to the simple any-input behaviour.
+            sc.AddSingleton<IIdleTimeProvider>(sp =>
+                string.Equals(Environment.GetEnvironmentVariable("TRACKORA_IDLE_IGNORE_MOUSE_MOVE"), "false", StringComparison.OrdinalIgnoreCase)
+                    ? new WindowsIdleTimeProvider()
+                    : new WindowsMeaningfulInputProvider(sp.GetRequiredService<ILogger<WindowsMeaningfulInputProvider>>()));
             sc.AddSingleton<IActivityQueue>(sp => new FileActivityQueue(
                 System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Trackora", "activity-queue.bin"),
                 sp.GetRequiredService<ILogger<FileActivityQueue>>()));

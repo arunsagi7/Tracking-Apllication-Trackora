@@ -20,6 +20,10 @@ public sealed class ActivityApi : IActivityApi, IAppIconApi
     public Task<UploadResultDto> UploadAsync(UploadRequestDto request, CancellationToken ct = default) =>
         _api.SendAsync<UploadResultDto>(HttpMethod.Post, "activity/events", request, ct: ct);
 
+    public Task<ReclassifyResultDto> ReclassifyIdleAsync(Guid clientEventId, string? reason, CancellationToken ct = default) =>
+        _api.SendAsync<ReclassifyResultDto>(HttpMethod.Post, "activity/idle/reclassify",
+            new ReclassifyIdleRequestDto(clientEventId, reason), ct: ct);
+
     public Task<KnownAppIconsDto> GetKnownAppIconsAsync(CancellationToken ct = default) =>
         _api.SendAsync<KnownAppIconsDto>(HttpMethod.Get, "activity/app-icons/known", ct: ct);
 

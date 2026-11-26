@@ -23,6 +23,8 @@ class Organization(TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(63), unique=True)
     email: Mapped[str | None] = mapped_column(String(320))
     phone: Mapped[str | None] = mapped_column(String(32))
+    country: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="ACTIVE", server_default="ACTIVE")
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
 
     users: Mapped[list["User"]] = relationship(back_populates="organization")

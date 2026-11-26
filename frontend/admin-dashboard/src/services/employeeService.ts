@@ -37,6 +37,10 @@ export const employeeService = {
   async remove(id: string): Promise<void> {
     await apiClient.delete(`/employees/${id}`)
   },
+  /** Admin-only: set a new password for this employee. Ends all their sessions and clears any lockout. */
+  async setPassword(id: string, newPassword: string): Promise<void> {
+    await apiClient.post(`/employees/${id}/set-password`, { new_password: newPassword })
+  },
   /** Total number of employees matching a status, read from the list endpoint's `total`. */
   async countByStatus(status?: EmployeeListParams['employment_status']): Promise<number> {
     const page = await employeeService.list({ page: 1, page_size: 1, employment_status: status })
