@@ -23,7 +23,9 @@ from app.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
+    ResendVerificationRequest,
     TokenResponse,
+    VerifyEmailRequest,
 )
 from app.schemas.organization import OrganizationResponse
 from app.schemas.user import UserResponse
@@ -75,7 +77,23 @@ def register(data: RegisterRequest, service: AuthServiceDep) -> RegisterResponse
     return RegisterResponse(
         user=UserResponse.model_validate(user),
         organization=OrganizationResponse.model_validate(organization),
+        verification_required=get_settings().REQUIRE_EMAIL_VERIFICATION,
     )
+
+
+@router.post("/verify-email", response_model=MessageResponse, summary="Confirm an email address with a verification token")
+def verify_email(data: VerifyEmailRequest, request: Request, service: AuthServiceDep, response: Response) -> MessageResponse:
+    response.headers["Cache-Control"] = "no-store"
+    service.verify_email(data.token, _client_ip(request))
+    return MessageResponse(message="Your email address has been verified. You can now sign in.")
+
+
+@router.post("/resend-verification", response_model=MessageResponse,
+             summary="Resend the verification email (always returns success; never reveals whether an account exists)")
+def resend_verification(data: ResendVerificationRequest, request: Request, service: AuthServiceDep, response: Response) -> MessageResponse:
+    response.headers["Cache-Control"] = "no-store"
+    service.resend_verification(data.email, data.organization_slug, _client_ip(request))
+    return MessageResponse(message="If that account exists and needs verification, a new email has been sent.")
 
 
 @router.post("/login", response_model=LoginResponse, summary="Log in; returns tokens, or an MFA challenge")

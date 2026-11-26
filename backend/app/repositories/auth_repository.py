@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.security import LoginAttempt, MfaRecoveryCode, RefreshToken, RevokedAccessToken
+from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, RefreshToken, RevokedAccessToken
 
 
 def _now() -> datetime:
@@ -101,4 +101,22 @@ class AuthRepository:
 
     def delete_recovery_codes(self, user_id: uuid.UUID) -> None:
         self.db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user_id))
+        self.db.flush()
+
+    # ---- email verification tokens -------------------------------------------------
+    def add_verification_token(self, user_id: uuid.UUID, token_hash: str, expires_at: datetime) -> None:
+        self.db.add(EmailVerificationToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at))
+        self.db.flush()
+
+    def get_verification_for_update(self, token_hash: str) -> "EmailVerificationToken | None":
+        """Row-locked lookup so a token can never be consumed twice (atomic single-use)."""
+        return self.db.scalar(
+            select(EmailVerificationToken).where(EmailVerificationToken.token_hash == token_hash).with_for_update())
+
+    def invalidate_verification_tokens(self, user_id: uuid.UUID, now: datetime) -> None:
+        """Mark every unused token for this user as used, so a resend supersedes earlier links."""
+        self.db.execute(
+            update(EmailVerificationToken)
+            .where(EmailVerificationToken.user_id == user_id, EmailVerificationToken.used_at.is_(None))
+            .values(used_at=now))
         self.db.flush()

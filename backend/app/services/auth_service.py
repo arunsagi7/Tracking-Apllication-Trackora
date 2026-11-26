@@ -13,15 +13,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.exceptions import BusinessRuleError, ConflictError, TooManyRequestsError, UnauthorizedError
+from app.core.exceptions import (
+    BusinessRuleError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    TooManyRequestsError,
+    UnauthorizedError,
+)
 from app.core import mfa, mfa_crypto
+from app.integrations.email import OutgoingEmail, get_email_sender
 from app.core.password_policy import check_password
 from app.core.security import (
     TokenClaims,
     create_access_token,
     generate_refresh_token,
     hash_password,
-    hash_refresh_token,
+    hash_refresh_token,  # sha256 helper, reused for verification tokens
     needs_rehash,
     verify_dummy,
     verify_password,
@@ -85,9 +93,16 @@ class AuthService:
         if self.organizations.get_by_slug(data.organization_slug):
             raise slug_taken
         password_hash = hash_password(data.password.get_secret_value())
+        require = self.settings.REQUIRE_EMAIL_VERIFICATION
         try:
             organization = self.organizations.add(
-                Organization(name=data.organization_name, slug=data.organization_slug)
+                Organization(
+                    name=data.organization_name,
+                    slug=data.organization_slug,
+                    # Until the first admin verifies their email the organization is PENDING and inactive.
+                    status="PENDING" if require else "ACTIVE",
+                    is_active=not require,
+                )
             )
             user = self.users.add(
                 User(
@@ -95,6 +110,7 @@ class AuthService:
                     email=data.email,
                     password_hash=password_hash,
                     role=UserRole.ADMIN,
+                    email_verified_at=None if require else _now(),
                 )
             )
             self.db.commit()
@@ -104,6 +120,9 @@ class AuthService:
         except Exception:
             self.db.rollback()
             raise
+        if require:
+            # Best effort: a mail failure must not undo the (committed) sign-up; the user can resend.
+            self._issue_verification(user)
         return organization, user
 
     # ---- throttling -------------------------------------------------------------------
@@ -157,7 +176,11 @@ class AuthService:
             raise self._fail(key, ip)
         if not verify_password(password, user.password_hash):
             raise self._fail(key, ip)
-        if not user.is_active or not organization.is_active:
+        if not user.is_active:
+            raise self._fail(key, ip)
+        if self.settings.REQUIRE_EMAIL_VERIFICATION and user.email_verified_at is None:
+            raise ForbiddenError("Please verify your email address before signing in.")
+        if not organization.is_active:
             raise self._fail(key, ip)
 
         if user.password_hash and needs_rehash(user.password_hash):  # hashing parameters were strengthened
@@ -326,3 +349,67 @@ class AuthService:
                 self.db.flush()
                 return True
         return False
+
+    # ---- Email verification (Phase C2) ------------------------------------------------
+    def _verification_link(self, raw_token: str) -> str:
+        base = self.settings.FRONTEND_URL.rstrip("/")
+        return f"{base}/verify-email?token={raw_token}"
+
+    def _issue_verification(self, user: User) -> None:
+        """Create a single-use token and email the link. Never raises into the caller (best effort)."""
+        import secrets
+
+        raw = secrets.token_urlsafe(32)
+        expires = _now() + timedelta(hours=self.settings.EMAIL_VERIFICATION_TTL_HOURS)
+        self.tokens.add_verification_token(user.id, hash_refresh_token(raw), expires)
+        self.db.commit()
+        link = self._verification_link(raw)
+        body = (
+            "Welcome to Trackora.\n\n"
+            "Please confirm your email address to activate your account:\n"
+            f"{link}\n\n"
+            f"This link expires in {self.settings.EMAIL_VERIFICATION_TTL_HOURS} hours. "
+            "If you did not create this account, you can ignore this email."
+        )
+        try:
+            get_email_sender().send(OutgoingEmail(to=user.email, subject="Verify your Trackora email", body=body))
+        except Exception:  # noqa: BLE001 - delivery failure must not break registration; resend is available
+            logger.warning("Verification email could not be sent", extra={"user_id": str(user.id)})
+
+    def verify_email(self, token: str, ip: str) -> None:
+        """Consume a verification token atomically, mark the user verified and activate the organization.
+        Any invalid/expired/used token returns the same generic failure (no account enumeration)."""
+        self._rate_limit_email("email_verify", ip, self.settings.RATE_LIMIT_EMAIL_VERIFY_MAX)
+        generic = BusinessRuleError("This verification link is invalid or has expired.")
+        row = self.tokens.get_verification_for_update(hash_refresh_token(token))
+        now = _now()
+        if row is None or row.used_at is not None or row.expires_at <= now:
+            raise generic
+        user = self.users.get(row.user_id)
+        if user is None:
+            raise generic
+        row.used_at = now                     # atomic single-use (row is locked FOR UPDATE)
+        user.email_verified_at = now
+        organization = user.organization
+        if organization is not None:
+            organization.status = "ACTIVE"
+            organization.is_active = True
+        self.db.commit()
+        logger.info("Email verified", extra={"user_id": str(user.id)})
+
+    def resend_verification(self, email: str, organization_slug: str, ip: str) -> None:
+        """Always succeeds for the caller (no enumeration). If the account exists and is unverified, prior
+        tokens are invalidated and a fresh link is sent."""
+        self._rate_limit_email("email_resend", ip, self.settings.RATE_LIMIT_EMAIL_RESEND_MAX)
+        organization = self.organizations.get_by_slug(organization_slug)
+        user = self.users.get_by_email(organization.id, email) if organization else None
+        if user is not None and user.email_verified_at is None:
+            self.tokens.invalidate_verification_tokens(user.id, _now())
+            self.db.commit()
+            self._issue_verification(user)
+
+    def _rate_limit_email(self, bucket: str, subject: str, limit: int) -> None:
+        RateLimiter(self.db).enforce(
+            RateRule(bucket, limit, timedelta(minutes=self.settings.RATE_LIMIT_EMAIL_WINDOW_MINUTES)),
+            subject=subject, fail_open=False)
+        self.db.commit()

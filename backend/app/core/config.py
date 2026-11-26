@@ -114,6 +114,22 @@ class Settings(BaseSettings):
     MFA_PENDING_TOKEN_TTL_SECONDS: int = Field(default=300, ge=60, le=900)
     MFA_RECOVERY_CODE_COUNT: int = Field(default=10, ge=5, le=20)
 
+    # Email verification (Phase C2). Off-by-switch only: when enabled, new accounts must verify their email
+    # before login, and the first admin's verification activates the organization. Existing users are
+    # backfilled as verified by the migration, so enabling this never locks out current accounts.
+    REQUIRE_EMAIL_VERIFICATION: bool = True
+    EMAIL_BACKEND: Literal["console", "smtp", "memory"] = "console"
+    EMAIL_FROM: str = "no-reply@trackora.local"
+    SMTP_HOST: str = "localhost"
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_USER: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_USE_TLS: bool = True
+    EMAIL_VERIFICATION_TTL_HOURS: int = Field(default=24, ge=1, le=168)
+    RATE_LIMIT_EMAIL_VERIFY_MAX: int = Field(default=10, ge=1, le=10000)
+    RATE_LIMIT_EMAIL_RESEND_MAX: int = Field(default=5, ge=1, le=10000)
+    RATE_LIMIT_EMAIL_WINDOW_MINUTES: int = Field(default=60, ge=1, le=1440)
+
     @field_validator("MFA_ENCRYPTION_KEY")
     @classmethod
     def _valid_mfa_key(cls, value: "SecretStr | None") -> "SecretStr | None":

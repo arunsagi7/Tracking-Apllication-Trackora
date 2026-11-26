@@ -43,6 +43,9 @@ class User(TimestampMixin, Base):
     mfa_enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
     mfa_secret: Mapped[str | None] = mapped_column(String(512))  # Base64(nonce || ciphertext+tag), or None
     mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Email verification (Phase C2): NULL = not verified. Existing rows are backfilled to verified by the
+    # migration so enabling REQUIRE_EMAIL_VERIFICATION never locks out current accounts.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     organization: Mapped["Organization"] = relationship(back_populates="users")
     employee: Mapped["Employee | None"] = relationship(

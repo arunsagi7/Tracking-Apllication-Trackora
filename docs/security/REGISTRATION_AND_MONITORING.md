@@ -41,3 +41,24 @@ Recommended before enabling public sign-up in production:
 
 Tests: `backend/tests/test_direct_monitoring_safeguards.py` and
 `test_live_monitoring.py::test_direct_monitoring_is_off_by_default_and_fails_closed_in_production`.
+
+## Email verification (Phase C2)
+
+`REQUIRE_EMAIL_VERIFICATION` (default **true**) gates login on a verified email and makes the first admin's
+verification activate the organization (`PENDING` → `ACTIVE`).
+
+- **Existing accounts are safe:** the migration backfills every pre-existing user to verified
+  (`email_verified_at = created_at`), so enabling the flag never locks out current users.
+- **New sign-ups** are created unverified with a `PENDING`, inactive organization and emailed a single-use,
+  SHA-256-hashed, expiring token (`EMAIL_VERIFICATION_TTL_HOURS`, default 24h). Token consumption is atomic
+  (row-locked `FOR UPDATE`) so a link can never be used twice. Resending invalidates earlier unused tokens.
+- **No enumeration:** `/auth/resend-verification` always returns success and `/auth/verify-email` returns a
+  generic failure for any bad/expired/used token. Login returns 403 only after a correct password.
+
+### Required production configuration
+- `REQUIRE_EMAIL_VERIFICATION=true`
+- `EMAIL_BACKEND=smtp` (the `console` backend logs the link and is for local dev only; `memory` is for tests)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_USE_TLS=true`, `EMAIL_FROM`
+- `FRONTEND_URL` set to the real dashboard origin (used to build the verification link)
+- SMTP delivery failures are logged and never roll back a sign-up; users can resend. Verification tokens and
+  full verification URLs are never logged by the `smtp` or `memory` backends.

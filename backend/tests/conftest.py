@@ -28,6 +28,10 @@ os.environ["RATE_LIMIT_ENABLED"] = "false"
 # A throwaway 256-bit MFA encryption key (Base64 of 32 bytes) so MFA tests can encrypt TOTP secrets.
 import base64 as _b64
 os.environ["MFA_ENCRYPTION_KEY"] = _b64.b64encode(b"0123456789abcdef0123456789abcdef").decode()
+# Email verification is OFF for the general suite (register/login behave as before); the dedicated C2 tests
+# enable it. Emails go to an in-memory outbox so nothing is sent and tests can read the token.
+os.environ["REQUIRE_EMAIL_VERIFICATION"] = "false"
+os.environ["EMAIL_BACKEND"] = "memory"
 if "TEST_DATABASE_URL" in os.environ:
     os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
 

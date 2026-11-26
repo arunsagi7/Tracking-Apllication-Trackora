@@ -35,6 +35,7 @@ class RegisterRequest(InputModel):
 class RegisterResponse(ORMModel):
     user: UserResponse
     organization: OrganizationResponse
+    verification_required: bool = False   # true when the user must verify their email before login
 
 
 class LoginRequest(InputModel):
@@ -55,6 +56,20 @@ class TokenResponse(ORMModel):
     expires_in: int  # seconds until the access token expires
     refresh_token: str  # keep secret; exchange at POST /auth/refresh for a new pair
     refresh_expires_in: int  # seconds until the refresh token expires
+
+
+class VerifyEmailRequest(InputModel):
+    token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
+
+
+class ResendVerificationRequest(InputModel):
+    email: EmailStr
+    organization_slug: Slug
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, value: str) -> str:
+        return value.lower()
 
 
 class LoginResponse(ORMModel):
