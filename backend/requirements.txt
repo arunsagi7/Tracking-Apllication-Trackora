@@ -20,6 +20,11 @@ tzdata==2026.2   # IANA time zones (required on Windows)
 argon2-cffi==25.1.0
 PyJWT==2.15.1
 
+# Multi-factor authentication: TOTP (RFC 6238) and authenticated encryption (AES-256-GCM) for
+# TOTP secrets at rest. Versions pinned; confirm resolution with `pip install -r requirements.txt`.
+pyotp==2.9.0
+cryptography==46.0.1
+
 # Testing
 pytest==9.2.0
 httpx2==2.16.0

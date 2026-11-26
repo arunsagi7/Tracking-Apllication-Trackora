@@ -25,6 +25,9 @@ os.environ["ALLOW_PUBLIC_REGISTRATION"] = "true"
 # Rate limiting is OFF for the general suite so fixtures that create several orgs are not throttled;
 # the dedicated rate-limit tests enable it explicitly.
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+# A throwaway 256-bit MFA encryption key (Base64 of 32 bytes) so MFA tests can encrypt TOTP secrets.
+import base64 as _b64
+os.environ["MFA_ENCRYPTION_KEY"] = _b64.b64encode(b"0123456789abcdef0123456789abcdef").decode()
 if "TEST_DATABASE_URL" in os.environ:
     os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
 

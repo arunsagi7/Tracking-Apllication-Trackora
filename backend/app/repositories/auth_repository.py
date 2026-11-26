@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.security import LoginAttempt, RefreshToken, RevokedAccessToken
+from app.models.security import LoginAttempt, MfaRecoveryCode, RefreshToken, RevokedAccessToken
 
 
 def _now() -> datetime:
@@ -88,3 +88,17 @@ class AuthRepository:
 
     def is_access_token_revoked(self, jti: str) -> bool:
         return self.db.get(RevokedAccessToken, jti) is not None
+
+    # ---- MFA recovery codes --------------------------------------------------------
+    def add_recovery_codes(self, user_id: uuid.UUID, code_hashes: list[str]) -> None:
+        self.db.add_all([MfaRecoveryCode(user_id=user_id, code_hash=h) for h in code_hashes])
+        self.db.flush()
+
+    def unused_recovery_codes(self, user_id: uuid.UUID) -> list[MfaRecoveryCode]:
+        return list(self.db.scalars(
+            select(MfaRecoveryCode).where(
+                MfaRecoveryCode.user_id == user_id, MfaRecoveryCode.used_at.is_(None))))
+
+    def delete_recovery_codes(self, user_id: uuid.UUID) -> None:
+        self.db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user_id))
+        self.db.flush()

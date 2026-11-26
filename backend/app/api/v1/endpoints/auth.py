@@ -11,9 +11,15 @@ from app.core.security import decode_access_token
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
+    LoginResponse,
     LogoutRequest,
     MeResponse,
     MessageResponse,
+    MfaActivateRequest,
+    MfaActivateResponse,
+    MfaLoginRequest,
+    MfaSetupRequest,
+    MfaSetupResponse,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
@@ -21,7 +27,7 @@ from app.schemas.auth import (
 )
 from app.schemas.organization import OrganizationResponse
 from app.schemas.user import UserResponse
-from app.services.auth_service import TokenPair
+from app.services.auth_service import MfaChallenge, TokenPair
 
 router = APIRouter()
 
@@ -72,12 +78,46 @@ def register(data: RegisterRequest, service: AuthServiceDep) -> RegisterResponse
     )
 
 
-@router.post("/login", response_model=TokenResponse, summary="Log in and receive access + refresh tokens")
-def login(data: LoginRequest, request: Request, service: AuthServiceDep, response: Response) -> TokenResponse:
+@router.post("/login", response_model=LoginResponse, summary="Log in; returns tokens, or an MFA challenge")
+def login(data: LoginRequest, request: Request, service: AuthServiceDep, response: Response) -> LoginResponse:
     """Wrong email, wrong password, unknown organization and disabled accounts all return the
-    same 401, so the response does not reveal which accounts exist. After
-    LOGIN_MAX_ATTEMPTS failures the account is locked for LOGIN_LOCKOUT_MINUTES (429 + Retry-After)."""
-    return _token_response(service.login(data, _client_ip(request)), response)
+    same 401, so the response does not reveal which accounts exist. After LOGIN_MAX_ATTEMPTS failures the
+    account is locked for LOGIN_LOCKOUT_MINUTES (429 + Retry-After). If the account has MFA enabled, the
+    response carries ``mfa_required=true`` and an ``mfa_token`` to exchange at /auth/mfa/login."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    result = service.login(data, _client_ip(request))
+    if isinstance(result, MfaChallenge):
+        return LoginResponse(mfa_required=True, mfa_token=result.mfa_token, mfa_methods=result.methods)
+    return LoginResponse(
+        access_token=result.access_token,
+        expires_in=result.expires_in,
+        refresh_token=result.refresh_token,
+        refresh_expires_in=result.refresh_expires_in,
+    )
+
+
+@router.post("/mfa/setup", response_model=MfaSetupResponse,
+             summary="Begin MFA enrollment (password confirmation required); returns the secret + otpauth URI")
+def mfa_setup(data: MfaSetupRequest, user: CurrentUserDep, service: AuthServiceDep, response: Response) -> MfaSetupResponse:
+    response.headers["Cache-Control"] = "no-store"
+    secret, uri = service.mfa_setup(user, data.current_password.get_secret_value())
+    return MfaSetupResponse(secret=secret, otpauth_uri=uri)
+
+
+@router.post("/mfa/activate", response_model=MfaActivateResponse,
+             summary="Activate MFA with a TOTP code (password confirmation required); returns recovery codes once")
+def mfa_activate(data: MfaActivateRequest, user: CurrentUserDep, service: AuthServiceDep, response: Response) -> MfaActivateResponse:
+    response.headers["Cache-Control"] = "no-store"
+    codes = service.mfa_activate(user, data.current_password.get_secret_value(), data.code)
+    return MfaActivateResponse(recovery_codes=codes)
+
+
+@router.post("/mfa/login", response_model=TokenResponse,
+             summary="Second login step for MFA users: exchange the mfa_token + code for tokens")
+def mfa_login(data: MfaLoginRequest, service: AuthServiceDep, response: Response) -> TokenResponse:
+    pair = service.mfa_complete_login(data.mfa_token, data.code, data.recovery_code)
+    return _token_response(pair, response)
 
 
 @router.post("/refresh", response_model=TokenResponse, summary="Exchange a refresh token for a new token pair")

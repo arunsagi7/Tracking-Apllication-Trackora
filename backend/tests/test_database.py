@@ -42,4 +42,5 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "application_icons",  # Application icons and product names
         "live_monitoring_authorizations",  # Admin-direct live monitoring (organization authorization)
         "rate_limit_events",  # DB-backed rate limiting (Phase A2)
+        "mfa_recovery_codes",  # Admin MFA recovery codes (Phase C1)
     }

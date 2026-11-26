@@ -10,12 +10,12 @@ from app.models.organization import Organization
 from app.models.screen_share import (
     DesktopPresence, LiveMonitoringAuthorization, ScreenShareAuditEvent, ScreenShareRequest,
 )
-from app.models.security import LoginAttempt, RateLimitEvent, RefreshToken, RevokedAccessToken
+from app.models.security import LoginAttempt, MfaRecoveryCode, RateLimitEvent, RefreshToken, RevokedAccessToken
 from app.models.user import User
 
 __all__ = [
     "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
     "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
-    "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
+    "MfaRecoveryCode", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
 ]

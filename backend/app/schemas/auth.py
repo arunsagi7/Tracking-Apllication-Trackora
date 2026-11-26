@@ -57,6 +57,53 @@ class TokenResponse(ORMModel):
     refresh_expires_in: int  # seconds until the refresh token expires
 
 
+class LoginResponse(ORMModel):
+    """Login result. For a non-MFA user this carries the full token pair exactly as before (with
+    ``mfa_required`` false). For an MFA-enabled user only ``mfa_required`` + ``mfa_token`` are set and the
+    client must call /auth/mfa/login to obtain the real tokens."""
+
+    mfa_required: bool = False
+    access_token: str | None = None
+    token_type: str = "bearer"
+    expires_in: int | None = None
+    refresh_token: str | None = None
+    refresh_expires_in: int | None = None
+    mfa_token: str | None = None
+    mfa_methods: list[str] | None = None
+
+
+class MfaSetupRequest(InputModel):
+    """Password confirmation is required: a stolen session alone must not enroll an attacker's device."""
+
+    current_password: Annotated[SecretStr, Field(max_length=128)]
+
+
+class MfaSetupResponse(ORMModel):
+    secret: str          # Base32 TOTP secret (shown once, for manual entry)
+    otpauth_uri: str     # for QR rendering by the client
+
+
+class MfaActivateRequest(InputModel):
+    current_password: Annotated[SecretStr, Field(max_length=128)]
+    code: Annotated[str, StringConstraints(min_length=6, max_length=10)]
+
+
+class MfaActivateResponse(ORMModel):
+    recovery_codes: list[str]   # shown exactly once
+
+
+class MfaLoginRequest(InputModel):
+    mfa_token: Annotated[str, StringConstraints(min_length=20, max_length=2048)]
+    code: Annotated[str, StringConstraints(max_length=10)] | None = None
+    recovery_code: Annotated[str, StringConstraints(max_length=64)] | None = None
+
+    @model_validator(mode="after")
+    def _one_factor(self) -> "MfaLoginRequest":
+        if not (self.code or self.recovery_code):
+            raise ValueError("Provide either a code or a recovery_code")
+        return self
+
+
 class RefreshRequest(InputModel):
     refresh_token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
 

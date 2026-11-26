@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import BusinessRuleError, ConflictError, TooManyRequestsError, UnauthorizedError
+from app.core import mfa, mfa_crypto
 from app.core.password_policy import check_password
 from app.core.security import (
     TokenClaims,
@@ -31,6 +32,7 @@ from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.repositories.organization_repository import OrganizationRepository
 from app.repositories.user_repository import UserRepository
+from app.services.rate_limiter import RateLimiter, RateRule
 from app.schemas.auth import LoginRequest, RegisterRequest
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,14 @@ def _now() -> datetime:
 def throttle_key(organization_slug: str, email: str) -> str:
     """Stable hash of the account being attacked. Works for accounts that do not exist."""
     return hashlib.sha256(f"{organization_slug.strip().lower()}:{email.strip().lower()}".encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class MfaChallenge:
+    """Returned by login() when the user has MFA enabled: the client must call /auth/mfa/login."""
+
+    mfa_token: str
+    methods: list[str]
 
 
 class AuthService:
@@ -134,7 +144,7 @@ class AuthService:
         )
 
     # ---- login ------------------------------------------------------------------------
-    def login(self, data: LoginRequest, ip: str) -> TokenPair:
+    def login(self, data: LoginRequest, ip: str) -> "TokenPair | MfaChallenge":
         password = data.password.get_secret_value()
         key = throttle_key(data.organization_slug, data.email)
         self._enforce_throttle(key, ip)
@@ -153,6 +163,11 @@ class AuthService:
         if user.password_hash and needs_rehash(user.password_hash):  # hashing parameters were strengthened
             user.password_hash = hash_password(password)
         self.tokens.clear_failures(key)
+        if user.mfa_enabled:
+            token, _ttl = mfa.create_mfa_pending_token(user.id, user.token_version)
+            self.db.commit()
+            logger.info("MFA challenge issued", extra={"user_id": str(user.id)})
+            return MfaChallenge(mfa_token=token, methods=["totp", "recovery_code"])
         pair = self._issue_tokens(user)
         self.db.commit()
         logger.info("User logged in", extra={"user_id": str(user.id)})
@@ -229,3 +244,85 @@ class AuthService:
         """An ADMIN sets a new password for a member of their organization (no e-mail reset exists yet)."""
         self._set_password(target, new_password)
         self.db.commit()
+
+    # ---- MFA (Phase C1) ---------------------------------------------------------------
+    def _mfa_label(self, user: User) -> str:
+        slug = user.organization.slug if user.organization else "trackora"
+        return f"{user.email} ({slug})"
+
+    def _rate_limit_mfa(self, user_id: uuid.UUID) -> None:
+        """Throttle MFA code attempts per user. The attempt is committed so FAILED attempts still count."""
+        RateLimiter(self.db).enforce(
+            RateRule("mfa", self.settings.RATE_LIMIT_MFA_MAX,
+                     timedelta(minutes=self.settings.RATE_LIMIT_MFA_WINDOW_MINUTES)),
+            subject=str(user_id), fail_open=False)
+        self.db.commit()
+
+    def mfa_setup(self, user: User, current_password: str) -> tuple[str, str]:
+        """Begin enrollment: store an encrypted secret (not yet enabled), return it + the otpauth URI.
+        Password confirmation is required so a stolen session cannot enroll an attacker's device."""
+        if user.mfa_enabled:
+            raise BusinessRuleError("MFA is already enabled. Disable it first to re-enroll.")
+        if not verify_password(current_password, user.password_hash):
+            raise UnauthorizedError("Password confirmation failed")
+        secret = mfa.new_totp_secret()
+        user.mfa_secret = mfa_crypto.encrypt_secret(secret, user.id)
+        self.db.commit()
+        return secret, mfa.provisioning_uri(secret, self._mfa_label(user))
+
+    def mfa_activate(self, user: User, current_password: str, code: str) -> list[str]:
+        """Finish enrollment: verify a TOTP code, enable MFA, and return 10 single-use recovery codes once."""
+        if user.mfa_enabled:
+            raise BusinessRuleError("MFA is already enabled.")
+        if not verify_password(current_password, user.password_hash):
+            raise UnauthorizedError("Password confirmation failed")
+        if not user.mfa_secret:
+            raise BusinessRuleError("Start MFA setup before activating.")
+        self._rate_limit_mfa(user.id)
+        secret = mfa_crypto.decrypt_secret(user.mfa_secret, user.id)
+        if not mfa.verify_totp(secret, code):
+            raise UnauthorizedError("Invalid authentication code")
+        user.mfa_enabled = True
+        user.mfa_enrolled_at = _now()
+        codes = mfa.generate_recovery_codes(self.settings.MFA_RECOVERY_CODE_COUNT)
+        self.tokens.delete_recovery_codes(user.id)
+        self.tokens.add_recovery_codes(user.id, [hash_password(c) for c in codes])
+        self.db.commit()
+        logger.info("MFA enabled", extra={"user_id": str(user.id)})
+        return codes
+
+    def mfa_complete_login(self, mfa_token: str, code: str | None, recovery_code: str | None) -> TokenPair:
+        """Exchange a valid MFA-pending token + TOTP/recovery code for the real token pair."""
+        try:
+            user_id, version = mfa.decode_mfa_pending_token(mfa_token)
+        except mfa.MfaPendingTokenError as exc:
+            raise UnauthorizedError("Invalid or expired MFA token") from exc
+        user = self.users.get(user_id)
+        if user is None or not user.is_active or not user.organization.is_active or not user.mfa_enabled:
+            raise UnauthorizedError(INVALID_CREDENTIALS)
+        if version != user.token_version:
+            raise UnauthorizedError("Invalid or expired MFA token")
+        self._rate_limit_mfa(user.id)
+        ok = False
+        if code:
+            secret = mfa_crypto.decrypt_secret(user.mfa_secret, user.id) if user.mfa_secret else None
+            ok = bool(secret) and mfa.verify_totp(secret, code)
+        if not ok and recovery_code:
+            ok = self._consume_recovery_code(user, recovery_code)
+        if not ok:
+            raise UnauthorizedError("Invalid authentication code")
+        pair = self._issue_tokens(user)
+        self.db.commit()
+        logger.info("MFA login completed", extra={"user_id": str(user.id)})
+        return pair
+
+    def _consume_recovery_code(self, user: User, supplied: str) -> bool:
+        supplied = (supplied or "").strip()
+        if not supplied:
+            return False
+        for rc in self.tokens.unused_recovery_codes(user.id):
+            if verify_password(supplied, rc.code_hash):
+                rc.used_at = _now()
+                self.db.flush()
+                return True
+        return False

@@ -104,6 +104,29 @@ class Settings(BaseSettings):
     RATE_LIMIT_CLEANUP_PROBABILITY: float = Field(default=0.02, ge=0.0, le=1.0)
     RATE_LIMIT_RETENTION_MINUTES: int = Field(default=120, ge=1, le=10080)
     RATE_LIMIT_CLEANUP_BATCH: int = Field(default=500, ge=1, le=1000000)
+    RATE_LIMIT_MFA_MAX: int = Field(default=5, ge=1, le=1000)
+    RATE_LIMIT_MFA_WINDOW_MINUTES: int = Field(default=5, ge=1, le=1440)
+
+    # Multi-factor authentication (admin TOTP). MFA_ENCRYPTION_KEY is Base64 of 32 bytes (256-bit) and
+    # encrypts TOTP secrets at rest; it is optional until MFA is used (and required by C4 enforcement).
+    MFA_ENCRYPTION_KEY: SecretStr | None = None
+    MFA_ISSUER: str = "Trackora"
+    MFA_PENDING_TOKEN_TTL_SECONDS: int = Field(default=300, ge=60, le=900)
+    MFA_RECOVERY_CODE_COUNT: int = Field(default=10, ge=5, le=20)
+
+    @field_validator("MFA_ENCRYPTION_KEY")
+    @classmethod
+    def _valid_mfa_key(cls, value: "SecretStr | None") -> "SecretStr | None":
+        if value is None:
+            return value
+        import base64 as _b64
+        try:
+            raw = _b64.b64decode(value.get_secret_value(), validate=True)
+        except Exception as exc:  # noqa: BLE001 - never echo the key
+            raise ValueError("MFA_ENCRYPTION_KEY must be valid Base64") from exc
+        if len(raw) != 32:
+            raise ValueError("MFA_ENCRYPTION_KEY must decode to 32 bytes (256-bit)")
+        return value
 
     @field_validator("JWT_SECRET_KEY")
     @classmethod

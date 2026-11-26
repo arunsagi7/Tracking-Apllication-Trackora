@@ -1,7 +1,9 @@
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Enum, ForeignKey, Integer, String, UniqueConstraint, Uuid, text, true
+from datetime import datetime
+
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, UniqueConstraint, Uuid, false, text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -36,6 +38,11 @@ class User(TimestampMixin, Base):
     # Bumped on password change/reset: every access token carries the version it was issued
     # under, so all older tokens stop working at once.
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    # Multi-factor authentication (admin TOTP). The secret is stored encrypted (AES-256-GCM); it is never
+    # read or logged in clear. mfa_enabled stays false until the user activates MFA with a valid code.
+    mfa_enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
+    mfa_secret: Mapped[str | None] = mapped_column(String(512))  # Base64(nonce || ciphertext+tag), or None
+    mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     organization: Mapped["Organization"] = relationship(back_populates="users")
     employee: Mapped["Employee | None"] = relationship(
