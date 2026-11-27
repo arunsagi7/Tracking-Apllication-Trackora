@@ -413,3 +413,68 @@ class AuthService:
             RateRule(bucket, limit, timedelta(minutes=self.settings.RATE_LIMIT_EMAIL_WINDOW_MINUTES)),
             subject=subject, fail_open=False)
         self.db.commit()
+
+    # ---- Password recovery (Phase C3) -------------------------------------------------
+    def _reset_link(self, raw_token: str) -> str:
+        base = self.settings.FRONTEND_URL.rstrip("/")
+        return f"{base}/reset-password?token={raw_token}"
+
+    def forgot_password(self, email: str, organization_slug: str, ip: str) -> None:
+        """Always succeeds for the caller (no enumeration). If the account exists, prior reset tokens are
+        invalidated and a fresh single-use link is emailed."""
+        self._rate_limit_password("password_forgot", ip, self.settings.RATE_LIMIT_PASSWORD_FORGOT_MAX)
+        # Per-account limit keyed on the submitted (slug:email) hash. Applied whether or not the account
+        # exists, so it throttles targeting a specific account without revealing whether it exists.
+        self._rate_limit_password(
+            "password_forgot_account", throttle_key(organization_slug, email),
+            self.settings.RATE_LIMIT_PASSWORD_FORGOT_ACCOUNT_MAX)
+        organization = self.organizations.get_by_slug(organization_slug)
+        user = self.users.get_by_email(organization.id, email) if organization else None
+        if user is None:
+            return
+        import secrets
+
+        raw = secrets.token_urlsafe(32)
+        expires = _now() + timedelta(hours=self.settings.PASSWORD_RESET_TTL_HOURS)
+        self.tokens.invalidate_reset_tokens(user.id, _now())
+        self.tokens.add_reset_token(user.id, hash_refresh_token(raw), expires)
+        self.db.commit()
+        link = self._reset_link(raw)
+        body = (
+            "A password reset was requested for your Trackora account.\n\n"
+            f"Reset your password:\n{link}\n\n"
+            f"This link expires in {self.settings.PASSWORD_RESET_TTL_HOURS} hour(s). "
+            "If you did not request this, you can ignore this email; your password will not change."
+        )
+        try:
+            get_email_sender().send(OutgoingEmail(to=user.email, subject="Reset your Trackora password", body=body))
+        except Exception:  # noqa: BLE001 - delivery failure must not raise; the user can request again
+            logger.warning("Password reset email could not be sent", extra={"user_id": str(user.id)})
+
+    def reset_password(self, token: str, new_password: str, ip: str) -> None:
+        """Consume a reset token and set the new password in ONE transaction. Token consumption, the password
+        update (via _set_password: token_version bump + refresh-token revocation) and invalidation of the
+        user's other reset tokens all commit together. The user is NOT logged in; MFA still applies next login.
+        """
+        self._rate_limit_password("password_reset", ip, self.settings.RATE_LIMIT_PASSWORD_RESET_MAX)
+        generic = BusinessRuleError("This password reset link is invalid or has expired.")
+        row = self.tokens.get_reset_for_update(hash_refresh_token(token))  # row-locked: atomic single-use
+        now = _now()
+        if row is None or row.used_at is not None or row.expires_at <= now:
+            raise generic
+        user = self.users.get(row.user_id)
+        if user is None:
+            raise generic
+        # If the new password is invalid, _set_password raises BEFORE we mark the token used, so the token
+        # stays usable (nothing is committed on this failure path - the request transaction rolls back).
+        self._set_password(user, new_password)
+        row.used_at = now
+        self.tokens.invalidate_reset_tokens(user.id, now)  # retire any other outstanding reset tokens
+        self.db.commit()
+        logger.info("Password reset completed", extra={"user_id": str(user.id)})
+
+    def _rate_limit_password(self, bucket: str, subject: str, limit: int) -> None:
+        RateLimiter(self.db).enforce(
+            RateRule(bucket, limit, timedelta(minutes=self.settings.RATE_LIMIT_PASSWORD_WINDOW_MINUTES)),
+            subject=subject, fail_open=False)
+        self.db.commit()

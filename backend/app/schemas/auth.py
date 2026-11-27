@@ -58,6 +58,21 @@ class TokenResponse(ORMModel):
     refresh_expires_in: int  # seconds until the refresh token expires
 
 
+class ForgotPasswordRequest(InputModel):
+    email: EmailStr
+    organization_slug: Slug
+
+    @field_validator("email")
+    @classmethod
+    def _lower_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class ResetPasswordRequest(InputModel):
+    token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
+    new_password: Annotated[SecretStr, Field(max_length=128)]
+
+
 class VerifyEmailRequest(InputModel):
     token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
 

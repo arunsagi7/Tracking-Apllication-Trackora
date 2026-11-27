@@ -130,6 +130,13 @@ class Settings(BaseSettings):
     RATE_LIMIT_EMAIL_RESEND_MAX: int = Field(default=5, ge=1, le=10000)
     RATE_LIMIT_EMAIL_WINDOW_MINUTES: int = Field(default=60, ge=1, le=1440)
 
+    # Password recovery (Phase C3). Reset tokens are single-use, hashed, and short-lived.
+    PASSWORD_RESET_TTL_HOURS: int = Field(default=1, ge=1, le=72)
+    RATE_LIMIT_PASSWORD_FORGOT_MAX: int = Field(default=5, ge=1, le=10000)
+    RATE_LIMIT_PASSWORD_FORGOT_ACCOUNT_MAX: int = Field(default=3, ge=1, le=10000)
+    RATE_LIMIT_PASSWORD_RESET_MAX: int = Field(default=10, ge=1, le=10000)
+    RATE_LIMIT_PASSWORD_WINDOW_MINUTES: int = Field(default=60, ge=1, le=1440)
+
     @field_validator("MFA_ENCRYPTION_KEY")
     @classmethod
     def _valid_mfa_key(cls, value: "SecretStr | None") -> "SecretStr | None":

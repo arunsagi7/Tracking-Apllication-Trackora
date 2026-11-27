@@ -10,6 +10,7 @@ from app.core.exceptions import ForbiddenError
 from app.core.security import decode_access_token
 from app.schemas.auth import (
     ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
     LoginResponse,
     LogoutRequest,
@@ -24,6 +25,7 @@ from app.schemas.auth import (
     RegisterRequest,
     RegisterResponse,
     ResendVerificationRequest,
+    ResetPasswordRequest,
     TokenResponse,
     VerifyEmailRequest,
 )
@@ -94,6 +96,22 @@ def resend_verification(data: ResendVerificationRequest, request: Request, servi
     response.headers["Cache-Control"] = "no-store"
     service.resend_verification(data.email, data.organization_slug, _client_ip(request))
     return MessageResponse(message="If that account exists and needs verification, a new email has been sent.")
+
+
+@router.post("/forgot-password", response_model=MessageResponse,
+             summary="Request a password reset email (always returns success; never reveals whether an account exists)")
+def forgot_password(data: ForgotPasswordRequest, request: Request, service: AuthServiceDep, response: Response) -> MessageResponse:
+    response.headers["Cache-Control"] = "no-store"
+    service.forgot_password(data.email, data.organization_slug, _client_ip(request))
+    return MessageResponse(message="If that account exists, a password reset email has been sent.")
+
+
+@router.post("/reset-password", response_model=MessageResponse,
+             summary="Set a new password with a reset token (ends all existing sessions; does not log you in)")
+def reset_password(data: ResetPasswordRequest, request: Request, service: AuthServiceDep, response: Response) -> MessageResponse:
+    response.headers["Cache-Control"] = "no-store"
+    service.reset_password(data.token, data.new_password.get_secret_value(), _client_ip(request))
+    return MessageResponse(message="Your password has been reset. Please sign in with your new password.")
 
 
 @router.post("/login", response_model=LoginResponse, summary="Log in; returns tokens, or an MFA challenge")

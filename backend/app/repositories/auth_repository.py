@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, RefreshToken, RevokedAccessToken
+from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, PasswordResetToken, RefreshToken, RevokedAccessToken
 
 
 def _now() -> datetime:
@@ -118,5 +118,23 @@ class AuthRepository:
         self.db.execute(
             update(EmailVerificationToken)
             .where(EmailVerificationToken.user_id == user_id, EmailVerificationToken.used_at.is_(None))
+            .values(used_at=now))
+        self.db.flush()
+
+    # ---- password reset tokens -----------------------------------------------------
+    def add_reset_token(self, user_id: uuid.UUID, token_hash: str, expires_at: datetime) -> None:
+        self.db.add(PasswordResetToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at))
+        self.db.flush()
+
+    def get_reset_for_update(self, token_hash: str) -> "PasswordResetToken | None":
+        """Row-locked lookup so a reset token can never be consumed twice (atomic single-use)."""
+        return self.db.scalar(
+            select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash).with_for_update())
+
+    def invalidate_reset_tokens(self, user_id: uuid.UUID, now: datetime) -> None:
+        """Mark every unused reset token for this user as used (resend / successful reset supersedes them)."""
+        self.db.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))
             .values(used_at=now))
         self.db.flush()
