@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 
-from app.api.deps import AuthServiceDep, CurrentUserDep, bearer_scheme
+from app.api.deps import AuthServiceDep, CurrentUserDep, SuperAdminDep, bearer_scheme
 from app.api.ratelimit import rate_limit_register
 from app.core.config import get_settings
 from app.core.exceptions import ForbiddenError
@@ -19,6 +19,7 @@ from app.schemas.auth import (
     MfaActivateRequest,
     MfaActivateResponse,
     MfaLoginRequest,
+    MfaResetRequest,
     MfaSetupRequest,
     MfaSetupResponse,
     RefreshRequest,
@@ -154,6 +155,18 @@ def mfa_activate(data: MfaActivateRequest, user: CurrentUserDep, service: AuthSe
 def mfa_login(data: MfaLoginRequest, service: AuthServiceDep, response: Response) -> TokenResponse:
     pair = service.mfa_complete_login(data.mfa_token, data.code, data.recovery_code)
     return _token_response(pair, response)
+
+
+@router.post("/mfa/reset", response_model=MessageResponse,
+             summary="SUPER_ADMIN: reset a user's MFA (forces re-enrollment; does not log them in)")
+def mfa_reset(data: MfaResetRequest, actor: SuperAdminDep, service: AuthServiceDep, response: Response) -> MessageResponse:
+    """Emergency recovery for an administrator who lost their authenticator and recovery codes. The
+    acting SUPER_ADMIN must themselves have MFA enabled. The target's sessions are fully invalidated
+    and they must enroll again at next login; they are not logged in by this call. The action is
+    recorded in the MFA-reset audit log (no secrets are stored)."""
+    response.headers["Cache-Control"] = "no-store"
+    service.reset_mfa(actor, data.user_id, data.reason)
+    return MessageResponse(message="MFA has been reset. The user must enroll again at next login.")
 
 
 @router.post("/refresh", response_model=TokenResponse, summary="Exchange a refresh token for a new token pair")

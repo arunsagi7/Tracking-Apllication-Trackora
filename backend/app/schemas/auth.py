@@ -134,6 +134,13 @@ class MfaLoginRequest(InputModel):
         return self
 
 
+class MfaResetRequest(InputModel):
+    """SUPER_ADMIN resets another user's MFA. A reason is mandatory and is recorded in the audit log."""
+
+    user_id: uuid.UUID
+    reason: Annotated[str, StringConstraints(min_length=3, max_length=500)]
+
+
 class RefreshRequest(InputModel):
     refresh_token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
 

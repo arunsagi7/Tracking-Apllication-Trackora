@@ -200,6 +200,19 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _mfa_enforcement_requires_key(self) -> "Settings":
+        # Fail closed: if administrator MFA is enforced in production, the key that encrypts TOTP
+        # secrets at rest MUST be present, or no admin could enroll and the gate would lock everyone
+        # out. Refuse to start rather than run enforcement that cannot work.
+        if self.is_production and self.ADMIN_MFA_ENFORCED and self.MFA_ENCRYPTION_KEY is None:
+            raise ValueError(
+                "ADMIN_MFA_ENFORCED is enabled in production but MFA_ENCRYPTION_KEY is not set. "
+                "Administrator MFA cannot be enforced without the key that encrypts TOTP secrets. "
+                "Refusing to start."
+            )
+        return self
+
     @property
     def livekit_configured(self) -> bool:
         return bool(self.LIVEKIT_URL and self.LIVEKIT_API_KEY and self.LIVEKIT_API_SECRET)

@@ -350,6 +350,70 @@ class AuthService:
                 return True
         return False
 
+    # ---- MFA reset / emergency recovery (Phase C4) ------------------------------------
+    def reset_mfa(self, actor: "User | None", target_user_id: uuid.UUID, reason: str,
+                  *, actor_is_system: bool = False) -> None:
+        """Reset a user's MFA so they must enroll again. Used by SUPER_ADMIN and the CLI break-glass.
+
+        Safeguards: a reason is mandatory; only a SUPER_ADMIN who has themselves completed MFA may act
+        (the CLI break-glass path passes actor_is_system=True); an actor cannot reset their own MFA
+        here. On success the target's token_version is bumped, all refresh tokens are revoked, the TOTP
+        secret / enrollment state is cleared and recovery codes are deleted. The target is NOT logged
+        in. Every attempt is written to the persistent MFA-reset audit log; secrets are never logged.
+        """
+        reason = (reason or "").strip()
+        if not reason:
+            raise BusinessRuleError("A reason is required to reset MFA.")
+
+        actor_id = None if actor_is_system else actor.id
+        if not actor_is_system:
+            if actor.role != UserRole.SUPER_ADMIN:
+                raise ForbiddenError("Only a SUPER_ADMIN can reset another user's MFA.")
+            if not actor.mfa_enabled:
+                raise ForbiddenError("Enable MFA on your own account before resetting another user's MFA.")
+
+        target = self.users.get(target_user_id)
+        if target is None:
+            if not actor_is_system:
+                self.tokens.add_mfa_reset_audit(
+                    actor_user_id=actor_id, target_user_id=target_user_id,
+                    organization_id=actor.organization_id, reason=reason,
+                    outcome="DENIED", detail="target not found")
+                self.db.commit()
+            raise NotFoundError("User not found")
+
+        if not actor_is_system and target.id == actor.id:
+            self.tokens.add_mfa_reset_audit(
+                actor_user_id=actor_id, target_user_id=target.id,
+                organization_id=target.organization_id, reason=reason,
+                outcome="DENIED", detail="self-reset not allowed")
+            self.db.commit()
+            raise BusinessRuleError("Use self-service MFA management for your own account.")
+
+        if not target.mfa_enabled and target.mfa_secret is None:
+            self.tokens.add_mfa_reset_audit(
+                actor_user_id=actor_id, target_user_id=target.id,
+                organization_id=target.organization_id, reason=reason,
+                outcome="DENIED", detail="target has no MFA enrolled")
+            self.db.commit()
+            raise BusinessRuleError("This user does not have MFA enabled.")
+
+        # perform the reset
+        target.mfa_enabled = False
+        target.mfa_secret = None
+        target.mfa_enrolled_at = None
+        target.token_version += 1                        # every existing access token stops working
+        self.tokens.revoke_all_for_user(target.id)       # every refresh token stops working
+        self.tokens.delete_recovery_codes(target.id)     # discard recovery codes (none survive a reset)
+        self.tokens.add_mfa_reset_audit(
+            actor_user_id=actor_id, target_user_id=target.id,
+            organization_id=target.organization_id, reason=reason,
+            outcome="SUCCESS", detail="cli break-glass" if actor_is_system else None)
+        self.db.commit()
+        logger.info("MFA reset", extra={
+            "actor_user_id": str(actor_id) if actor_id else "system",
+            "target_user_id": str(target.id)})
+
     # ---- Email verification (Phase C2) ------------------------------------------------
     def _verification_link(self, raw_token: str) -> str:
         base = self.settings.FRONTEND_URL.rstrip("/")

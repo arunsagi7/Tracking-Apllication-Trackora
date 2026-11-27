@@ -45,4 +45,5 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "mfa_recovery_codes",  # Admin MFA recovery codes (Phase C1)
         "email_verification_tokens",  # Email verification (Phase C2)
         "password_reset_tokens",  # Password recovery (Phase C3)
+        "mfa_reset_audit_events",  # Admin MFA reset audit (Phase C4)
     }

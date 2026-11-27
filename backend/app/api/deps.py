@@ -19,6 +19,7 @@ from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.exceptions import ForbiddenError, UnauthorizedError
 from app.core.security import InvalidTokenError, TokenExpiredError, decode_access_token
 from app.database.session import get_db
@@ -74,13 +75,30 @@ def require_authenticated_user(user: Annotated[User, Depends(get_current_user)])
     return user
 
 
-def require_roles(*roles: UserRole):
-    """Dependency factory: the caller must be authenticated AND hold one of ``roles``."""
+# Administrator roles for which MFA can be enforced (set below, after ADMIN_ROLES is defined).
+_MFA_ENFORCEABLE_ROLES: "frozenset[UserRole]" = frozenset()
+
+
+def require_roles(*roles: UserRole, enforce_mfa: bool = False):
+    """Dependency factory: the caller must be authenticated AND hold one of ``roles``.
+
+    When ``enforce_mfa`` is set and ``ADMIN_MFA_ENFORCED`` is on, a caller whose role is an
+    administrator role (see ``_MFA_ENFORCEABLE_ROLES``) must have MFA enabled, otherwise the request
+    is refused with 403 ``mfa_enrollment_required``. This is the single choke point: an un-enrolled
+    admin can still reach the enrollment, self-profile and logout endpoints (which depend only on
+    ``require_authenticated_user``), but no protected admin/manager functionality. Non-admin callers
+    (managers, employees) are never gated by this check, so their workflows are unchanged.
+    """
     allowed = frozenset(roles)
 
     def dependency(user: Annotated[User, Depends(require_authenticated_user)]) -> User:
         if user.role not in allowed:
             raise ForbiddenError("You do not have permission to perform this action")
+        if enforce_mfa and user.role in _MFA_ENFORCEABLE_ROLES and not user.mfa_enabled:
+            if get_settings().ADMIN_MFA_ENFORCED:
+                raise ForbiddenError(
+                    "mfa_enrollment_required: administrators must enroll in MFA before using this "
+                    "functionality. Complete enrollment at /api/v1/auth/mfa/setup then /mfa/activate.")
         return user
 
     return dependency
@@ -90,10 +108,14 @@ def require_roles(*roles: UserRole):
 ADMIN_ROLES = (UserRole.SUPER_ADMIN, UserRole.ADMIN)
 MANAGEMENT_ROLES = (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
 
+# MFA enforcement (Phase C4) applies to administrator roles only. An un-enrolled admin is blocked
+# from every admin/manager dependency below; managers and employees are never gated.
+_MFA_ENFORCEABLE_ROLES = frozenset(ADMIN_ROLES)
+
 CurrentUserDep = Annotated[User, Depends(require_authenticated_user)]
-SuperAdminDep = Annotated[User, Depends(require_roles(UserRole.SUPER_ADMIN))]
-AdminDep = Annotated[User, Depends(require_roles(*ADMIN_ROLES))]
-ManagerDep = Annotated[User, Depends(require_roles(*MANAGEMENT_ROLES))]
+SuperAdminDep = Annotated[User, Depends(require_roles(UserRole.SUPER_ADMIN, enforce_mfa=True))]
+AdminDep = Annotated[User, Depends(require_roles(*ADMIN_ROLES, enforce_mfa=True))]
+ManagerDep = Annotated[User, Depends(require_roles(*MANAGEMENT_ROLES, enforce_mfa=True))]
 
 
 # ---- services (organization always comes from the authenticated user) --------------------

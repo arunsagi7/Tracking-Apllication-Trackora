@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, PasswordResetToken, RefreshToken, RevokedAccessToken
+from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, MfaResetAuditEvent, PasswordResetToken, RefreshToken, RevokedAccessToken
 
 
 def _now() -> datetime:
@@ -138,3 +138,22 @@ class AuthRepository:
             .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))
             .values(used_at=now))
         self.db.flush()
+
+    # ---- MFA reset audit (Phase C4) ---------------------------------------------------
+    def add_mfa_reset_audit(self, *, actor_user_id: "uuid.UUID | None", target_user_id: uuid.UUID,
+                            organization_id: uuid.UUID, reason: str, outcome: str,
+                            detail: str | None = None) -> None:
+        """Record one MFA-reset attempt. ``actor_user_id`` is None for the CLI break-glass tool.
+        Never pass a secret or recovery code here - only actor/target/org/reason/outcome/detail."""
+        self.db.add(MfaResetAuditEvent(
+            actor_user_id=actor_user_id, target_user_id=target_user_id, organization_id=organization_id,
+            reason=reason[:500], outcome=outcome, detail=(detail[:120] if detail else None)))
+        self.db.flush()
+
+    def mfa_reset_audits_for_target(self, target_user_id: uuid.UUID) -> "list[MfaResetAuditEvent]":
+        """Audit rows for one target, newest first (used by tests and support tooling)."""
+        return list(self.db.scalars(
+            select(MfaResetAuditEvent)
+            .where(MfaResetAuditEvent.target_user_id == target_user_id)
+            .order_by(MfaResetAuditEvent.created_at.desc())))
+
