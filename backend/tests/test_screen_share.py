@@ -85,7 +85,13 @@ def events(client, admin, employee):
 # ---- configuration -------------------------------------------------------------------------------------
 
 
-def test_not_configured_is_reported_and_blocks_requests(client, org, worker, set_now):
+def test_not_configured_is_reported_and_blocks_requests(client, org, worker, set_now, monkeypatch):
+    # Pin the "LiveKit not configured" precondition regardless of the ambient .env: a developer
+    # machine may have real LIVEKIT_* values set, which would otherwise make livekit_configured True.
+    # This keeps the test hermetic so it exercises the not-configured code path everywhere (the
+    # assertions below are unchanged).
+    for _field in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"):
+        monkeypatch.setattr(get_settings(), _field, None)
     ready(client, worker, set_now)
     listing = client.get(f"{SS}/employees", headers=org_headers(org)).json()
     assert listing["configured"] is False

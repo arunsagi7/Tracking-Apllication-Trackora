@@ -15,6 +15,11 @@ settings = get_settings()
 # Engine creation is lazy: no connection is opened until first use.
 engine = create_engine(
     settings.DATABASE_URL.get_secret_value(),
+    # Pin every connection's session time zone to UTC. Timestamps are written UTC-aware
+    # (datetime.now(UTC)) into timestamptz columns; without this, reads come back converted to
+    # the server's local zone and serialize with a local offset. UTC in the API/DB layer is the
+    # single source of truth; the UI formats local time for display.
+    connect_args={"options": "-c timezone=utc"},
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,
     pool_timeout=settings.DB_POOL_TIMEOUT,
