@@ -65,30 +65,55 @@ export default function OrganizationDetailPage() {
   const [actionBusy, setActionBusy] = useState(false)
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
+  const applyOrg = useCallback((data: PlatformOrganizationDetail) => {
+    setOrg(data)
+    setEditForm({
+      name: data.name,
+      email: data.email || '',
+      phone: data.phone || '',
+      country: data.country || '',
+      timezone: data.timezone || 'UTC',
+    })
+  }, [])
+
+  // Manual refetch from event handlers (activate/suspend/edit save). Setting loading here is fine
+  // because it runs from an event, not synchronously inside an effect.
   const fetchDetail = useCallback(async () => {
     if (!id) return
     setLoading(true)
     setError(null)
     try {
-      const data = await platformService.get(id)
-      setOrg(data)
-      setEditForm({
-        name: data.name,
-        email: data.email || '',
-        phone: data.phone || '',
-        country: data.country || '',
-        timezone: data.timezone || 'UTC',
-      })
+      applyOrg(await platformService.get(id))
     } catch (err) {
       setError(toUserMessage(err))
     } finally {
       setLoading(false)
     }
-  }, [id])
+  }, [id, applyOrg])
 
+  // Load when the :id route param changes. State is only set inside the promise callbacks, never
+  // synchronously in the effect body (react-hooks/set-state-in-effect).
   useEffect(() => {
-    void fetchDetail()
-  }, [fetchDetail])
+    if (!id) return
+    let cancelled = false
+    platformService
+      .get(id)
+      .then((data) => {
+        if (!cancelled) {
+          applyOrg(data)
+          setError(null)
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(toUserMessage(err))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, applyOrg])
 
   const handleActivate = async () => {
     if (!org) return

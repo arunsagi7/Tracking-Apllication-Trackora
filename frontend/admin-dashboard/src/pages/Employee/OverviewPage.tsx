@@ -32,13 +32,20 @@ export default function EmployeeOverviewPage() {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
     Promise.all([attendanceService.myStatus(), meService.activitySummary({})])
       .then(([status, activity]) => { if (!cancelled) { setData({ status, activity }); setError(null) } })
       .catch((e: unknown) => { if (!cancelled) setError(toUserMessage(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [tick])
+
+  // Refetch is triggered from an event handler (not synchronously inside the effect):
+  // flipping loading on here keeps the skeleton behaviour while satisfying
+  // react-hooks/set-state-in-effect.
+  const refresh = () => {
+    setLoading(true)
+    setTick((t) => t + 1)
+  }
 
   const stats: Array<{ label: string; value: string; icon: LucideIcon; hint?: string }> = data
     ? [
@@ -54,7 +61,7 @@ export default function EmployeeOverviewPage() {
       <PageHeader
         title="Overview"
         description="Your work at a glance today. Clocking in and out happens in the Trackora desktop app."
-        actions={<Button variant="secondary" onClick={() => setTick((t) => t + 1)}><RefreshCw size={16} aria-hidden /> Refresh</Button>}
+        actions={<Button variant="secondary" onClick={refresh}><RefreshCw size={16} aria-hidden /> Refresh</Button>}
       />
 
       {loading && (
@@ -68,7 +75,7 @@ export default function EmployeeOverviewPage() {
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-500"><AlertCircle size={22} aria-hidden /></div>
           <p role="alert" className="mt-4 text-sm font-semibold text-ink">Could not load your overview</p>
           <p className="mt-1 max-w-sm text-sm text-ink-muted">{error}</p>
-          <Button className="mt-4" onClick={() => setTick((t) => t + 1)}><RefreshCw size={16} aria-hidden /> Try again</Button>
+          <Button className="mt-4" onClick={refresh}><RefreshCw size={16} aria-hidden /> Try again</Button>
         </Card>
       )}
 

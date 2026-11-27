@@ -40,27 +40,52 @@ export default function OrganizationsPage() {
   const [actionBusy, setActionBusy] = useState(false)
   const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await platformService.list({
+  const runList = useCallback(
+    () =>
+      platformService.list({
         search: search.trim() || undefined,
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         page,
         page_size: pageSize,
-      })
-      setData(res)
+      }),
+    [search, statusFilter, page],
+  )
+
+  // Manual refetch from event handlers (refresh button, activate/suspend). Setting loading here is
+  // fine because it runs from an event, not synchronously inside an effect.
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      setData(await runList())
     } catch (err) {
       setError(toUserMessage(err))
     } finally {
       setLoading(false)
     }
-  }, [search, statusFilter, page])
+  }, [runList])
 
+  // Fetch when the query (search/status/page) changes. State is only set inside the promise
+  // callbacks, never synchronously in the effect body (react-hooks/set-state-in-effect).
   useEffect(() => {
-    void fetchData()
-  }, [fetchData])
+    let cancelled = false
+    runList()
+      .then((res) => {
+        if (!cancelled) {
+          setData(res)
+          setError(null)
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setError(toUserMessage(err))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [runList])
 
   const handleActivate = async (org: PlatformOrganizationItem) => {
     setActionBusy(true)
@@ -188,6 +213,7 @@ export default function OrganizationsPage() {
               onChange={(e) => {
                 setSearch(e.target.value)
                 setPage(1)
+                setLoading(true)
               }}
               placeholder="Search by organization name, slug, or email…"
               className="w-full rounded-xl border border-line bg-slate-50/50 py-2 pl-10 pr-4 text-sm text-ink placeholder:text-ink-muted focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500"
@@ -204,6 +230,7 @@ export default function OrganizationsPage() {
               onChange={(e) => {
                 setStatusFilter(e.target.value)
                 setPage(1)
+                setLoading(true)
               }}
               className="rounded-xl border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
             >
@@ -384,7 +411,7 @@ export default function OrganizationsPage() {
               <Button
                 variant="secondary"
                 disabled={page <= 1 || loading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => { setPage((p) => Math.max(1, p - 1)); setLoading(true) }}
                 className="px-2.5 py-1 text-xs"
               >
                 Previous
@@ -395,7 +422,7 @@ export default function OrganizationsPage() {
               <Button
                 variant="secondary"
                 disabled={page >= totalPages || loading}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => { setPage((p) => Math.min(totalPages, p + 1)); setLoading(true) }}
                 className="px-2.5 py-1 text-xs"
               >
                 Next
