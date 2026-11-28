@@ -1,0 +1,11 @@
+# systemd timer: daily backup at 02:30 with jitter. Pair with trackora-backup.service.
+[Unit]
+Description=Run Trackora database backup daily
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target

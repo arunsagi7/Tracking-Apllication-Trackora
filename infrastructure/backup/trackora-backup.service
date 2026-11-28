@@ -1,0 +1,17 @@
+# systemd service: one Trackora backup run (create + verify + prune).
+# Install into /etc/systemd/system/ together with trackora-backup.timer, then:
+#   systemctl daemon-reload && systemctl enable --now trackora-backup.timer
+[Unit]
+Description=Trackora database backup (pg_dump custom format, encrypted, verified, pruned)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=trackora
+WorkingDirectory=/opt/trackora/backend
+# Secrets come from an environment file readable only by the service user (0600):
+EnvironmentFile=/etc/trackora/backup.env
+ExecStart=/opt/trackora/backend/.venv/bin/python -m app.backup backup
+Nice=10
+IOSchedulingClass=idle
