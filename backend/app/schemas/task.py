@@ -2,9 +2,10 @@ import uuid
 from datetime import date, datetime, time
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from app.models.task import TaskPriority, TaskQuality, TaskStatus
+from app.models.task_timer import PauseType
 from app.schemas.common import InputModel, ORMModel
 
 
@@ -89,3 +90,28 @@ class TaskResponse(ORMModel):
     cancel_reason: str
     created_at: datetime
     updated_at: datetime
+
+
+class TaskPauseInput(InputModel):
+    pause_type: PauseType = PauseType.BREAK
+    break_option: Annotated[str, Field(max_length=50)] = ""
+    break_duration_minutes: Annotated[int, Field(ge=0, le=1440)] | None = None
+    reason: Annotated[str, Field(max_length=500)] = ""
+
+
+class TimerSessionResponse(ORMModel):
+    id: uuid.UUID
+    task_id: uuid.UUID
+    employee_id: uuid.UUID
+    start_time: datetime
+    end_time: datetime | None
+    duration_seconds: int | None
+    is_rework_session: bool
+
+
+class ActiveSessionResponse(BaseModel):
+    active: bool
+    task_id: uuid.UUID | None = None
+    task_code: str | None = None
+    task_name: str | None = None
+    session: TimerSessionResponse | None = None

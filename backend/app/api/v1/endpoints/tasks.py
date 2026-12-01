@@ -7,13 +7,16 @@ from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskServiceD
 from app.models.task import TaskStatus
 from app.schemas.common import Page
 from app.schemas.task import (
+    ActiveSessionResponse,
     TaskApprove,
     TaskCancel,
     TaskCreate,
+    TaskPauseInput,
     TaskResponse,
     TaskRework,
     TaskSubmit,
     TaskUpdate,
+    TimerSessionResponse,
 )
 
 router = APIRouter()
@@ -44,6 +47,11 @@ def my_tasks(_: CurrentUserDep, service: TaskServiceDep, pagination: PaginationD
     return Page.build(items, total, pagination.page, pagination.page_size)
 
 
+@router.get("/active-session", response_model=ActiveSessionResponse, summary="My currently running timer, if any")
+def active_session(_: CurrentUserDep, service: TaskServiceDep):
+    return service.active_session()
+
+
 @router.get("/{task_id}", response_model=TaskResponse, summary="One task (assignee or a manager/admin)")
 def get_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
     return service.get_one(task_id)
@@ -62,6 +70,21 @@ def start_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
 @router.post("/{task_id}/submit", response_model=TaskResponse, summary="Submit for review (assignee)")
 def submit_task(task_id: uuid.UUID, data: TaskSubmit, _: CurrentUserDep, service: TaskServiceDep):
     return service.submit(task_id, data)
+
+
+@router.post("/{task_id}/pause", response_model=TaskResponse, summary="Pause the timer / take a break (assignee)")
+def pause_task(task_id: uuid.UUID, data: TaskPauseInput, _: CurrentUserDep, service: TaskServiceDep):
+    return service.pause(task_id, data)
+
+
+@router.post("/{task_id}/resume", response_model=TaskResponse, summary="Resume a paused or rework task (assignee)")
+def resume_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.resume(task_id)
+
+
+@router.get("/{task_id}/sessions", response_model=list[TimerSessionResponse], summary="Timer sessions of a task")
+def task_sessions(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.list_sessions(task_id)
 
 
 @router.post("/{task_id}/review/approve", response_model=TaskResponse, summary="Approve a submitted task (ADMIN, MANAGER)")

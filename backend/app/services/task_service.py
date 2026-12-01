@@ -1,7 +1,7 @@
 import re
 import uuid
 from collections.abc import Sequence
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import Row
 from sqlalchemy.orm import Session
@@ -12,16 +12,21 @@ from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.task import Task, TaskStatus
+from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.user import User
 from app.repositories.task_repository import TaskRepository
+from app.repositories.task_timer_repository import TaskTimerRepository
 from app.schemas.task import (
+    ActiveSessionResponse,
     TaskApprove,
     TaskCancel,
     TaskCreate,
+    TaskPauseInput,
     TaskResponse,
     TaskRework,
     TaskSubmit,
     TaskUpdate,
+    TimerSessionResponse,
 )
 from app.services.access_policy import manager_department_id
 
@@ -51,6 +56,7 @@ class TaskService:
         self.user = user
         self.organization_id = user.organization_id
         self.repo = TaskRepository(db)
+        self.timer = TaskTimerRepository(db)
 
     # ---- access helpers -------------------------------------------------------------
     def _my_employee(self) -> Employee:
@@ -243,9 +249,10 @@ class TaskService:
     # ---- employee: work the task ----------------------------------------------------
     def start(self, task_id: uuid.UUID) -> TaskResponse:
         task = self._get_or_404(task_id)
-        self._assert_is_assignee(task)
+        employee = self._assert_is_assignee(task)
         if task.status not in (TaskStatus.NOT_STARTED, TaskStatus.REWORK_NEEDED):
             raise BusinessRuleError("Only a not-started or rework task can be started")
+        self._open_timer(task, employee, is_rework=task.status == TaskStatus.REWORK_NEEDED)
         task.status = TaskStatus.IN_PROGRESS
         self.db.commit()
         self.db.refresh(task)
@@ -256,13 +263,114 @@ class TaskService:
         self._assert_is_assignee(task)
         if task.status != TaskStatus.IN_PROGRESS:
             raise BusinessRuleError("Only an in-progress task can be submitted")
+        now = clock.utcnow()
+        session = self.timer.open_session_for_task(self.organization_id, task.id)
+        if session is not None:
+            self.timer.close_session(session, now)
+        self.timer.close_open_pauses_for_task(self.organization_id, task.id, now)
         task.task_sheet_link = data.task_sheet_link or ""
         task.employee_remarks = data.employee_remarks or ""
-        task.submitted_date = clock.utcnow()
+        task.submitted_date = now
         task.status = TaskStatus.RESUBMITTED if task.rework_count > 0 else TaskStatus.SUBMITTED
+        self._recalc(task)
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
+
+    # ---- timer: pause / resume / totals ---------------------------------------------
+    def _open_timer(self, task: Task, employee: Employee, *, is_rework: bool) -> None:
+        now = clock.utcnow()
+        other = self.timer.open_session_for_employee(
+            self.organization_id, employee.id, exclude_task_id=task.id
+        )
+        if other is not None:
+            raise ConflictError("You already have a timer running on another task. Pause or submit it first.")
+        # Clean up any orphaned open session / pause on this task before opening a new one.
+        self.timer.close_open_sessions_for_task(self.organization_id, task.id, now)
+        self.timer.close_open_pauses_for_task(self.organization_id, task.id, now)
+        self.timer.add(
+            TimerSession(
+                organization_id=self.organization_id, task_id=task.id,
+                employee_id=employee.id, start_time=now, is_rework_session=is_rework,
+            )
+        )
+
+    def _recalc(self, task: Task) -> None:
+        seconds = self.timer.sum_closed_seconds(self.organization_id, task.id)
+        hours = (Decimal(seconds) / Decimal(3600)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        task.total_time_taken = hours
+        task.remaining_or_over_time = (
+            (task.allotted_time - hours) if task.allotted_time is not None else Decimal("0")
+        )
+
+    @staticmethod
+    def _derive_break(data: TaskPauseInput) -> tuple[str, int | None]:
+        reason = (data.reason or "").strip()
+        minutes = data.break_duration_minutes
+        if not reason:
+            if data.break_option == "15_mins" or minutes == 15:
+                reason, minutes = "15 Mins Refreshment Break", 15
+            elif data.break_option == "30_mins" or minutes == 30:
+                reason, minutes = "30 Mins Lunch Break", 30
+            else:
+                reason = "Break" if data.pause_type == PauseType.BREAK else "Paused"
+        return reason, minutes
+
+    def pause(self, task_id: uuid.UUID, data: TaskPauseInput) -> TaskResponse:
+        task = self._get_or_404(task_id)
+        employee = self._assert_is_assignee(task)
+        if task.status != TaskStatus.IN_PROGRESS:
+            raise BusinessRuleError("Only an in-progress task can be paused")
+        now = clock.utcnow()
+        session = self.timer.open_session_for_task(self.organization_id, task.id)
+        if session is not None:
+            self.timer.close_session(session, now)
+        self.timer.close_open_pauses_for_task(self.organization_id, task.id, now)
+        reason, minutes = self._derive_break(data)
+        self.timer.add(
+            TaskPauseLog(
+                organization_id=self.organization_id, task_id=task.id, employee_id=employee.id,
+                pause_type=data.pause_type, break_option=data.break_option,
+                break_duration_minutes=minutes, reason=reason, start_time=now,
+            )
+        )
+        task.status = TaskStatus.PAUSED
+        self._recalc(task)
+        self.db.commit()
+        self.db.refresh(task)
+        return self._response_from_task(task)
+
+    def resume(self, task_id: uuid.UUID) -> TaskResponse:
+        task = self._get_or_404(task_id)
+        employee = self._assert_is_assignee(task)
+        if task.status not in (TaskStatus.PAUSED, TaskStatus.REWORK_NEEDED, TaskStatus.IN_PROGRESS):
+            raise BusinessRuleError("Only a paused or rework task can be resumed")
+        if task.status == TaskStatus.IN_PROGRESS and self.timer.open_session_for_task(self.organization_id, task.id):
+            raise ConflictError("This task's timer is already running")
+        self._open_timer(task, employee, is_rework=task.status == TaskStatus.REWORK_NEEDED)
+        task.status = TaskStatus.IN_PROGRESS
+        self.db.commit()
+        self.db.refresh(task)
+        return self._response_from_task(task)
+
+    def active_session(self) -> ActiveSessionResponse:
+        employee = self._my_employee()
+        session = self.timer.open_session_for_employee(self.organization_id, employee.id)
+        if session is None:
+            return ActiveSessionResponse(active=False)
+        task = self.repo.get(self.organization_id, session.task_id)
+        return ActiveSessionResponse(
+            active=True,
+            task_id=session.task_id,
+            task_code=task.task_code if task else None,
+            task_name=task.task_name if task else None,
+            session=TimerSessionResponse.model_validate(session),
+        )
+
+    def list_sessions(self, task_id: uuid.UUID) -> list[TimerSessionResponse]:
+        self.get_one(task_id)  # same access check as viewing the task
+        sessions = self.timer.sessions_for_task(self.organization_id, task_id)
+        return [TimerSessionResponse.model_validate(s) for s in sessions]
 
     # ---- admin / manager: review ----------------------------------------------------
     def approve(self, task_id: uuid.UUID, data: TaskApprove) -> TaskResponse:
