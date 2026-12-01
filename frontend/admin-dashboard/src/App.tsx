@@ -35,6 +35,8 @@ const ReportsPage = lazy(() => import('@/pages/Reports/ReportsPage'))
 const SettingsPage = lazy(() => import('@/pages/Settings/SettingsPage'))
 const MyLeavePage = lazy(() => import('@/pages/Employee/MyLeavePage'))
 const LeavePage = lazy(() => import('@/pages/Leave/LeavePage'))
+const MyTasksPage = lazy(() => import('@/pages/Employee/MyTasksPage'))
+const TasksPage = lazy(() => import('@/pages/Tasks/TasksPage'))
 
 export default function App() {
   const initializeAuth = useAuthStore((s) => s.initializeAuth)
@@ -54,6 +56,7 @@ export default function App() {
               <Route path="/me" element={<EmployeeOverviewPage />} />
               <Route path="/me/attendance" element={<MyAttendancePage />} />
               <Route path="/me/leave" element={<MyLeavePage />} />
+              <Route path="/me/tasks" element={<MyTasksPage />} />
               <Route path="/me/activity" element={<MyActivityPage />} />
               <Route path="/me/apps" element={<MyAppsPage />} />
               <Route path="/me/history" element={<MyHistoryPage />} />
@@ -79,6 +82,7 @@ export default function App() {
           <Route path="/recordings" element={<RecordingsPage />} />
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/leave" element={<LeavePage />} />
+          <Route path="/tasks" element={<TasksPage />} />
           <Route path="/activity-logs" element={<ActivityLogsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/reports" element={<ReportsPage />} />
