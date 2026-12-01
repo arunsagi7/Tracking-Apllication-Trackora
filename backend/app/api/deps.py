@@ -33,6 +33,7 @@ from app.services.attendance_service import AttendanceService
 from app.services.auth_service import AuthService
 from app.services.department_service import DepartmentService
 from app.services.employee_service import EmployeeService
+from app.services.leave_request_service import LeaveRequestService
 from app.services.organization_service import OrganizationService
 from app.services.screen_share_service import ScreenShareService
 
@@ -147,6 +148,10 @@ def get_employee_service(db: DbDep, user: CurrentUserDep) -> EmployeeService:
     return EmployeeService(db, user.organization_id)
 
 
+def get_leave_request_service(db: DbDep, user: CurrentUserDep) -> LeaveRequestService:
+    return LeaveRequestService(db, user)
+
+
 @dataclass
 class PaginationParams:
     page: int
@@ -169,6 +174,7 @@ AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 OrganizationServiceDep = Annotated[OrganizationService, Depends(get_organization_service)]
 DepartmentServiceDep = Annotated[DepartmentService, Depends(get_department_service)]
 EmployeeServiceDep = Annotated[EmployeeService, Depends(get_employee_service)]
+LeaveRequestServiceDep = Annotated[LeaveRequestService, Depends(get_leave_request_service)]
 
 AttendanceServiceDep = Annotated[AttendanceService, Depends(get_attendance_service)]
 

@@ -2,6 +2,7 @@ import {
   AppWindow,
   Building2,
   CalendarCheck,
+  CalendarClock,
   ChartColumn,
   History,
   Image,
@@ -25,6 +26,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Screenshots', path: '/screenshots', icon: Image },
   { label: 'Screen Recordings', path: '/recordings', icon: Video },
   { label: 'Attendance', path: '/attendance', icon: CalendarCheck },
+  { label: 'Leave', path: '/leave', icon: CalendarClock, roles: ['ADMIN', 'MANAGER'] },
   { label: 'Activity Logs', path: '/activity-logs', icon: ScrollText },
   { label: 'Analytics', path: '/analytics', icon: TrendingUp, roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] },
   { label: 'Reports', path: '/reports', icon: ChartColumn },
@@ -35,6 +37,7 @@ export const NAV_ITEMS: NavItem[] = [
 export const EMPLOYEE_NAV_ITEMS: NavItem[] = [
   { label: 'Overview', path: '/me', icon: LayoutDashboard },
   { label: 'My Attendance', path: '/me/attendance', icon: CalendarCheck },
+  { label: 'Leave', path: '/me/leave', icon: CalendarClock },
   { label: 'Activity', path: '/me/activity', icon: TrendingUp },
   { label: 'Applications', path: '/me/apps', icon: AppWindow },
   { label: 'Work History', path: '/me/history', icon: History },

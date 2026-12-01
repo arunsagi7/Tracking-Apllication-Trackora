@@ -1,0 +1,148 @@
+"""Leave / permission requests: submission, review, decisions, RBAC and tenant isolation.
+
+These cover the new org-scoped leave module. Fixtures come from conftest (make_org, make_staff, org_headers).
+"""
+
+from tests.conftest import make_org, make_staff, org_headers
+
+BASE = "/api/v1/leave-requests"
+
+
+def make_department(client, org, name):
+    r = client.post("/api/v1/departments/", json={"name": name}, headers=org_headers(org))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def submit(client, who, **overrides):
+    body = {
+        "request_type": "LEAVE", "subject": "Vacation", "reason": "Family trip",
+        "start_date": "2026-12-10", "end_date": "2026-12-12",
+    }
+    body.update(overrides)
+    return client.post(f"{BASE}/", json=body, headers=who["headers"])
+
+
+# ---- employee submission ---------------------------------------------------------------
+
+def test_employee_submits_and_sees_own_request(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    r = submit(client, worker)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["status"] == "PENDING"
+    assert body["request_type"] == "LEAVE"
+    assert body["employee_code"] == "W-1"
+    assert body["employee_name"]
+
+    mine = client.get(f"{BASE}/mine", headers=worker["headers"])
+    assert mine.status_code == 200
+    assert mine.json()["total"] == 1
+
+
+def test_permission_request_without_dates_is_allowed(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    r = submit(client, worker, request_type="PERMISSION", subject="Doctor",
+               start_date=None, end_date=None, start_time="14:00", end_time="15:00")
+    assert r.status_code == 201, r.text
+
+
+def test_leave_requires_dates(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    r = submit(client, worker, start_date=None, end_date=None)
+    assert r.status_code == 422
+
+
+def test_end_date_before_start_is_rejected(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    r = submit(client, worker, start_date="2026-12-12", end_date="2026-12-10")
+    assert r.status_code == 422
+
+
+def test_account_without_employee_profile_cannot_submit(client, org):
+    # The organization ADMIN from make_org has no employee profile.
+    r = client.post(f"{BASE}/", json={"request_type": "LEAVE", "subject": "x",
+                    "start_date": "2026-12-10", "end_date": "2026-12-11"}, headers=org_headers(org))
+    assert r.status_code == 422
+
+
+# ---- review + decisions ----------------------------------------------------------------
+
+def test_admin_reviews_and_approves(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    rid = submit(client, worker).json()["id"]
+
+    listing = client.get(f"{BASE}/", headers=org_headers(org))
+    assert listing.status_code == 200
+    assert any(i["id"] == rid for i in listing.json()["items"])
+
+    decision = client.post(f"{BASE}/{rid}/decision",
+                           json={"status": "APPROVED", "decision_note": "Enjoy"}, headers=org_headers(org))
+    assert decision.status_code == 200, decision.text
+    body = decision.json()
+    assert body["status"] == "APPROVED"
+    assert body["decided_by_user_id"] is not None
+    assert body["decided_at"] is not None
+
+
+def test_cannot_decide_twice(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    rid = submit(client, worker).json()["id"]
+    assert client.post(f"{BASE}/{rid}/decision", json={"status": "APPROVED"}, headers=org_headers(org)).status_code == 200
+    again = client.post(f"{BASE}/{rid}/decision", json={"status": "REJECTED"}, headers=org_headers(org))
+    assert again.status_code == 409
+
+
+def test_employee_cannot_access_review_list(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    assert client.get(f"{BASE}/", headers=worker["headers"]).status_code == 403
+
+
+def test_status_filter(client, org):
+    w1 = make_staff(client, org, "EMPLOYEE", code="W-1")
+    w2 = make_staff(client, org, "EMPLOYEE", code="W-2")
+    rid1 = submit(client, w1).json()["id"]
+    submit(client, w2)
+    client.post(f"{BASE}/{rid1}/decision", json={"status": "APPROVED"}, headers=org_headers(org))
+    pending = client.get(f"{BASE}/?status=PENDING", headers=org_headers(org)).json()
+    assert pending["total"] == 1
+    approved = client.get(f"{BASE}/?status=APPROVED", headers=org_headers(org)).json()
+    assert approved["total"] == 1
+
+
+# ---- tenant isolation ------------------------------------------------------------------
+
+def test_tenant_isolation(client):
+    org_a = make_org(client, "a")
+    org_b = make_org(client, "b")
+    worker_a = make_staff(client, org_a, "EMPLOYEE", code="A-1")
+    rid = submit(client, worker_a).json()["id"]
+
+    # org B's admin sees nothing and cannot decide org A's request.
+    assert client.get(f"{BASE}/", headers=org_headers(org_b)).json()["total"] == 0
+    assert client.post(f"{BASE}/{rid}/decision", json={"status": "APPROVED"},
+                       headers=org_headers(org_b)).status_code == 404
+
+
+# ---- manager scoped to own department --------------------------------------------------
+
+def test_manager_only_sees_and_decides_own_department(client, org):
+    dept_x = make_department(client, org, "Design")
+    dept_y = make_department(client, org, "Engineering")
+    manager_x = make_staff(client, org, "MANAGER", code="M-X", department_id=dept_x)
+    emp_x = make_staff(client, org, "EMPLOYEE", code="E-X", department_id=dept_x)
+    emp_y = make_staff(client, org, "EMPLOYEE", code="E-Y", department_id=dept_y)
+
+    rid_x = submit(client, emp_x).json()["id"]
+    rid_y = submit(client, emp_y).json()["id"]
+
+    seen = client.get(f"{BASE}/", headers=manager_x["headers"]).json()
+    ids = {i["id"] for i in seen["items"]}
+    assert rid_x in ids and rid_y not in ids
+
+    # Manager may decide their own department's request...
+    assert client.post(f"{BASE}/{rid_x}/decision", json={"status": "APPROVED"},
+                       headers=manager_x["headers"]).status_code == 200
+    # ...but not another department's (hidden as 404).
+    assert client.post(f"{BASE}/{rid_y}/decision", json={"status": "APPROVED"},
+                       headers=manager_x["headers"]).status_code == 404

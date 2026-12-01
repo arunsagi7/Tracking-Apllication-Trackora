@@ -1,0 +1,18 @@
+import type { LeaveStatus } from '@/types/leave'
+import { cn } from '@/utils/cn'
+
+const STYLES: Record<LeaveStatus, { label: string; badge: string; dot: string }> = {
+  PENDING: { label: 'Pending', badge: 'bg-amber-50 text-amber-700 border-amber-100', dot: 'bg-amber-500' },
+  APPROVED: { label: 'Approved', badge: 'bg-emerald-50 text-emerald-700 border-emerald-100', dot: 'bg-emerald-500' },
+  REJECTED: { label: 'Rejected', badge: 'bg-rose-50 text-rose-700 border-rose-100', dot: 'bg-rose-500' },
+}
+
+export function LeaveStatusBadge({ status }: { status: LeaveStatus }) {
+  const s = STYLES[status]
+  return (
+    <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium', s.badge)}>
+      <span className={cn('h-1.5 w-1.5 rounded-full', s.dot)} aria-hidden />
+      {s.label}
+    </span>
+  )
+}

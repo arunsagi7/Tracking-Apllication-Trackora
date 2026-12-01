@@ -7,6 +7,7 @@ from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import ActivityState, AttendanceStatus, EmploymentStatus, SessionStatus, UserRole
 from app.models.organization import Organization
+from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
 from app.models.screen_share import (
     DesktopPresence, LiveMonitoringAuthorization, ScreenShareAuditEvent, ScreenShareRequest,
 )
@@ -17,5 +18,5 @@ __all__ = [
     "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
     "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
-    "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
+    "LeaveRequest", "LeaveStatus", "LeaveType", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
 ]
