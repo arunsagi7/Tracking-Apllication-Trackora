@@ -37,6 +37,7 @@ const MyLeavePage = lazy(() => import('@/pages/Employee/MyLeavePage'))
 const LeavePage = lazy(() => import('@/pages/Leave/LeavePage'))
 const MyTasksPage = lazy(() => import('@/pages/Employee/MyTasksPage'))
 const TasksPage = lazy(() => import('@/pages/Tasks/TasksPage'))
+const CorrectionsPage = lazy(() => import('@/pages/Corrections/CorrectionsPage'))
 
 export default function App() {
   const initializeAuth = useAuthStore((s) => s.initializeAuth)
@@ -83,6 +84,7 @@ export default function App() {
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/leave" element={<LeavePage />} />
           <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/corrections" element={<CorrectionsPage />} />
           <Route path="/activity-logs" element={<ActivityLogsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/reports" element={<ReportsPage />} />

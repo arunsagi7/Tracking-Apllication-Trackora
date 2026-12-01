@@ -18,6 +18,13 @@ class TaskTimerRepository:
         self.db.flush()
 
     # ---- active-session lookups -----------------------------------------------------
+    def get_session(self, organization_id: uuid.UUID, session_id: uuid.UUID) -> TimerSession | None:
+        return self.db.scalar(
+            select(TimerSession).where(
+                TimerSession.organization_id == organization_id, TimerSession.id == session_id
+            )
+        )
+
     def open_session_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> TimerSession | None:
         return self.db.scalar(
             select(TimerSession).where(

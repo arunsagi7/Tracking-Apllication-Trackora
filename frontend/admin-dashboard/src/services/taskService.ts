@@ -1,6 +1,10 @@
 import { apiClient } from '@/services/apiClient'
 import type {
   ActiveSession,
+  Correction,
+  CorrectionCreateInput,
+  CorrectionDecisionInput,
+  CorrectionStatus,
   Task,
   TaskActivity,
   TaskApproveInput,
@@ -80,6 +84,19 @@ export const taskService = {
   },
   activity(id: string): Promise<TaskActivity[]> {
     return apiClient.get<TaskActivity[]>(`/tasks/${id}/activity`).then((r) => r.data)
+  },
+
+  // time corrections
+  requestCorrection(input: CorrectionCreateInput): Promise<Correction> {
+    return apiClient.post<Correction>('/tasks/corrections', input).then((r) => r.data)
+  },
+  listCorrections(status?: CorrectionStatus): Promise<Correction[]> {
+    return apiClient
+      .get<Correction[]>('/tasks/corrections', { params: status ? { status } : {} })
+      .then((r) => r.data)
+  },
+  decideCorrection(id: string, input: CorrectionDecisionInput): Promise<Correction> {
+    return apiClient.post<Correction>(`/tasks/corrections/${id}/decision`, input).then((r) => r.data)
   },
 
   // attachments

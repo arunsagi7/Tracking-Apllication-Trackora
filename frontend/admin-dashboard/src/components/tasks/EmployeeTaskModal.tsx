@@ -3,6 +3,7 @@ import { Button } from '@/components/common/Button'
 import { Modal } from '@/components/common/Modal'
 import { TaskActivityTimeline } from '@/components/tasks/TaskActivityTimeline'
 import { TaskAttachments } from '@/components/tasks/TaskAttachments'
+import { TaskSessions } from '@/components/tasks/TaskSessions'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
@@ -26,6 +27,8 @@ function Field({ label, value }: { label: string; value: string }) {
 export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: string; onClose: () => void; onChanged: () => void }) {
   const { data: task, loading, error, reload } = useRemote(`my-task-${taskId}`, () => taskService.get(taskId))
   const [submitting, setSubmitting] = useState(false)
+  const [pausing, setPausing] = useState(false)
+  const [breakOption, setBreakOption] = useState('')
   const [link, setLink] = useState('')
   const [remarks, setRemarks] = useState('')
   const [busy, setBusy] = useState(false)
@@ -37,6 +40,7 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
     try {
       await fn()
       setSubmitting(false)
+      setPausing(false)
       reload()
       onChanged()
     } catch (err) {
@@ -83,8 +87,20 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
 
             <TaskAttachments taskId={task.id} />
 
+            <TaskSessions taskId={task.id} canRequestCorrection />
+
             <TaskActivityTimeline taskId={task.id} />
 
+            {pausing && (
+              <div className="space-y-2 rounded-lg border border-line p-3">
+                <p className="text-sm font-medium text-ink">Pause timer</p>
+                <select className={INPUT} value={breakOption} onChange={(e) => setBreakOption(e.target.value)}>
+                  <option value="">Pause (no break)</option>
+                  <option value="15_mins">15-min refreshment break</option>
+                  <option value="30_mins">30-min lunch break</option>
+                </select>
+              </div>
+            )}
             {submitting && (
               <div className="space-y-3 rounded-lg border border-line p-3">
                 <p className="text-sm font-medium text-ink">Submit for review</p>
@@ -96,6 +112,7 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
                   <label className={LABEL} htmlFor="rem">Remarks (optional)</label>
                   <textarea id="rem" rows={2} className={INPUT} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
                 </div>
+                <p className="text-xs text-ink-faint">Add a link, remarks, or an attachment before submitting.</p>
               </div>
             )}
             {actionError && <p className="text-sm text-rose-600">{actionError}</p>}
@@ -113,6 +130,14 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
                 {busy ? 'Submitting…' : 'Confirm submit'}
               </Button>
             </>
+          ) : pausing ? (
+            <>
+              <Button variant="secondary" onClick={() => { setPausing(false); setActionError(null) }} disabled={busy}>Back</Button>
+              <Button variant="primary" disabled={busy}
+                onClick={() => void run(() => taskService.pause(task.id, breakOption ? { break_option: breakOption } : {}))}>
+                {busy ? 'Pausing…' : 'Confirm pause'}
+              </Button>
+            </>
           ) : (
             <>
               {(task.status === 'NOT_STARTED' || task.status === 'REWORK_NEEDED') && (
@@ -122,7 +147,7 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
                 <Button variant="primary" disabled={busy} onClick={() => void run(() => taskService.resume(task.id))}>Resume</Button>
               )}
               {task.status === 'IN_PROGRESS' && (
-                <Button variant="secondary" disabled={busy} onClick={() => void run(() => taskService.pause(task.id, {}))}>Pause</Button>
+                <Button variant="secondary" disabled={busy} onClick={() => setPausing(true)}>Pause</Button>
               )}
               {task.status === 'IN_PROGRESS' && (
                 <Button variant="primary" className="bg-emerald-600 hover:bg-emerald-700" disabled={busy}

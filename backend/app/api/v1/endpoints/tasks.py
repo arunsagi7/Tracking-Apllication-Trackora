@@ -5,9 +5,13 @@ from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskServiceDep
 from app.models.task import TaskStatus
+from app.models.task_correction import CorrectionStatus
 from app.schemas.common import Page
 from app.schemas.task import (
     ActiveSessionResponse,
+    CorrectionCreate,
+    CorrectionDecision,
+    CorrectionResponse,
     TaskActivityResponse,
     TaskApprove,
     TaskAttachmentCreate,
@@ -48,6 +52,28 @@ def my_tasks(_: CurrentUserDep, service: TaskServiceDep, pagination: PaginationD
     statuses = [status_filter] if status_filter else None
     items, total = service.list_mine(pagination.offset, pagination.page_size, statuses)
     return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.post("/corrections", response_model=CorrectionResponse, status_code=status.HTTP_201_CREATED,
+             summary="Request a correction to a closed timer session (assignee)")
+def request_correction(data: CorrectionCreate, _: CurrentUserDep, service: TaskServiceDep):
+    return service.request_correction(data)
+
+
+@router.get("/corrections", response_model=list[CorrectionResponse],
+            summary="Correction requests (ADMIN: all; MANAGER: own dept; EMPLOYEE: own)")
+def list_corrections(
+    _: CurrentUserDep,
+    service: TaskServiceDep,
+    status_filter: Annotated[CorrectionStatus | None, Query(alias="status")] = None,
+):
+    return service.list_corrections(status_filter)
+
+
+@router.post("/corrections/{correction_id}/decision", response_model=CorrectionResponse,
+             summary="Approve or reject a correction request (ADMIN, MANAGER)")
+def decide_correction(correction_id: uuid.UUID, data: CorrectionDecision, _: ManagerDep, service: TaskServiceDep):
+    return service.decide_correction(correction_id, data)
 
 
 @router.get("/active-session", response_model=ActiveSessionResponse, summary="My currently running timer, if any")

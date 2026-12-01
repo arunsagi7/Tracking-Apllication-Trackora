@@ -1,12 +1,13 @@
 import uuid
 from datetime import date, datetime, time
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
 from app.models.task import TaskPriority, TaskQuality, TaskStatus
 from app.models.task_timer import PauseType
 from app.models.task_activity import TaskActivityAction
+from app.models.task_correction import CorrectionStatus
 from app.schemas.common import InputModel, ORMModel
 
 
@@ -146,4 +147,33 @@ class TaskActivityResponse(ORMModel):
     from_status: TaskStatus | None
     to_status: TaskStatus | None
     note: str
+    created_at: datetime
+
+
+class CorrectionCreate(InputModel):
+    session_id: uuid.UUID
+    reason: Annotated[str, Field(min_length=1, max_length=2000)]
+    requested_end_time: datetime
+
+
+class CorrectionDecision(InputModel):
+    decision: Literal["APPROVE", "REJECT"]
+    admin_notes: Annotated[str, Field(max_length=2000)] = ""
+
+
+class CorrectionResponse(ORMModel):
+    id: uuid.UUID
+    session_id: uuid.UUID
+    task_id: uuid.UUID
+    task_code: str
+    requested_by_employee_id: uuid.UUID
+    requested_by_name: str
+    requested_by_code: str
+    reason: str
+    original_end_time: datetime | None
+    requested_end_time: datetime
+    status: CorrectionStatus
+    admin_notes: str
+    decided_by_user_id: uuid.UUID | None
+    decided_at: datetime | None
     created_at: datetime

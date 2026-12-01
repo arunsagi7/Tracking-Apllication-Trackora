@@ -1,6 +1,8 @@
 import base64
 import re
 import uuid
+from datetime import timezone
+from urllib.parse import urlparse
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -16,13 +18,18 @@ from app.models.task import Task, TaskStatus
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
 from app.models.task_activity import TaskActivityAction, TaskActivityLog
+from app.models.task_correction import CorrectionStatus, TaskCorrectionRequest
 from app.models.user import User
 from app.repositories.task_repository import TaskRepository
 from app.repositories.task_timer_repository import TaskTimerRepository
 from app.repositories.task_attachment_repository import TaskAttachmentRepository
 from app.repositories.task_activity_repository import TaskActivityRepository
+from app.repositories.task_correction_repository import TaskCorrectionRepository
 from app.schemas.task import (
     ActiveSessionResponse,
+    CorrectionCreate,
+    CorrectionDecision,
+    CorrectionResponse,
     TaskApprove,
     TaskCancel,
     TaskCreate,
@@ -89,6 +96,7 @@ class TaskService:
         self.timer = TaskTimerRepository(db)
         self.attachments = TaskAttachmentRepository(db)
         self.activity = TaskActivityRepository(db)
+        self.corrections = TaskCorrectionRepository(db)
 
     # ---- access helpers -------------------------------------------------------------
     def _my_employee(self) -> Employee:
@@ -327,13 +335,21 @@ class TaskService:
         self._assert_is_assignee(task)
         if task.status != TaskStatus.IN_PROGRESS:
             raise BusinessRuleError("Only an in-progress task can be submitted")
+        link = (data.task_sheet_link or "").strip()
+        remarks = (data.employee_remarks or "").strip()
+        if link:
+            parsed = urlparse(link)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise BusinessRuleError("Enter a valid link starting with http:// or https://")
+        if not link and not remarks and not self.attachments.exists_for_task(self.organization_id, task.id):
+            raise BusinessRuleError("Add a work link, remarks, or an attachment before submitting")
         now = clock.utcnow()
         session = self.timer.open_session_for_task(self.organization_id, task.id)
         if session is not None:
             self.timer.close_session(session, now)
         self.timer.close_open_pauses_for_task(self.organization_id, task.id, now)
-        task.task_sheet_link = data.task_sheet_link or ""
-        task.employee_remarks = data.employee_remarks or ""
+        task.task_sheet_link = link
+        task.employee_remarks = remarks
         task.submitted_date = now
         task.status = TaskStatus.RESUBMITTED if task.rework_count > 0 else TaskStatus.SUBMITTED
         self._log(task, TaskActivityAction.SUBMITTED, from_status=TaskStatus.IN_PROGRESS, to_status=task.status)
@@ -580,3 +596,91 @@ class TaskService:
         self._log(task, TaskActivityAction.ATTACHMENT_REMOVED, note=att.filename)
         self.attachments.delete(att)
         self.db.commit()
+
+    # ---- time corrections -----------------------------------------------------------
+    def _correction_from_row(self, row) -> CorrectionResponse:
+        c, first, last, code, task_code, sub = row
+        return CorrectionResponse(
+            id=c.id, session_id=c.session_id, task_id=c.task_id, task_code=sub or task_code,
+            requested_by_employee_id=c.requested_by_employee_id,
+            requested_by_name=self._full_name(first, last), requested_by_code=code,
+            reason=c.reason, original_end_time=c.original_end_time, requested_end_time=c.requested_end_time,
+            status=c.status, admin_notes=c.admin_notes, decided_by_user_id=c.decided_by_user_id,
+            decided_at=c.decided_at, created_at=c.created_at,
+        )
+
+    def _correction_response(self, correction_id: uuid.UUID) -> CorrectionResponse:
+        return self._correction_from_row(self.corrections.get_row(self.organization_id, correction_id))
+
+    def request_correction(self, data: CorrectionCreate) -> CorrectionResponse:
+        employee = self._my_employee()
+        session = self.timer.get_session(self.organization_id, data.session_id)
+        if session is None or session.employee_id != employee.id:
+            raise NotFoundError("Session not found")
+        if session.end_time is None:
+            raise BusinessRuleError("Only a finished timer session can be corrected")
+        requested_end = data.requested_end_time
+        if requested_end.tzinfo is None:
+            requested_end = requested_end.replace(tzinfo=timezone.utc)
+        if requested_end <= session.start_time:
+            raise BusinessRuleError("The corrected end time must be after the session start")
+        if self.corrections.pending_exists_for_session(self.organization_id, session.id):
+            raise ConflictError("A correction request is already pending for this session")
+        correction = TaskCorrectionRequest(
+            organization_id=self.organization_id, session_id=session.id, task_id=session.task_id,
+            requested_by_employee_id=employee.id, reason=data.reason,
+            original_end_time=session.end_time, requested_end_time=requested_end,
+            status=CorrectionStatus.PENDING,
+        )
+        self.corrections.add(correction)
+        task = self.repo.get(self.organization_id, session.task_id)
+        if task is not None:
+            self._log(task, TaskActivityAction.CORRECTION_REQUESTED, note=data.reason)
+        self.db.commit()
+        return self._correction_response(correction.id)
+
+    def list_corrections(self, status: CorrectionStatus | None = None) -> list[CorrectionResponse]:
+        if self.user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
+            rows = self.corrections.list(self.organization_id, status=status)
+        elif self.user.role == UserRole.MANAGER:
+            dept = manager_department_id(self.user)
+            if dept is None:
+                return []
+            rows = self.corrections.list(self.organization_id, status=status, department_id=dept)
+        else:
+            employee = self.user.employee
+            if employee is None:
+                return []
+            rows = self.corrections.list(self.organization_id, status=status, requested_by_employee_id=employee.id)
+        return [self._correction_from_row(r) for r in rows]
+
+    def decide_correction(self, correction_id: uuid.UUID, data: CorrectionDecision) -> CorrectionResponse:
+        correction = self.corrections.get(self.organization_id, correction_id)
+        if correction is None:
+            raise NotFoundError("Correction request not found")
+        task = self.repo.get(self.organization_id, correction.task_id)
+        if task is None:
+            raise NotFoundError("Correction request not found")
+        if self.user.role == UserRole.MANAGER:
+            own = manager_department_id(self.user)
+            if own is None or task.department_id != own:
+                raise NotFoundError("Correction request not found")
+        if correction.status != CorrectionStatus.PENDING:
+            raise ConflictError("This correction request has already been decided")
+
+        if data.decision == "APPROVE":
+            session = self.timer.get_session(self.organization_id, correction.session_id)
+            if session is not None and session.end_time is not None:
+                session.end_time = correction.requested_end_time
+                session.duration_seconds = int((session.end_time - session.start_time).total_seconds())
+                self.db.flush()
+                self._recalc(task)
+            correction.status = CorrectionStatus.APPROVED
+        else:
+            correction.status = CorrectionStatus.REJECTED
+        correction.admin_notes = data.admin_notes or ""
+        correction.decided_by_user_id = self.user.id
+        correction.decided_at = clock.utcnow()
+        self._log(task, TaskActivityAction.CORRECTION_DECIDED, note=str(correction.status))
+        self.db.commit()
+        return self._correction_response(correction.id)

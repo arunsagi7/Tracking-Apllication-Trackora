@@ -153,3 +153,34 @@ export interface TaskActivity {
   note: string
   created_at: string
 }
+
+export type CorrectionStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export interface Correction {
+  id: string
+  session_id: string
+  task_id: string
+  task_code: string
+  requested_by_employee_id: string
+  requested_by_name: string
+  requested_by_code: string
+  reason: string
+  original_end_time: string | null
+  requested_end_time: string
+  status: CorrectionStatus
+  admin_notes: string
+  decided_by_user_id: string | null
+  decided_at: string | null
+  created_at: string
+}
+
+export interface CorrectionCreateInput {
+  session_id: string
+  reason: string
+  requested_end_time: string
+}
+
+export interface CorrectionDecisionInput {
+  decision: 'APPROVE' | 'REJECT'
+  admin_notes?: string
+}
