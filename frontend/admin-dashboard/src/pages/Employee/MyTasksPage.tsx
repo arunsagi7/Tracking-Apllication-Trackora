@@ -26,6 +26,7 @@ export default function MyTasksPage() {
     taskService.listMine({ page: 1, page_size: 100, status: status === 'ALL' ? undefined : status }),
   )
   const active = useRemote('my-active', () => taskService.activeSession())
+  const stats = useRemote('my-report', () => taskService.reportMine())
   const [openId, setOpenId] = useState<string | null>(null)
   const [rowBusy, setRowBusy] = useState<string | null>(null)
   const [rowError, setRowError] = useState<string | null>(null)
@@ -51,6 +52,23 @@ export default function MyTasksPage() {
   return (
     <>
       <PageHeader title="My Tasks" description="Your assigned work — start the timer, submit, and track progress." />
+
+      {stats.data && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {[
+            { label: 'My tasks', value: String(stats.data.summary.total_tasks) },
+            { label: 'Completed', value: String(stats.data.summary.completed) },
+            { label: 'Completion', value: `${stats.data.summary.completion_rate}%` },
+            { label: 'Hours', value: formatHours(stats.data.summary.total_hours) },
+            { label: 'Avg rating', value: stats.data.summary.avg_rating != null ? `${stats.data.summary.avg_rating}/5` : '—' },
+          ].map((k) => (
+            <Card key={k.label} className="px-4 py-3">
+              <p className="text-xs text-ink-faint">{k.label}</p>
+              <p className="mt-1 text-xl font-semibold text-ink">{k.value}</p>
+            </Card>
+          ))}
+        </div>
+      )}
 
       {running?.active && running.task_id && (
         <Card className="flex items-center justify-between gap-3 border-brand-100 bg-brand-50 px-5 py-3">

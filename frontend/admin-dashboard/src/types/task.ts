@@ -193,3 +193,34 @@ export interface TaskComment {
   text: string
   created_at: string
 }
+
+export interface ReportStatusCount { status: TaskStatus; count: number }
+export interface ReportQualityCount { quality: TaskQuality; count: number }
+export interface ReportEmployeeStat { name: string; code: string; count: number; hours: number }
+export interface ReportDepartmentStat { name: string; count: number; hours: number }
+
+export interface AdminReport {
+  summary: {
+    total_tasks: number
+    completed: number
+    completion_rate: number
+    overdue: number
+    total_hours: number
+    avg_rating: number | null
+  }
+  by_status: ReportStatusCount[]
+  by_employee: ReportEmployeeStat[]
+  by_department: ReportDepartmentStat[]
+}
+
+export interface MyReport {
+  summary: {
+    total_tasks: number
+    completed: number
+    completion_rate: number
+    total_hours: number
+    avg_rating: number | null
+  }
+  by_status: ReportStatusCount[]
+  by_quality: ReportQualityCount[]
+}

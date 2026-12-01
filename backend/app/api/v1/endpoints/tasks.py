@@ -1,13 +1,16 @@
 import uuid
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskServiceDep
-from app.models.task import TaskStatus
+from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskReportServiceDep, TaskServiceDep
+from app.models.task import TaskPriority, TaskStatus
 from app.models.task_correction import CorrectionStatus
 from app.schemas.common import Page
 from app.schemas.task import (
+    AdminReport,
+    MyReport,
     ActiveSessionResponse,
     CorrectionCreate,
     CorrectionDecision,
@@ -54,6 +57,27 @@ def my_tasks(_: CurrentUserDep, service: TaskServiceDep, pagination: PaginationD
     statuses = [status_filter] if status_filter else None
     items, total = service.list_mine(pagination.offset, pagination.page_size, statuses)
     return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/reports", response_model=AdminReport,
+            summary="Task report (ADMIN: whole org; MANAGER: own department)")
+def task_report(
+    _: ManagerDep,
+    service: TaskReportServiceDep,
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+    status_filter: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    priority: Annotated[TaskPriority | None, Query()] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+):
+    return service.report_admin(
+        employee_id=employee_id, status=status_filter, priority=priority, date_from=date_from, date_to=date_to
+    )
+
+
+@router.get("/reports/mine", response_model=MyReport, summary="My task report")
+def my_report(_: CurrentUserDep, service: TaskReportServiceDep):
+    return service.report_mine()
 
 
 @router.post("/corrections", response_model=CorrectionResponse, status_code=status.HTTP_201_CREATED,

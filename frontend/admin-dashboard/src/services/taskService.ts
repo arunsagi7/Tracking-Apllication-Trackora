@@ -5,6 +5,8 @@ import type {
   CorrectionCreateInput,
   CorrectionDecisionInput,
   CorrectionStatus,
+  AdminReport,
+  MyReport,
   Task,
   TaskActivity,
   TaskComment,
@@ -106,6 +108,14 @@ export const taskService = {
   },
   addComment(id: string, text: string): Promise<TaskComment> {
     return apiClient.post<TaskComment>(`/tasks/${id}/comments`, { text }).then((r) => r.data)
+  },
+
+  // reports
+  reportAdmin(params?: { status?: string; employee_id?: string; date_from?: string; date_to?: string }): Promise<AdminReport> {
+    return apiClient.get<AdminReport>('/tasks/reports', { params: params ?? {} }).then((r) => r.data)
+  },
+  reportMine(): Promise<MyReport> {
+    return apiClient.get<MyReport>('/tasks/reports/mine').then((r) => r.data)
   },
 
   // attachments

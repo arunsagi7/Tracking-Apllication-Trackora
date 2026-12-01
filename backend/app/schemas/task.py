@@ -189,3 +189,56 @@ class TaskCommentResponse(ORMModel):
     actor_name: str | None
     text: str
     created_at: datetime
+
+
+class ReportStatusCount(InputModel):
+    status: TaskStatus
+    count: int
+
+
+class ReportQualityCount(InputModel):
+    quality: TaskQuality
+    count: int
+
+
+class ReportEmployeeStat(InputModel):
+    name: str
+    code: str
+    count: int
+    hours: float
+
+
+class ReportDepartmentStat(InputModel):
+    name: str
+    count: int
+    hours: float
+
+
+class AdminReportSummary(InputModel):
+    total_tasks: int
+    completed: int
+    completion_rate: float
+    overdue: int
+    total_hours: float
+    avg_rating: float | None
+
+
+class AdminReport(InputModel):
+    summary: AdminReportSummary
+    by_status: list[ReportStatusCount]
+    by_employee: list[ReportEmployeeStat]
+    by_department: list[ReportDepartmentStat]
+
+
+class MyReportSummary(InputModel):
+    total_tasks: int
+    completed: int
+    completion_rate: float
+    total_hours: float
+    avg_rating: float | None
+
+
+class MyReport(InputModel):
+    summary: MyReportSummary
+    by_status: list[ReportStatusCount]
+    by_quality: list[ReportQualityCount]

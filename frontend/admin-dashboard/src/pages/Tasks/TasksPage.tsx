@@ -6,6 +6,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
 import { TaskDetailModal } from '@/components/tasks/TaskDetailModal'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
+import { TaskReportPanel } from '@/components/tasks/TaskReportPanel'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
@@ -26,6 +27,7 @@ export default function TasksPage() {
     taskService.listForReview({ page: 1, page_size: 100, status: status === 'ALL' ? undefined : status }),
   )
   const [creating, setCreating] = useState(false)
+  const [view, setView] = useState<'list' | 'reports'>('list')
   const [editing, setEditing] = useState<Task | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
 
@@ -38,12 +40,21 @@ export default function TasksPage() {
         title="Tasks"
         description="Assign work, track progress and review submissions."
         actions={
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus size={16} aria-hidden /> New task
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setView((v) => (v === 'list' ? 'reports' : 'list'))}>
+              {view === 'list' ? 'Reports' : 'Task list'}
+            </Button>
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <Plus size={16} aria-hidden /> New task
+            </Button>
+          </>
         }
       />
 
+      {view === 'reports' ? (
+        <TaskReportPanel />
+      ) : (
+        <>
       <div className="flex items-center gap-2">
         <select
           className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink outline-none focus:border-brand-400"
@@ -106,6 +117,8 @@ export default function TasksPage() {
           </div>
         )}
       </Card>
+        </>
+      )}
 
       {creating && <TaskFormModal onClose={() => setCreating(false)} onSaved={() => { setCreating(false); refresh() }} />}
       {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh() }} />}
