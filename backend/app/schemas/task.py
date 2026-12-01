@@ -1,0 +1,91 @@
+import uuid
+from datetime import date, datetime, time
+from typing import Annotated
+
+from pydantic import Field
+
+from app.models.task import TaskPriority, TaskQuality, TaskStatus
+from app.schemas.common import InputModel, ORMModel
+
+
+class TaskCreate(InputModel):
+    task_name: Annotated[str, Field(min_length=1, max_length=255)]
+    assigned_to_employee_id: uuid.UUID
+    project_name: Annotated[str, Field(max_length=255)] = ""
+    task_details: Annotated[str, Field(max_length=5000)] = ""
+    priority: TaskPriority = TaskPriority.MEDIUM
+    start_date: date | None = None
+    due_date: date | None = None
+    due_time: time | None = None
+    allotted_time: Annotated[float, Field(ge=0, le=100000)] | None = None
+
+
+class TaskUpdate(InputModel):
+    """Edit / reassign. Every field optional; only those sent are changed."""
+
+    task_name: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+    assigned_to_employee_id: uuid.UUID | None = None
+    project_name: Annotated[str, Field(max_length=255)] | None = None
+    task_details: Annotated[str, Field(max_length=5000)] | None = None
+    priority: TaskPriority | None = None
+    start_date: date | None = None
+    due_date: date | None = None
+    due_time: time | None = None
+    allotted_time: Annotated[float, Field(ge=0, le=100000)] | None = None
+
+
+class TaskSubmit(InputModel):
+    task_sheet_link: Annotated[str, Field(max_length=5000)] = ""
+    employee_remarks: Annotated[str, Field(max_length=5000)] = ""
+
+
+class TaskApprove(InputModel):
+    quality_of_task: TaskQuality
+    rating: Annotated[int, Field(ge=1, le=5)] | None = None
+    admin_remarks: Annotated[str, Field(max_length=2000)] = ""
+
+
+class TaskRework(InputModel):
+    admin_remarks: Annotated[str, Field(max_length=2000)] = ""
+
+
+class TaskCancel(InputModel):
+    cancel_reason: Annotated[str, Field(max_length=2000)] = ""
+
+
+class TaskResponse(ORMModel):
+    id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None
+    department_id: uuid.UUID | None
+    department_name: str | None
+    project_name: str
+    task_name: str
+    task_details: str
+    assigned_to_employee_id: uuid.UUID
+    assignee_name: str
+    assignee_code: str
+    assigned_by_user_id: uuid.UUID | None
+    assigned_by_name: str | None
+    priority: TaskPriority
+    start_date: date | None
+    assigned_date: date | None
+    due_date: date | None
+    due_time: time | None
+    allotted_time: float | None
+    status: TaskStatus
+    status_before_hold: TaskStatus | None
+    total_time_taken: float
+    remaining_or_over_time: float
+    task_sheet_link: str
+    employee_remarks: str
+    submitted_date: datetime | None
+    quality_of_task: TaskQuality | None
+    rating: int | None
+    admin_remarks: str
+    reviewed_date: datetime | None
+    reviewed_by_user_id: uuid.UUID | None
+    rework_count: int
+    cancel_reason: str
+    created_at: datetime
+    updated_at: datetime

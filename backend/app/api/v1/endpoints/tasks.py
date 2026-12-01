@@ -1,0 +1,89 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
+
+from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskServiceDep
+from app.models.task import TaskStatus
+from app.schemas.common import Page
+from app.schemas.task import (
+    TaskApprove,
+    TaskCancel,
+    TaskCreate,
+    TaskResponse,
+    TaskRework,
+    TaskSubmit,
+    TaskUpdate,
+)
+
+router = APIRouter()
+
+StatusFilter = Annotated[
+    TaskStatus | None, Query(alias="status", description="Filter by a single task status")
+]
+
+
+@router.post("/", response_model=TaskResponse, status_code=status.HTTP_201_CREATED,
+             summary="Create and assign a task (ADMIN, MANAGER)")
+def create_task(data: TaskCreate, _: ManagerDep, service: TaskServiceDep):
+    return service.create(data)
+
+
+@router.get("/", response_model=Page[TaskResponse],
+            summary="Tasks to manage (ADMIN: whole org; MANAGER: own department)")
+def list_tasks(_: ManagerDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None):
+    statuses = [status_filter] if status_filter else None
+    items, total = service.list_for_review(pagination.offset, pagination.page_size, statuses)
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/mine", response_model=Page[TaskResponse], summary="My assigned tasks")
+def my_tasks(_: CurrentUserDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None):
+    statuses = [status_filter] if status_filter else None
+    items, total = service.list_mine(pagination.offset, pagination.page_size, statuses)
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/{task_id}", response_model=TaskResponse, summary="One task (assignee or a manager/admin)")
+def get_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.get_one(task_id)
+
+
+@router.patch("/{task_id}", response_model=TaskResponse, summary="Edit or reassign a task (ADMIN, MANAGER)")
+def update_task(task_id: uuid.UUID, data: TaskUpdate, _: ManagerDep, service: TaskServiceDep):
+    return service.update(task_id, data)
+
+
+@router.post("/{task_id}/start", response_model=TaskResponse, summary="Start working (assignee)")
+def start_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.start(task_id)
+
+
+@router.post("/{task_id}/submit", response_model=TaskResponse, summary="Submit for review (assignee)")
+def submit_task(task_id: uuid.UUID, data: TaskSubmit, _: CurrentUserDep, service: TaskServiceDep):
+    return service.submit(task_id, data)
+
+
+@router.post("/{task_id}/review/approve", response_model=TaskResponse, summary="Approve a submitted task (ADMIN, MANAGER)")
+def approve_task(task_id: uuid.UUID, data: TaskApprove, _: ManagerDep, service: TaskServiceDep):
+    return service.approve(task_id, data)
+
+
+@router.post("/{task_id}/review/rework", response_model=TaskResponse, summary="Send a task back for rework (ADMIN, MANAGER)")
+def rework_task(task_id: uuid.UUID, data: TaskRework, _: ManagerDep, service: TaskServiceDep):
+    return service.request_rework(task_id, data)
+
+
+@router.post("/{task_id}/hold", response_model=TaskResponse, summary="Put a task on hold (ADMIN, MANAGER)")
+def hold_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep):
+    return service.hold(task_id)
+
+
+@router.post("/{task_id}/release-hold", response_model=TaskResponse, summary="Release a held task (ADMIN, MANAGER)")
+def release_hold_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep):
+    return service.release_hold(task_id)
+
+
+@router.post("/{task_id}/cancel", response_model=TaskResponse, summary="Cancel a task (ADMIN, MANAGER)")
+def cancel_task(task_id: uuid.UUID, data: TaskCancel, _: ManagerDep, service: TaskServiceDep):
+    return service.cancel(task_id, data)

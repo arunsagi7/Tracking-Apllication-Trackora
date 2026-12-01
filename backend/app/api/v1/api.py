@@ -9,6 +9,7 @@ from app.api.v1.endpoints import (
     employees,
     health,
     leave_requests,
+    tasks,
     organizations,
     platform_organizations,
     screen_share,
@@ -25,6 +26,7 @@ api_router.include_router(departments.router, prefix="/departments", tags=["Depa
 api_router.include_router(employees.router, prefix="/employees", tags=["Employees"])
 api_router.include_router(attendance.router, prefix="/attendance", tags=["Attendance"])
 api_router.include_router(leave_requests.router, prefix="/leave-requests", tags=["Leave requests"])
+api_router.include_router(tasks.router, prefix="/tasks", tags=["Tasks"])
 api_router.include_router(activity.policy_router, prefix="/monitoring", tags=["Monitoring policy"])
 api_router.include_router(activity.router, prefix="/activity", tags=["Activity"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["Analytics"])
