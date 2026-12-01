@@ -177,3 +177,15 @@ class CorrectionResponse(ORMModel):
     decided_by_user_id: uuid.UUID | None
     decided_at: datetime | None
     created_at: datetime
+
+
+class TaskCommentCreate(InputModel):
+    text: Annotated[str, Field(min_length=1, max_length=5000)]
+
+
+class TaskCommentResponse(ORMModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID | None
+    actor_name: str | None
+    text: str
+    created_at: datetime

@@ -30,6 +30,8 @@ from app.schemas.task import (
     CorrectionCreate,
     CorrectionDecision,
     CorrectionResponse,
+    TaskCommentCreate,
+    TaskCommentResponse,
     TaskApprove,
     TaskCancel,
     TaskCreate,
@@ -684,3 +686,37 @@ class TaskService:
         self._log(task, TaskActivityAction.CORRECTION_DECIDED, note=str(correction.status))
         self.db.commit()
         return self._correction_response(correction.id)
+
+    # ---- comments (stored as COMMENT activity entries, like HRMS) --------------------
+    def _comment_response(self, entry: TaskActivityLog) -> TaskCommentResponse:
+        actor = self.db.get(User, entry.actor_user_id) if entry.actor_user_id else None
+        return TaskCommentResponse(
+            id=entry.id, actor_user_id=entry.actor_user_id,
+            actor_name=actor.email if actor else None, text=entry.note, created_at=entry.created_at,
+        )
+
+    def add_comment(self, task_id: uuid.UUID, data: TaskCommentCreate) -> TaskCommentResponse:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
+        text = data.text.strip()
+        if not text:
+            raise BusinessRuleError("A comment cannot be empty")
+        entry = TaskActivityLog(
+            organization_id=self.organization_id, task_id=task.id, actor_user_id=self.user.id,
+            action=TaskActivityAction.COMMENT, note=text, created_at=clock.utcnow(),
+        )
+        self.activity.add(entry)
+        self.db.commit()
+        self.db.refresh(entry)
+        return self._comment_response(entry)
+
+    def list_comments(self, task_id: uuid.UUID) -> list[TaskCommentResponse]:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
+        return [
+            TaskCommentResponse(
+                id=entry.id, actor_user_id=entry.actor_user_id, actor_name=email,
+                text=entry.note, created_at=entry.created_at,
+            )
+            for entry, email in self.activity.list_comments(self.organization_id, task_id)
+        ]

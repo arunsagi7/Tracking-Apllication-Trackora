@@ -14,6 +14,8 @@ from app.schemas.task import (
     CorrectionResponse,
     TaskActivityResponse,
     TaskApprove,
+    TaskCommentCreate,
+    TaskCommentResponse,
     TaskAttachmentCreate,
     TaskAttachmentResponse,
     TaskCancel,
@@ -119,6 +121,17 @@ def task_sessions(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep
 @router.get("/{task_id}/activity", response_model=list[TaskActivityResponse], summary="Audit trail of a task")
 def task_activity(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
     return service.list_activity(task_id)
+
+
+@router.post("/{task_id}/comments", response_model=TaskCommentResponse, status_code=status.HTTP_201_CREATED,
+             summary="Add a comment to a task")
+def add_comment(task_id: uuid.UUID, data: TaskCommentCreate, _: CurrentUserDep, service: TaskServiceDep):
+    return service.add_comment(task_id, data)
+
+
+@router.get("/{task_id}/comments", response_model=list[TaskCommentResponse], summary="Comments on a task")
+def list_comments(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.list_comments(task_id)
 
 
 @router.post("/{task_id}/review/approve", response_model=TaskResponse, summary="Approve a submitted task (ADMIN, MANAGER)")

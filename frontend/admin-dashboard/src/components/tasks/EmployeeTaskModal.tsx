@@ -3,6 +3,7 @@ import { Button } from '@/components/common/Button'
 import { Modal } from '@/components/common/Modal'
 import { TaskActivityTimeline } from '@/components/tasks/TaskActivityTimeline'
 import { TaskAttachments } from '@/components/tasks/TaskAttachments'
+import { TaskComments } from '@/components/tasks/TaskComments'
 import { TaskSessions } from '@/components/tasks/TaskSessions'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { useRemote } from '@/hooks/useRemote'
@@ -88,6 +89,8 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
             <TaskAttachments taskId={task.id} />
 
             <TaskSessions taskId={task.id} canRequestCorrection />
+
+            <TaskComments taskId={task.id} />
 
             <TaskActivityTimeline taskId={task.id} />
 

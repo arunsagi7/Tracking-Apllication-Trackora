@@ -141,6 +141,7 @@ export type TaskActivityAction =
   | 'CREATED' | 'ASSIGNED' | 'EDITED' | 'STARTED' | 'PAUSED' | 'RESUMED' | 'SUBMITTED'
   | 'APPROVED' | 'REWORK_REQUESTED' | 'HOLD' | 'RELEASED_HOLD' | 'CANCELLED'
   | 'ATTACHMENT_ADDED' | 'ATTACHMENT_REMOVED'
+  | 'CORRECTION_REQUESTED' | 'CORRECTION_DECIDED' | 'COMMENT'
 
 export interface TaskActivity {
   id: string
@@ -183,4 +184,12 @@ export interface CorrectionCreateInput {
 export interface CorrectionDecisionInput {
   decision: 'APPROVE' | 'REJECT'
   admin_notes?: string
+}
+
+export interface TaskComment {
+  id: string
+  actor_user_id: string | null
+  actor_name: string | null
+  text: string
+  created_at: string
 }

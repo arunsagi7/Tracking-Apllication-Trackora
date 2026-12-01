@@ -7,6 +7,7 @@ import type {
   CorrectionStatus,
   Task,
   TaskActivity,
+  TaskComment,
   TaskApproveInput,
   TaskAttachment,
   TaskAttachmentInput,
@@ -97,6 +98,14 @@ export const taskService = {
   },
   decideCorrection(id: string, input: CorrectionDecisionInput): Promise<Correction> {
     return apiClient.post<Correction>(`/tasks/corrections/${id}/decision`, input).then((r) => r.data)
+  },
+
+  // comments
+  listComments(id: string): Promise<TaskComment[]> {
+    return apiClient.get<TaskComment[]>(`/tasks/${id}/comments`).then((r) => r.data)
+  },
+  addComment(id: string, text: string): Promise<TaskComment> {
+    return apiClient.post<TaskComment>(`/tasks/${id}/comments`, { text }).then((r) => r.data)
   },
 
   // attachments

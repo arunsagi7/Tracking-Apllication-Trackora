@@ -17,6 +17,9 @@ const LABELS: Record<TaskActivityAction, string> = {
   CANCELLED: 'Cancelled',
   ATTACHMENT_ADDED: 'Attachment added',
   ATTACHMENT_REMOVED: 'Attachment removed',
+  CORRECTION_REQUESTED: 'Correction requested',
+  CORRECTION_DECIDED: 'Correction decided',
+  COMMENT: 'Comment',
 }
 
 export function TaskActivityTimeline({ taskId }: { taskId: string }) {
@@ -38,7 +41,7 @@ export function TaskActivityTimeline({ taskId }: { taskId: string }) {
               <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" aria-hidden />
               <div>
                 <p className="text-ink">
-                  <span className="font-medium">{LABELS[a.action]}</span>
+                  <span className="font-medium">{LABELS[a.action] ?? a.action}</span>
                   {a.note ? ` — ${a.note}` : ''}
                 </p>
                 <p className="text-ink-faint">
