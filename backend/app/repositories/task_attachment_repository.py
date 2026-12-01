@@ -1,0 +1,48 @@
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, undefer
+
+from app.models.task_attachment import TaskAttachment
+
+
+class TaskAttachmentRepository:
+    """Task attachments, always scoped by organization_id. `data` stays deferred unless asked for."""
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def add(self, attachment: TaskAttachment) -> TaskAttachment:
+        self.db.add(attachment)
+        self.db.flush()
+        return attachment
+
+    def get(self, organization_id: uuid.UUID, attachment_id: uuid.UUID) -> TaskAttachment | None:
+        return self.db.scalar(
+            select(TaskAttachment).where(
+                TaskAttachment.organization_id == organization_id,
+                TaskAttachment.id == attachment_id,
+            )
+        )
+
+    def get_with_data(self, organization_id: uuid.UUID, attachment_id: uuid.UUID) -> TaskAttachment | None:
+        return self.db.scalar(
+            select(TaskAttachment)
+            .options(undefer(TaskAttachment.data))
+            .where(
+                TaskAttachment.organization_id == organization_id,
+                TaskAttachment.id == attachment_id,
+            )
+        )
+
+    def list_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> list[TaskAttachment]:
+        return list(
+            self.db.scalars(
+                select(TaskAttachment)
+                .where(TaskAttachment.organization_id == organization_id, TaskAttachment.task_id == task_id)
+                .order_by(TaskAttachment.created_at)
+            )
+        )
+
+    def delete(self, attachment: TaskAttachment) -> None:
+        self.db.delete(attachment)

@@ -1,3 +1,4 @@
+import base64
 import re
 import uuid
 from collections.abc import Sequence
@@ -13,14 +14,18 @@ from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.task import Task, TaskStatus
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
+from app.models.task_attachment import TaskAttachment
 from app.models.user import User
 from app.repositories.task_repository import TaskRepository
 from app.repositories.task_timer_repository import TaskTimerRepository
+from app.repositories.task_attachment_repository import TaskAttachmentRepository
 from app.schemas.task import (
     ActiveSessionResponse,
     TaskApprove,
     TaskCancel,
     TaskCreate,
+    TaskAttachmentCreate,
+    TaskAttachmentResponse,
     TaskPauseInput,
     TaskResponse,
     TaskRework,
@@ -35,6 +40,28 @@ _STOPWORDS = {"and", "of", "the"}
 # Statuses a submitted task can be in when it reaches review.
 _REVIEWABLE = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
 _CLOSED = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
+
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+_VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".3gp"}
+_CONTENT_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain", ".csv": "text/csv",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+
+def _extension(filename: str) -> str:
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    return ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
+
+
+def _basename(filename: str) -> str:
+    return filename.replace("\\", "/").rsplit("/", 1)[-1][:255]
 
 
 def get_department_prefix(name: str) -> str:
@@ -57,6 +84,7 @@ class TaskService:
         self.organization_id = user.organization_id
         self.repo = TaskRepository(db)
         self.timer = TaskTimerRepository(db)
+        self.attachments = TaskAttachmentRepository(db)
 
     # ---- access helpers -------------------------------------------------------------
     def _my_employee(self) -> Employee:
@@ -232,18 +260,21 @@ class TaskService:
         )
         return [self._response_from_row(r) for r in rows], total
 
-    def get_one(self, task_id: uuid.UUID) -> TaskResponse:
-        task = self._get_or_404(task_id)
+    def _assert_can_view(self, task: Task) -> None:
         if self.user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
-            pass
-        elif self.user.role == UserRole.MANAGER:
+            return
+        if self.user.role == UserRole.MANAGER:
             own = manager_department_id(self.user)
             if own is None or task.department_id != own:
                 raise NotFoundError("Task not found")
-        else:
-            employee = self.user.employee
-            if employee is None or task.assigned_to_employee_id != employee.id:
-                raise NotFoundError("Task not found")
+            return
+        employee = self.user.employee
+        if employee is None or task.assigned_to_employee_id != employee.id:
+            raise NotFoundError("Task not found")
+
+    def get_one(self, task_id: uuid.UUID) -> TaskResponse:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
         return self._response_from_task(task)
 
     # ---- employee: work the task ----------------------------------------------------
@@ -435,3 +466,65 @@ class TaskService:
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
+
+    # ---- attachments (stored as bytes in Postgres) ----------------------------------
+    def _attachment_response(self, att: TaskAttachment) -> TaskAttachmentResponse:
+        uploader = self.db.get(User, att.uploaded_by_user_id) if att.uploaded_by_user_id else None
+        return TaskAttachmentResponse(
+            id=att.id, task_id=att.task_id, filename=att.filename, content_type=att.content_type,
+            size_bytes=att.size_bytes, uploaded_by_user_id=att.uploaded_by_user_id,
+            uploaded_by_name=uploader.email if uploader else None,
+            is_creation_attachment=att.is_creation_attachment, created_at=att.created_at,
+        )
+
+    def add_attachment(self, task_id: uuid.UUID, data: TaskAttachmentCreate) -> TaskAttachmentResponse:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)  # anyone who can see the task (assignee or a manager/admin) may attach
+        try:
+            raw = base64.b64decode(data.content_base64, validate=True)
+        except (ValueError, TypeError):  # binascii.Error is a ValueError subclass
+            raise BusinessRuleError("The file could not be decoded") from None
+        if not raw:
+            raise BusinessRuleError("The file is empty")
+        if len(raw) > MAX_ATTACHMENT_BYTES:
+            raise BusinessRuleError("Attachments must be 10 MB or smaller")
+        ext = _extension(data.filename)
+        content_type = (data.content_type or "").strip().lower()
+        if ext in _VIDEO_EXTS or content_type.startswith("video/"):
+            raise BusinessRuleError("Videos are not allowed. Attach images, PDF, Office documents or text files.")
+        attachment = TaskAttachment(
+            organization_id=self.organization_id, task_id=task.id, filename=_basename(data.filename),
+            content_type=content_type or _CONTENT_TYPES.get(ext, "application/octet-stream"),
+            size_bytes=len(raw), data=raw, uploaded_by_user_id=self.user.id,
+            is_creation_attachment=data.is_creation_attachment,
+        )
+        self.attachments.add(attachment)
+        self.db.commit()
+        self.db.refresh(attachment)
+        return self._attachment_response(attachment)
+
+    def list_attachments(self, task_id: uuid.UUID) -> list[TaskAttachmentResponse]:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
+        return [self._attachment_response(a) for a in self.attachments.list_for_task(self.organization_id, task_id)]
+
+    def get_attachment_for_download(self, task_id: uuid.UUID, attachment_id: uuid.UUID) -> TaskAttachment:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
+        att = self.attachments.get_with_data(self.organization_id, attachment_id)
+        if att is None or att.task_id != task_id:
+            raise NotFoundError("Attachment not found")
+        return att
+
+    def delete_attachment(self, task_id: uuid.UUID, attachment_id: uuid.UUID) -> None:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
+        att = self.attachments.get(self.organization_id, attachment_id)
+        if att is None or att.task_id != task_id:
+            raise NotFoundError("Attachment not found")
+        # Managers/admins may remove any attachment; an employee may remove only their own uploads.
+        if self.user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER):
+            if att.uploaded_by_user_id != self.user.id:
+                raise NotFoundError("Attachment not found")
+        self.attachments.delete(att)
+        self.db.commit()

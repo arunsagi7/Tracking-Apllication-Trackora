@@ -115,3 +115,22 @@ class ActiveSessionResponse(BaseModel):
     task_code: str | None = None
     task_name: str | None = None
     session: TimerSessionResponse | None = None
+
+
+class TaskAttachmentCreate(InputModel):
+    filename: Annotated[str, Field(min_length=1, max_length=255)]
+    content_base64: Annotated[str, Field(min_length=1, max_length=14_000_000)]
+    content_type: Annotated[str, Field(max_length=100)] = ""
+    is_creation_attachment: bool = False
+
+
+class TaskAttachmentResponse(ORMModel):
+    id: uuid.UUID
+    task_id: uuid.UUID
+    filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_by_user_id: uuid.UUID | None
+    uploaded_by_name: str | None
+    is_creation_attachment: bool
+    created_at: datetime

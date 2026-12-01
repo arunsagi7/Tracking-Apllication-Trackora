@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskServiceDep
 from app.models.task import TaskStatus
@@ -9,6 +9,8 @@ from app.schemas.common import Page
 from app.schemas.task import (
     ActiveSessionResponse,
     TaskApprove,
+    TaskAttachmentCreate,
+    TaskAttachmentResponse,
     TaskCancel,
     TaskCreate,
     TaskPauseInput,
@@ -110,3 +112,32 @@ def release_hold_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep
 @router.post("/{task_id}/cancel", response_model=TaskResponse, summary="Cancel a task (ADMIN, MANAGER)")
 def cancel_task(task_id: uuid.UUID, data: TaskCancel, _: ManagerDep, service: TaskServiceDep):
     return service.cancel(task_id, data)
+
+
+@router.post("/{task_id}/attachments", response_model=TaskAttachmentResponse, status_code=status.HTTP_201_CREATED,
+             summary="Attach a file (base64) to a task")
+def add_attachment(task_id: uuid.UUID, data: TaskAttachmentCreate, _: CurrentUserDep, service: TaskServiceDep):
+    return service.add_attachment(task_id, data)
+
+
+@router.get("/{task_id}/attachments", response_model=list[TaskAttachmentResponse], summary="List a task's attachments")
+def list_attachments(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.list_attachments(task_id)
+
+
+@router.get("/{task_id}/attachments/{attachment_id}/download", summary="Download an attachment")
+def download_attachment(task_id: uuid.UUID, attachment_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    att = service.get_attachment_for_download(task_id, attachment_id)
+    safe_name = att.filename.replace("\\", "_").replace('"', "_").replace("\n", "_").replace("\r", "_")
+    return Response(
+        content=att.data,
+        media_type=att.content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+@router.delete("/{task_id}/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Delete an attachment (uploader, or a manager/admin)")
+def delete_attachment(task_id: uuid.UUID, attachment_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    service.delete_attachment(task_id, attachment_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
