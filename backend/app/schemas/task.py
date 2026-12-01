@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.models.task import TaskPriority, TaskQuality, TaskStatus
 from app.models.task_timer import PauseType
+from app.models.task_activity import TaskActivityAction
 from app.schemas.common import InputModel, ORMModel
 
 
@@ -133,4 +134,16 @@ class TaskAttachmentResponse(ORMModel):
     uploaded_by_user_id: uuid.UUID | None
     uploaded_by_name: str | None
     is_creation_attachment: bool
+    created_at: datetime
+
+
+class TaskActivityResponse(ORMModel):
+    id: uuid.UUID
+    task_id: uuid.UUID
+    actor_user_id: uuid.UUID | None
+    actor_name: str | None
+    action: TaskActivityAction
+    from_status: TaskStatus | None
+    to_status: TaskStatus | None
+    note: str
     created_at: datetime

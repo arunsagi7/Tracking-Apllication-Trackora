@@ -15,15 +15,18 @@ from app.models.enums import EmploymentStatus, UserRole
 from app.models.task import Task, TaskStatus
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
+from app.models.task_activity import TaskActivityAction, TaskActivityLog
 from app.models.user import User
 from app.repositories.task_repository import TaskRepository
 from app.repositories.task_timer_repository import TaskTimerRepository
 from app.repositories.task_attachment_repository import TaskAttachmentRepository
+from app.repositories.task_activity_repository import TaskActivityRepository
 from app.schemas.task import (
     ActiveSessionResponse,
     TaskApprove,
     TaskCancel,
     TaskCreate,
+    TaskActivityResponse,
     TaskAttachmentCreate,
     TaskAttachmentResponse,
     TaskPauseInput,
@@ -85,6 +88,7 @@ class TaskService:
         self.repo = TaskRepository(db)
         self.timer = TaskTimerRepository(db)
         self.attachments = TaskAttachmentRepository(db)
+        self.activity = TaskActivityRepository(db)
 
     # ---- access helpers -------------------------------------------------------------
     def _my_employee(self) -> Employee:
@@ -178,6 +182,31 @@ class TaskService:
             cancel_reason=task.cancel_reason, created_at=task.created_at, updated_at=task.updated_at,
         )
 
+    # ---- audit log ------------------------------------------------------------------
+    def _log(self, task, action, *, from_status=None, to_status=None, note=""):
+        # Explicit timestamp (not the DB's transaction-time now()) so ordering is stable even when
+        # several actions share one transaction (e.g. in tests).
+        self.activity.add(
+            TaskActivityLog(
+                organization_id=self.organization_id, task_id=task.id, actor_user_id=self.user.id,
+                action=action, from_status=from_status, to_status=to_status, note=note,
+                created_at=clock.utcnow(),
+            )
+        )
+
+    def list_activity(self, task_id: uuid.UUID) -> list[TaskActivityResponse]:
+        task = self._get_or_404(task_id)
+        self._assert_can_view(task)
+        rows = self.activity.list_for_task(self.organization_id, task_id)
+        return [
+            TaskActivityResponse(
+                id=entry.id, task_id=entry.task_id, actor_user_id=entry.actor_user_id,
+                actor_name=actor_email, action=entry.action, from_status=entry.from_status,
+                to_status=entry.to_status, note=entry.note, created_at=entry.created_at,
+            )
+            for entry, actor_email in rows
+        ]
+
     # ---- admin / manager: create + edit ---------------------------------------------
     def create(self, data: TaskCreate) -> TaskResponse:
         employee = self._resolve_assignee(data.assigned_to_employee_id)
@@ -206,6 +235,7 @@ class TaskService:
             status=TaskStatus.NOT_STARTED,
         )
         self.repo.add(task)
+        self._log(task, TaskActivityAction.CREATED, to_status=task.status, note=f"Assigned to {employee.employee_code}")
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -233,6 +263,7 @@ class TaskService:
         if data.allotted_time is not None:
             task.allotted_time = Decimal(str(data.allotted_time))
 
+        self._log(task, TaskActivityAction.EDITED)
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -283,8 +314,10 @@ class TaskService:
         employee = self._assert_is_assignee(task)
         if task.status not in (TaskStatus.NOT_STARTED, TaskStatus.REWORK_NEEDED):
             raise BusinessRuleError("Only a not-started or rework task can be started")
+        previous = task.status
         self._open_timer(task, employee, is_rework=task.status == TaskStatus.REWORK_NEEDED)
         task.status = TaskStatus.IN_PROGRESS
+        self._log(task, TaskActivityAction.STARTED, from_status=previous, to_status=task.status)
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -303,6 +336,7 @@ class TaskService:
         task.employee_remarks = data.employee_remarks or ""
         task.submitted_date = now
         task.status = TaskStatus.RESUBMITTED if task.rework_count > 0 else TaskStatus.SUBMITTED
+        self._log(task, TaskActivityAction.SUBMITTED, from_status=TaskStatus.IN_PROGRESS, to_status=task.status)
         self._recalc(task)
         self.db.commit()
         self.db.refresh(task)
@@ -366,6 +400,7 @@ class TaskService:
             )
         )
         task.status = TaskStatus.PAUSED
+        self._log(task, TaskActivityAction.PAUSED, from_status=TaskStatus.IN_PROGRESS, to_status=task.status, note=reason)
         self._recalc(task)
         self.db.commit()
         self.db.refresh(task)
@@ -378,8 +413,10 @@ class TaskService:
             raise BusinessRuleError("Only a paused or rework task can be resumed")
         if task.status == TaskStatus.IN_PROGRESS and self.timer.open_session_for_task(self.organization_id, task.id):
             raise ConflictError("This task's timer is already running")
+        previous = task.status
         self._open_timer(task, employee, is_rework=task.status == TaskStatus.REWORK_NEEDED)
         task.status = TaskStatus.IN_PROGRESS
+        self._log(task, TaskActivityAction.RESUMED, from_status=previous, to_status=task.status)
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -409,12 +446,15 @@ class TaskService:
         self._assert_can_manage(task)
         if task.status not in _REVIEWABLE:
             raise ConflictError("Only a submitted task can be approved")
+        previous = task.status
         task.status = TaskStatus.COMPLETED
         task.quality_of_task = data.quality_of_task
         task.rating = data.rating
         task.admin_remarks = data.admin_remarks or ""
         task.reviewed_date = clock.utcnow()
         task.reviewed_by_user_id = self.user.id
+        self._log(task, TaskActivityAction.APPROVED, from_status=previous, to_status=task.status,
+                  note=f"Quality {data.quality_of_task}" + (f", {data.rating}/5" if data.rating else ""))
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -424,11 +464,14 @@ class TaskService:
         self._assert_can_manage(task)
         if task.status not in _REVIEWABLE:
             raise ConflictError("Only a submitted task can be sent for rework")
+        previous = task.status
         task.status = TaskStatus.REWORK_NEEDED
         task.rework_count += 1
         task.admin_remarks = data.admin_remarks or ""
         task.reviewed_date = clock.utcnow()
         task.reviewed_by_user_id = self.user.id
+        self._log(task, TaskActivityAction.REWORK_REQUESTED, from_status=previous, to_status=task.status,
+                  note=data.admin_remarks or "")
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -439,8 +482,10 @@ class TaskService:
         self._assert_can_manage(task)
         if task.status in (*_CLOSED, TaskStatus.ON_HOLD):
             raise ConflictError("This task cannot be put on hold")
+        previous = task.status
         task.status_before_hold = task.status
         task.status = TaskStatus.ON_HOLD
+        self._log(task, TaskActivityAction.HOLD, from_status=previous, to_status=task.status)
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -450,8 +495,10 @@ class TaskService:
         self._assert_can_manage(task)
         if task.status != TaskStatus.ON_HOLD:
             raise ConflictError("This task is not on hold")
-        task.status = task.status_before_hold or TaskStatus.NOT_STARTED
+        restored = task.status_before_hold or TaskStatus.NOT_STARTED
+        task.status = restored
         task.status_before_hold = None
+        self._log(task, TaskActivityAction.RELEASED_HOLD, from_status=TaskStatus.ON_HOLD, to_status=restored)
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -461,8 +508,11 @@ class TaskService:
         self._assert_can_manage(task)
         if task.status in _CLOSED:
             raise ConflictError("This task is already completed or cancelled")
+        previous = task.status
         task.status = TaskStatus.CANCELLED
         task.cancel_reason = data.cancel_reason or ""
+        self._log(task, TaskActivityAction.CANCELLED, from_status=previous, to_status=task.status,
+                  note=data.cancel_reason or "")
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -499,6 +549,7 @@ class TaskService:
             is_creation_attachment=data.is_creation_attachment,
         )
         self.attachments.add(attachment)
+        self._log(task, TaskActivityAction.ATTACHMENT_ADDED, note=attachment.filename)
         self.db.commit()
         self.db.refresh(attachment)
         return self._attachment_response(attachment)
@@ -526,5 +577,6 @@ class TaskService:
         if self.user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER):
             if att.uploaded_by_user_id != self.user.id:
                 raise NotFoundError("Attachment not found")
+        self._log(task, TaskActivityAction.ATTACHMENT_REMOVED, note=att.filename)
         self.attachments.delete(att)
         self.db.commit()

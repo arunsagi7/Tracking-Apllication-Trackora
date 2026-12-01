@@ -2,6 +2,7 @@ import { apiClient } from '@/services/apiClient'
 import type {
   ActiveSession,
   Task,
+  TaskActivity,
   TaskApproveInput,
   TaskAttachment,
   TaskAttachmentInput,
@@ -76,6 +77,9 @@ export const taskService = {
   },
   sessions(id: string): Promise<TimerSession[]> {
     return apiClient.get<TimerSession[]>(`/tasks/${id}/sessions`).then((r) => r.data)
+  },
+  activity(id: string): Promise<TaskActivity[]> {
+    return apiClient.get<TaskActivity[]>(`/tasks/${id}/activity`).then((r) => r.data)
   },
 
   // attachments

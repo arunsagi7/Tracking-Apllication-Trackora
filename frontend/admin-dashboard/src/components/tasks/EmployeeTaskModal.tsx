@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/common/Button'
 import { Modal } from '@/components/common/Modal'
+import { TaskActivityTimeline } from '@/components/tasks/TaskActivityTimeline'
 import { TaskAttachments } from '@/components/tasks/TaskAttachments'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { useRemote } from '@/hooks/useRemote'
@@ -81,6 +82,8 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
             )}
 
             <TaskAttachments taskId={task.id} />
+
+            <TaskActivityTimeline taskId={task.id} />
 
             {submitting && (
               <div className="space-y-3 rounded-lg border border-line p-3">

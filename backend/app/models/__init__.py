@@ -10,6 +10,7 @@ from app.models.organization import Organization
 from app.models.task import Task, TaskPriority, TaskQuality, TaskStatus
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
+from app.models.task_activity import TaskActivityAction, TaskActivityLog
 from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
 from app.models.screen_share import (
     DesktopPresence, LiveMonitoringAuthorization, ScreenShareAuditEvent, ScreenShareRequest,
@@ -21,5 +22,5 @@ __all__ = [
     "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
     "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
-    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "TaskPriority", "TaskQuality", "TaskStatus", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
+    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "TaskPriority", "TaskQuality", "TaskStatus", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SessionStatus", "User", "UserRole", "WorkSession",
 ]

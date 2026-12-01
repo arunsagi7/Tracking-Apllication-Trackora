@@ -8,6 +8,7 @@ from app.models.task import TaskStatus
 from app.schemas.common import Page
 from app.schemas.task import (
     ActiveSessionResponse,
+    TaskActivityResponse,
     TaskApprove,
     TaskAttachmentCreate,
     TaskAttachmentResponse,
@@ -87,6 +88,11 @@ def resume_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
 @router.get("/{task_id}/sessions", response_model=list[TimerSessionResponse], summary="Timer sessions of a task")
 def task_sessions(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
     return service.list_sessions(task_id)
+
+
+@router.get("/{task_id}/activity", response_model=list[TaskActivityResponse], summary="Audit trail of a task")
+def task_activity(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.list_activity(task_id)
 
 
 @router.post("/{task_id}/review/approve", response_model=TaskResponse, summary="Approve a submitted task (ADMIN, MANAGER)")

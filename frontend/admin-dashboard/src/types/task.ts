@@ -136,3 +136,20 @@ export interface TaskPage {
   page_size: number
   pages: number
 }
+
+export type TaskActivityAction =
+  | 'CREATED' | 'ASSIGNED' | 'EDITED' | 'STARTED' | 'PAUSED' | 'RESUMED' | 'SUBMITTED'
+  | 'APPROVED' | 'REWORK_REQUESTED' | 'HOLD' | 'RELEASED_HOLD' | 'CANCELLED'
+  | 'ATTACHMENT_ADDED' | 'ATTACHMENT_REMOVED'
+
+export interface TaskActivity {
+  id: string
+  task_id: string
+  actor_user_id: string | null
+  actor_name: string | null
+  action: TaskActivityAction
+  from_status: TaskStatus | null
+  to_status: TaskStatus | null
+  note: string
+  created_at: string
+}

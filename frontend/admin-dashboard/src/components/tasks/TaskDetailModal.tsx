@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/common/Button'
 import { Modal } from '@/components/common/Modal'
+import { TaskActivityTimeline } from '@/components/tasks/TaskActivityTimeline'
 import { TaskAttachments } from '@/components/tasks/TaskAttachments'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { useRemote } from '@/hooks/useRemote'
@@ -111,6 +112,8 @@ export function TaskDetailModal({ taskId, onClose, onChanged, onEdit }: Props) {
             )}
 
             <TaskAttachments taskId={task.id} />
+
+            <TaskActivityTimeline taskId={task.id} />
 
             {/* ---- action panels ---- */}
             {action === 'approve' && (
