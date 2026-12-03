@@ -789,6 +789,19 @@ export default function OfficePage() {
     })
   }, [activeFloorPresences, myPos.x, myPos.y, activeZone])
 
+  // Proximity alert: toast once when a teammate newly comes near you. Camera stays manual —
+  // this only lets you know a video call is available; each person turns on their own camera.
+  const prevNearbyIdsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const currentIds = new Set(nearbyPresences.map((p) => p.user_id))
+    const newcomers = nearbyPresences.filter((p) => !prevNearbyIdsRef.current.has(p.user_id))
+    prevNearbyIdsRef.current = currentIds
+    if (newcomers.length === 0) return
+    const names = newcomers.map((p) => p.user_name || 'Teammate')
+    const label = names.length === 1 ? names[0] : `${names[0]} +${names.length - 1} more`
+    notify(`\ud83d\udcf9 ${label} ${names.length === 1 ? 'is' : 'are'} near you \u2014 turn on your camera to start a video call.`)
+  }, [nearbyPresences, notify])
+
   const isProximityCallActive = nearbyPresences.length > 0
   const isLocalAway = profile.status_mode === 'Away'
 
