@@ -20,12 +20,12 @@ from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
 from app.models.screen_share import (
     DesktopPresence, LiveMonitoringAuthorization, ScreenShareAuditEvent, ScreenShareRequest,
 )
-from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, MfaResetAuditEvent, PasswordResetToken, RateLimitEvent, RefreshToken, RevokedAccessToken
+from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, MfaResetAuditEvent, PasswordResetToken, RateLimitEvent, RefreshToken, RevokedAccessToken, SsoHandoffCode
 from app.models.user import User
 
 __all__ = [
     "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
     "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
-    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "TaskPriority", "TaskQuality", "TaskStatus", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "Room", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
+    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "TaskPriority", "TaskQuality", "TaskStatus", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SsoHandoffCode", "Room", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
 ]

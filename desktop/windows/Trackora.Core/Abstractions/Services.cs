@@ -25,6 +25,10 @@ public interface IAuthService
 
     /// <summary>Revokes the session on the server (best effort) and wipes local credentials.</summary>
     Task LogoutAsync(CancellationToken ct = default);
+
+    /// <summary>Mints a one-time code to open the web dashboard already signed in (SSO handoff).
+    /// Returns null if the server cannot be reached or declines.</summary>
+    Task<string?> GetDashboardSsoCodeAsync(CancellationToken ct = default);
 }
 
 public interface IEmployeeProfileService

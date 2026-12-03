@@ -9,6 +9,12 @@ export const authService = {
     return data
   },
 
+  /** POST /auth/sso-exchange - trade a one-time desktop handoff code for a real session. */
+  async ssoExchange(code: string): Promise<TokenResponse> {
+    const { data } = await apiClient.post<TokenResponse>('/auth/sso-exchange', { code })
+    return data
+  },
+
   /** GET /auth/me - the only source of truth for "who is signed in". */
   async me(): Promise<AuthUser> {
     const { data } = await apiClient.get<AuthUser>('/auth/me')

@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 INVALID_CREDENTIALS = "Invalid email, password or organization"
 INVALID_REFRESH = "Invalid or expired refresh token"
+INVALID_SSO_CODE = "Invalid or expired sign-in link"
+SSO_HANDOFF_TTL_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,34 @@ class AuthService:
             refresh_token=refresh_plain,
             refresh_expires_in=int(lifetime.total_seconds()),
         )
+
+    # ---- SSO handoff (desktop app -> web dashboard) -----------------------------------
+    def create_sso_handoff(self, user: User) -> tuple[str, int]:
+        """Mint a single-use, short-lived code so an already-authenticated desktop client can open
+        the web dashboard signed in. Only the SHA-256 hash of the code is stored."""
+        code_plain, code_hash = generate_refresh_token()
+        self.tokens.add_sso_handoff_code(
+            user.id, code_hash, _now() + timedelta(seconds=SSO_HANDOFF_TTL_SECONDS)
+        )
+        self.db.commit()
+        logger.info("SSO handoff code issued", extra={"user_id": str(user.id)})
+        return code_plain, SSO_HANDOFF_TTL_SECONDS
+
+    def exchange_sso_handoff(self, code: str) -> TokenPair:
+        """Exchange a one-time SSO code for a fresh token pair. The code is consumed (single-use),
+        even on failure, so it can never be replayed."""
+        stored = self.tokens.get_sso_handoff_for_update(hash_refresh_token(code))
+        if stored is None or stored.used_at is not None or stored.expires_at <= _now():
+            raise UnauthorizedError(INVALID_SSO_CODE)
+        stored.used_at = _now()
+        user = self.users.get(stored.user_id)
+        if user is None or not user.is_active:
+            self.db.commit()
+            raise UnauthorizedError(INVALID_SSO_CODE)
+        pair = self._issue_tokens(user)
+        self.db.commit()
+        logger.info("SSO handoff exchanged", extra={"user_id": str(user.id)})
+        return pair
 
     # ---- login ------------------------------------------------------------------------
     def login(self, data: LoginRequest, ip: str) -> "TokenPair | MfaChallenge":

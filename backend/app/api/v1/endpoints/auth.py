@@ -25,6 +25,8 @@ from app.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
+    SsoExchangeRequest,
+    SsoHandoffResponse,
     ResendVerificationRequest,
     ResetPasswordRequest,
     TokenResponse,
@@ -221,3 +223,18 @@ def change_password(
         _client_ip(request),
     )
     return _token_response(pair, response)
+
+
+@router.post("/sso-handoff", response_model=SsoHandoffResponse,
+             summary="Mint a one-time code to open the web dashboard already signed in (desktop app)")
+def sso_handoff(user: CurrentUserDep, service: AuthServiceDep, response: Response) -> SsoHandoffResponse:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    code, expires_in = service.create_sso_handoff(user)
+    return SsoHandoffResponse(code=code, expires_in=expires_in)
+
+
+@router.post("/sso-exchange", response_model=TokenResponse,
+             summary="Exchange a one-time SSO code for a session (used by the web /sso page)")
+def sso_exchange(data: SsoExchangeRequest, service: AuthServiceDep, response: Response) -> TokenResponse:
+    return _token_response(service.exchange_sso_handoff(data.code), response)

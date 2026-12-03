@@ -7,6 +7,9 @@ public sealed record LoginRequest(string Email, string Password, string Organiza
 
 public sealed record RefreshRequest(string RefreshToken);
 
+/// <summary>POST /auth/sso-handoff response: a one-time code to open the web dashboard signed in.</summary>
+public sealed record SsoHandoffResponse(string Code, int ExpiresIn);
+
 public sealed record LogoutRequest(string? RefreshToken);
 
 /// <summary>POST /auth/login and /auth/refresh response.</summary>

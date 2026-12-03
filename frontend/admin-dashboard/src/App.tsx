@@ -13,6 +13,7 @@ import { VirtualOfficeLayout } from '@/layouts/VirtualOfficeLayout'
 import { useAuthStore } from '@/stores/authStore'
 
 const LoginPage = lazy(() => import('@/pages/Authentication/LoginPage'))
+const SsoPage = lazy(() => import('@/pages/Authentication/SsoPage'))
 const DashboardPage = lazy(() => import('@/pages/Dashboard/DashboardPage'))
 const EmployeeOverviewPage = lazy(() => import('@/pages/Employee/OverviewPage'))
 const MyAttendancePage = lazy(() => import('@/pages/Employee/MyAttendancePage'))
@@ -59,6 +60,7 @@ export default function App() {
   return (
     <Suspense fallback={<p className="p-6 text-sm text-ink-muted">Loading…</p>}>
       <Routes>
+        <Route path="/sso" element={<SsoPage />} />
         <Route element={<PublicRoute />}>
           <Route path="/login" element={<LoginPage />} />
         </Route>

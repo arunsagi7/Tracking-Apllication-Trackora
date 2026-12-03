@@ -135,3 +135,21 @@ class MfaResetAuditEvent(Base):
     detail: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+
+
+class SsoHandoffCode(Base):
+    """A single-use, short-lived code that lets an already-authenticated desktop client open the web
+    dashboard without re-entering credentials. Only the SHA-256 hash is stored; consumed via ``used_at``."""
+
+    __tablename__ = "sso_handoff_codes"
+    __table_args__ = (
+        UniqueConstraint("code_hash", name="uq_sso_handoff_codes_code_hash"),
+        Index("ix_sso_handoff_codes_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

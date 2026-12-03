@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, MfaResetAuditEvent, PasswordResetToken, RefreshToken, RevokedAccessToken
+from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, MfaResetAuditEvent, PasswordResetToken, RefreshToken, RevokedAccessToken, SsoHandoffCode
 
 
 def _now() -> datetime:
@@ -157,3 +157,11 @@ class AuthRepository:
             .where(MfaResetAuditEvent.target_user_id == target_user_id)
             .order_by(MfaResetAuditEvent.created_at.desc())))
 
+    # ---- SSO handoff codes (desktop -> web dashboard) ------------------------------
+    def add_sso_handoff_code(self, user_id: uuid.UUID, code_hash: str, expires_at: datetime) -> None:
+        self.db.add(SsoHandoffCode(user_id=user_id, code_hash=code_hash, expires_at=expires_at))
+
+    def get_sso_handoff_for_update(self, code_hash: str) -> "SsoHandoffCode | None":
+        return self.db.scalar(
+            select(SsoHandoffCode).where(SsoHandoffCode.code_hash == code_hash).with_for_update()
+        )

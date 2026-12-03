@@ -174,3 +174,14 @@ class MeResponse(UserResponse):
 
 class MessageResponse(ORMModel):
     message: str
+
+
+class SsoHandoffResponse(ORMModel):
+    """Returned to the desktop app: a one-time code to open the web dashboard already signed in."""
+
+    code: str
+    expires_in: int  # seconds until the code expires
+
+
+class SsoExchangeRequest(InputModel):
+    code: Annotated[str, StringConstraints(min_length=20, max_length=200)]

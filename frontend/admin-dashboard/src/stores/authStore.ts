@@ -15,6 +15,7 @@ interface AuthState {
   /** Shown on the login page after the session ended on its own (expired / revoked token). */
   sessionNotice: string | null
   login: (credentials: LoginCredentials) => Promise<void>
+  ssoLogin: (code: string) => Promise<void>
   logout: () => Promise<void>
   fetchCurrentUser: () => Promise<void>
   initializeAuth: () => Promise<void>
@@ -37,6 +38,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const tokens = await authService.login(credentials)
       tokenStore.set(tokens.access_token, tokens.refresh_token)
       // A token alone proves nothing: ask the backend who this is before declaring success.
+      await get().fetchCurrentUser()
+      if (get().status !== 'authenticated') throw new Error('Could not verify the new session.')
+      set({ sessionNotice: null })
+    } catch (error) {
+      tokenStore.clear()
+      set({ ...SIGNED_OUT })
+      throw error
+    } finally {
+      set({ isLoading: false })
+    }
+  },
+
+  /** Sign in via a one-time SSO code from the desktop app. Mirrors login(): verify with /auth/me before success. */
+  async ssoLogin(code) {
+    set({ isLoading: true })
+    try {
+      const tokens = await authService.ssoExchange(code)
+      tokenStore.set(tokens.access_token, tokens.refresh_token)
       await get().fetchCurrentUser()
       if (get().status !== 'authenticated') throw new Error('Could not verify the new session.')
       set({ sessionNotice: null })

@@ -80,7 +80,7 @@ namespace Trackora.Desktop.ViewModels
         private async Task ShowDashboardAsync()
         {
             _dashboard?.Dispose();
-            _dashboard = new DashboardViewModel(_profiles, _status, _attendance, _startup, _session, _myTasks,
+            _dashboard = new DashboardViewModel(_profiles, _status, _attendance, _startup, _session, _myTasks, _auth,
                 _options.MonitoringPolicyUri, _options.WebAppUri, LogoutAsync);
             _dashboard.StatusChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
             _dashboard.Monitor = _monitor;

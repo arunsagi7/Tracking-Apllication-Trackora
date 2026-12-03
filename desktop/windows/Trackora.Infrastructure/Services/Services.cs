@@ -108,6 +108,21 @@ public sealed class AuthService : IAuthService
         _log.LogInformation("Signed out");
     }
 
+    public async Task<string?> GetDashboardSsoCodeAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var res = await _api.SendAsync<SsoHandoffResponse>(HttpMethod.Post, "auth/sso-handoff", ct: ct)
+                .ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(res.Code) ? null : res.Code;
+        }
+        catch (ApiException ex)
+        {
+            _log.LogWarning("Could not mint dashboard SSO code: {Kind}", ex.Kind);
+            return null;
+        }
+    }
+
     private async Task BestEffortRevokeAsync(CancellationToken ct = default)
     {
         if (_tokens.AccessToken is null) return;

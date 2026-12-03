@@ -14,7 +14,7 @@ export const apiClient = axios.create({
 })
 
 /** Endpoints that must never trigger the refresh/logout-on-401 behaviour (a 401 there is just "wrong password"). */
-const AUTH_ENDPOINTS = ['/auth/login', '/auth/refresh', '/auth/logout']
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/sso-exchange']
 
 let onSessionExpired: (() => void) | null = null
 
