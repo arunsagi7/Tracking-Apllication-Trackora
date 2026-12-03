@@ -1,0 +1,46 @@
+# Trackora — STAGING deploy (manual only).
+#
+# This workflow NEVER runs on its own. It is dispatched by hand and is gated behind the GitHub
+# "staging" Environment, so a reviewer must approve each run. It assumes the repository has been
+# connected to a Railway project and the slug in .railway/railway.ts has been set to this repo.
+#
+# Prerequisites (configured once, by a human, in GitHub repo settings):
+#   - Secret  RAILWAY_TOKEN   : a Railway project/account token for the staging project.
+#   - Environment "staging"   : add required reviewers so each deploy is approved.
+#
+# What it does: syncs the Infrastructure-as-Code (.railway/railway.ts) to the staging environment.
+# Railway builds and deploys the backend from GitHub itself; the staging-only `preDeploy`
+# (alembic upgrade head) in railway.ts runs the migrations. Production is never targeted here.
+name: Deploy (staging)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "staging" to confirm you intend to apply the staging configuration.'
+        required: true
+        default: ""
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  apply-staging-config:
+    name: Apply Railway IaC to staging
+    runs-on: ubuntu-latest
+    environment: staging   # requires reviewer approval (configure in repo settings)
+    if: ${{ github.event.inputs.confirm == 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Railway CLI
+        run: npm i -g @railway/cli
+      - name: Apply IaC to the staging environment
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "RAILWAY_TOKEN secret is not set; aborting." >&2
+            exit 1
+          fi
+          railway config apply --environment staging

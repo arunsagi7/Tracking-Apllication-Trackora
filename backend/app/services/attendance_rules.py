@@ -34,6 +34,7 @@ class AttendanceRules:
     end: time
     grace_minutes: int
     half_day_seconds: int
+    auto_clock_in: bool = False
 
 
 def load_zone(name: str) -> ZoneInfo:
@@ -47,6 +48,7 @@ def default_rules() -> AttendanceRules:
     return AttendanceRules(
         timezone_name="UTC", tz=ZoneInfo("UTC"), working_days=frozenset(DEFAULT_WORKING_DAYS),
         start=time(9, 0), end=time(18, 0), grace_minutes=15, half_day_seconds=4 * 3600,
+        auto_clock_in=False,
     )
 
 
@@ -63,6 +65,7 @@ def rules_from_settings(row: OrganizationAttendanceSettings | None) -> Attendanc
         timezone_name=name, tz=tz, working_days=frozenset(row.working_days or DEFAULT_WORKING_DAYS),
         start=row.expected_start_time, end=row.expected_end_time, grace_minutes=row.grace_period_minutes,
         half_day_seconds=int(Decimal(row.half_day_min_hours) * 3600),
+        auto_clock_in=bool(row.auto_clock_in_enabled),
     )
 
 

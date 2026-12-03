@@ -1,6 +1,6 @@
 import uuid
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response, status
 
@@ -10,7 +10,11 @@ from app.models.task_correction import CorrectionStatus
 from app.schemas.common import Page
 from app.schemas.task import (
     AdminReport,
+    AllocationPoint,
+    TaskOverview,
+    ProjectSummary,
     MyReport,
+    TimelinePoint,
     ActiveSessionResponse,
     CorrectionCreate,
     CorrectionDecision,
@@ -36,6 +40,15 @@ router = APIRouter()
 StatusFilter = Annotated[
     TaskStatus | None, Query(alias="status", description="Filter by a single task status")
 ]
+
+# Board buckets -> status sets (disjoint; mirrors the overview/summary buckets).
+_BUCKETS: dict[str, list[TaskStatus]] = {
+    "backlog": [TaskStatus.NOT_STARTED, TaskStatus.ON_HOLD],
+    "active": [TaskStatus.IN_PROGRESS, TaskStatus.PAUSED, TaskStatus.REWORK_NEEDED],
+    "review": [TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED],
+    "completed": [TaskStatus.COMPLETED],
+}
+Bucket = Literal["all", "backlog", "active", "review", "completed"]
 
 
 @router.post("/", response_model=TaskResponse, status_code=status.HTTP_201_CREATED,
@@ -78,6 +91,80 @@ def task_report(
 @router.get("/reports/mine", response_model=MyReport, summary="My task report")
 def my_report(_: CurrentUserDep, service: TaskReportServiceDep):
     return service.report_mine()
+
+
+@router.get("/reports/daily-timeline", response_model=list[TimelinePoint],
+            summary="Per-day work & break seconds (dashboard chart); employee_id scoped by role")
+def daily_timeline(
+    _: CurrentUserDep,
+    service: TaskReportServiceDep,
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+    days: Annotated[int, Query(ge=1, le=31)] = 7,
+):
+    return service.work_timeline(employee_id=employee_id, days=days)
+
+
+@router.get("/reports/assigned-hours", response_model=list[AllocationPoint],
+            summary="Per-day assigned hours vs capacity (dashboard chart); employee_id scoped by role")
+def assigned_hours(
+    _: CurrentUserDep,
+    service: TaskReportServiceDep,
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+    days: Annotated[int, Query(ge=1, le=31)] = 7,
+):
+    return service.assigned_hours(employee_id=employee_id, days=days)
+
+
+@router.get("/overview", response_model=TaskOverview,
+            summary="Projects/Boards overview — department→project task rollup (ADMIN: org; MANAGER: own dept)")
+def task_overview(_: ManagerDep, service: TaskReportServiceDep):
+    return service.task_overview()
+
+
+@router.get("/project-tasks", response_model=Page[TaskResponse],
+            summary="Tasks in one department+project (board view). Omit department_id for the No-department bucket.")
+def project_tasks(
+    _: ManagerDep,
+    service: TaskServiceDep,
+    pagination: PaginationDep,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    project_name: Annotated[str, Query(max_length=255)] = "",
+    bucket: Annotated[Bucket, Query(description="Board bucket: all | backlog | active | review | completed")] = "all",
+    status_filter: StatusFilter = None,
+):
+    if bucket != "all":
+        statuses: list[TaskStatus] | None = _BUCKETS[bucket]
+    else:
+        statuses = [status_filter] if status_filter else None
+    items, total = service.list_project(
+        department_id, project_name, statuses, pagination.offset, pagination.page_size
+    )
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/project-summary", response_model=ProjectSummary,
+            summary="Accurate per-project aggregates (status/priority/quality/totals) for the board Summary tab")
+def project_summary(
+    _: ManagerDep,
+    service: TaskReportServiceDep,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    project_name: Annotated[str, Query(max_length=255)] = "",
+):
+    return service.project_summary(department_id, project_name)
+
+
+@router.get("/department-tasks", response_model=Page[TaskResponse],
+            summary="All of a department's tasks across projects (Trello projects-as-columns view)")
+def department_tasks(
+    _: ManagerDep,
+    service: TaskServiceDep,
+    pagination: PaginationDep,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    bucket: Annotated[Bucket, Query(description="Board bucket: all | backlog | active | review | completed")] = "all",
+):
+    statuses = _BUCKETS[bucket] if bucket != "all" else None
+    items, total = service.list_department(department_id, statuses, pagination.offset, pagination.page_size)
+    return Page.build(items, total, pagination.page, pagination.page_size)
 
 
 @router.post("/corrections", response_model=CorrectionResponse, status_code=status.HTTP_201_CREATED,

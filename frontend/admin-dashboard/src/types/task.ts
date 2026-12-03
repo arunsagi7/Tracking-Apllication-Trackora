@@ -224,3 +224,62 @@ export interface MyReport {
   by_status: ReportStatusCount[]
   by_quality: ReportQualityCount[]
 }
+
+// ---- Task Management · Projects/Boards overview ----
+export interface ProjectOverview {
+  project_name: string
+  task_count: number
+  not_started: number
+  in_progress: number
+  in_review: number
+  completed: number
+  on_hold: number
+  cancelled: number
+  total_hours: number
+  allotted_hours: number
+}
+
+export interface DepartmentOverview {
+  department_id: string | null
+  department_name: string
+  project_count: number
+  task_count: number
+  not_started: number
+  in_progress: number
+  in_review: number
+  completed: number
+  on_hold: number
+  cancelled: number
+  total_hours: number
+  allotted_hours: number
+  projects: ProjectOverview[]
+}
+
+export interface TaskOverview {
+  department_count: number
+  project_count: number
+  task_count: number
+  departments: DepartmentOverview[]
+}
+
+// ---- Task Management · per-project Summary ----
+export interface ProjectStatusCount { status: TaskStatus; count: number }
+export interface ProjectPriorityCount { priority: TaskPriority; count: number }
+export interface ProjectQualityCount { quality: TaskQuality; count: number }
+
+export interface ProjectSummary {
+  total: number
+  backlog: number
+  active: number
+  in_review: number
+  completed: number
+  cancelled: number
+  completion_percentage: number
+  total_hours: number
+  allotted_hours: number
+  by_status: ProjectStatusCount[]
+  by_priority: ProjectPriorityCount[]
+  by_quality: ProjectQualityCount[]
+}
+
+export type TaskBucket = 'all' | 'backlog' | 'active' | 'review' | 'completed'

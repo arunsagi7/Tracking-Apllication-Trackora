@@ -8,6 +8,8 @@ import { EmployeeRoute } from '@/components/auth/EmployeeRoute'
 import { StaffRoute } from '@/components/auth/StaffRoute'
 import { EmployeeLayout } from '@/layouts/EmployeeLayout'
 import { AdminLayout } from '@/layouts/AdminLayout'
+import { TaskManagementLayout } from '@/layouts/TaskManagementLayout'
+import { VirtualOfficeLayout } from '@/layouts/VirtualOfficeLayout'
 import { useAuthStore } from '@/stores/authStore'
 
 const LoginPage = lazy(() => import('@/pages/Authentication/LoginPage'))
@@ -37,7 +39,13 @@ const MyLeavePage = lazy(() => import('@/pages/Employee/MyLeavePage'))
 const LeavePage = lazy(() => import('@/pages/Leave/LeavePage'))
 const MyTasksPage = lazy(() => import('@/pages/Employee/MyTasksPage'))
 const TasksPage = lazy(() => import('@/pages/Tasks/TasksPage'))
+const ProjectsPage = lazy(() => import('@/pages/TaskManagement/ProjectsPage'))
+const ProjectBoardPage = lazy(() => import('@/pages/TaskManagement/ProjectBoardPage'))
 const CorrectionsPage = lazy(() => import('@/pages/Corrections/CorrectionsPage'))
+const RoomsPage = lazy(() => import('@/pages/Rooms/RoomsPage'))
+const MeetingRoomPage = lazy(() => import('@/pages/Rooms/MeetingRoomPage'))
+const OfficePage = lazy(() => import('@/pages/Rooms/OfficePage'))
+const MembersPage = lazy(() => import('@/pages/Rooms/MembersPage'))
 
 export default function App() {
   const initializeAuth = useAuthStore((s) => s.initializeAuth)
@@ -63,6 +71,12 @@ export default function App() {
               <Route path="/me/history" element={<MyHistoryPage />} />
               <Route path="/me/reports" element={<MyReportsPage />} />
               <Route path="/me/profile" element={<MyProfilePage />} />
+              <Route path="/me/rooms" element={<VirtualOfficeLayout />}>
+                <Route index element={<OfficePage />} />
+                <Route path="list" element={<RoomsPage />} />
+                <Route path="members" element={<MembersPage />} />
+              </Route>
+              <Route path="/me/rooms/meet/:id" element={<MeetingRoomPage />} />
               <Route path="/me/*" element={<Navigate to="/me" replace />} />
             </Route>
           </Route>
@@ -83,8 +97,18 @@ export default function App() {
           <Route path="/recordings" element={<RecordingsPage />} />
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/leave" element={<LeavePage />} />
-          <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/tasks" element={<TaskManagementLayout />}>
+            <Route index element={<TasksPage />} />
+            <Route path="projects" element={<ProjectsPage />} />
+            <Route path="projects/board" element={<ProjectBoardPage />} />
+          </Route>
           <Route path="/corrections" element={<CorrectionsPage />} />
+          <Route path="/rooms" element={<VirtualOfficeLayout />}>
+            <Route index element={<OfficePage />} />
+            <Route path="list" element={<RoomsPage />} />
+            <Route path="members" element={<MembersPage />} />
+          </Route>
+          <Route path="/rooms/meet/:id" element={<MeetingRoomPage />} />
           <Route path="/activity-logs" element={<ActivityLogsPage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/reports" element={<ReportsPage />} />

@@ -250,6 +250,7 @@ class AttendanceService:
                 break_start=state == WorkState.WORKING,
                 break_end=state == WorkState.ON_BREAK,
             ),
+            auto_clock_in=rules.auto_clock_in,
         )
 
     def _history_range(self, date_from: date | None, date_to: date | None, max_days: int) -> tuple[date, date]:
@@ -489,6 +490,7 @@ class AttendanceService:
             timezone=rules.timezone_name, working_days=sorted(rules.working_days), expected_start_time=rules.start,
             expected_end_time=rules.end, grace_period_minutes=rules.grace_minutes,
             half_day_min_hours=row.half_day_min_hours if row else 4, is_default=row is None,
+            auto_clock_in_enabled=bool(row.auto_clock_in_enabled) if row else False,
         )
 
     def get_settings(self) -> SettingsResponse:

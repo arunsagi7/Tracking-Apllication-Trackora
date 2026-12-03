@@ -4,13 +4,17 @@ Bump ``POLICY_VERSION`` whenever the text changes: every employee then has to ac
 The wording is deliberately specific about what is and is NOT collected.
 """
 
-POLICY_VERSION = "2026-11-v5"
+POLICY_VERSION = "2026-11-v6"
 POLICY_TITLE = "Trackora work-activity monitoring policy"
 POLICY_SUMMARY = (
     "While you are clocked in, the Trackora desktop app records which application is in the foreground "
     "and whether you are active or idle. This information is shown to your administrators and managers "
-    "to understand work time. Nothing is recorded outside a work session, during a break, or before you "
-    "sign in and accept this policy."
+    "to understand work time. If your organization has turned on automatic clock-in, the app clocks you "
+    "in automatically when you open it, once you are signed in and have accepted this policy, and "
+    "recording begins at that point rather than when you press a button. You can still take a break or "
+    "clock out at any time, and a clock-out keeps you clocked out, with nothing recorded, for the rest of "
+    "that day in your organization's time zone. Nothing is recorded outside a work session, during a "
+    "break, or before you sign in and accept this policy."
 )
 POLICY_COLLECTED = [
     "The name of the application in the foreground (for example 'chrome' or 'excel') and its process number.",

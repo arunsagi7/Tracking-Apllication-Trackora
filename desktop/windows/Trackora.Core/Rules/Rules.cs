@@ -19,6 +19,28 @@ public static class ActionGuard
         status is { State: WorkState.Working or WorkState.OnBreak };
 }
 
+/// <summary>
+/// Organization-wide automatic clock-in eligibility. A pure decision so it can be tested without any UI.
+/// Every condition must hold, and all state is the SERVER's (never a local guess):
+///  * the server reports <c>AutoClockIn</c> (the org enabled it),
+///  * there is a valid authenticated session,
+///  * the monitoring policy is server-confirmed accepted,
+///  * the server state is EXACTLY <see cref="WorkState.NotClockedIn"/> (so Working, OnBreak and
+///    ClockedOut never trigger it — a manual clock-out yields ClockedOut, which keeps the employee
+///    clocked out for the rest of the organization's day across restarts and session restores), and
+///  * the server still allows a clock-in.
+/// </summary>
+public static class AutoClockInPolicy
+{
+    public static bool ShouldAutoClockIn(MyStatus? status, bool authenticated, bool policyAccepted) =>
+        status is not null
+        && status.AutoClockIn
+        && authenticated
+        && policyAccepted
+        && status.State == WorkState.NotClockedIn
+        && status.AllowedActions.ClockIn;
+}
+
 public static class LoginPolicy
 {
     public const string NoEmployeeProfileMessage =

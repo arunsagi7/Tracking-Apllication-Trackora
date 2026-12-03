@@ -54,8 +54,47 @@ def viewer_token(room: str, identity: str, name: str, ttl_seconds: int) -> str:
                                   "canPublishData": False}, ttl_seconds)
 
 
+def meeting_token(room: str, identity: str, name: str, ttl_seconds: int) -> str:
+    """Full participant: may publish (camera/mic/screen) and subscribe. For virtual-office rooms."""
+    return _sign(identity, name, {"room": room, "roomJoin": True, "canPublish": True, "canSubscribe": True,
+                                  "canPublishData": True}, ttl_seconds)
+
+
 def public_url() -> str:
     return _require()[0]
+
+
+def _room_admin_token(room: str, ttl_seconds: int = 60) -> str:
+    return _sign("trackora-server", "trackora-server", {"roomAdmin": True, "room": room}, ttl_seconds)
+
+
+def _room_service(method: str, payload: dict, room: str) -> bool:
+    """Best-effort call to the LiveKit RoomService Twirp API. Never raises."""
+    try:
+        url, _, _ = _require()
+        token = _room_admin_token(room)
+        http = url.replace("wss://", "https://", 1).replace("ws://", "http://", 1).rstrip("/")
+        request = urllib.request.Request(
+            f"{http}/twirp/livekit.RoomService/{method}", data=json.dumps(payload).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5):  # noqa: S310 - URL from our own config
+            return True
+    except Exception as exc:  # noqa: BLE001 - moderation must not break the request
+        log.warning("LiveKit %s failed for room %s: %s", method, room, type(exc).__name__)
+        return False
+
+
+def remove_participant(room: str, identity: str) -> bool:
+    """Disconnect one participant from a room (moderation)."""
+    return _room_service("RemoveParticipant", {"room": room, "identity": identity}, room)
+
+
+def mute_track(room: str, identity: str, track_sid: str, muted: bool = True) -> bool:
+    """Server-side mute of a participant's published track (moderation)."""
+    return _room_service(
+        "MutePublishedTrack", {"room": room, "identity": identity, "track_sid": track_sid, "muted": muted}, room
+    )
 
 
 def delete_room(room: str) -> bool:

@@ -69,11 +69,12 @@ public sealed class TestKit
         """;
 
     public static string StatusJson(string state = "NOT_CLOCKED_IN", bool ci = true, bool co = false, bool bs = false,
-        bool be = false, long work = 0, long brk = 0) =>
+        bool be = false, long work = 0, long brk = 0, bool auto = false) =>
         $$"""
         {"state":"{{state}}","server_time":"2026-11-04T09:00:00Z","timezone":"Asia/Kolkata",
          "attendance_date":"2026-11-04","attendance_status":null,"first_clock_in":null,"last_clock_out":null,
          "today_work_seconds":{{work}},"today_break_seconds":{{brk}},"active_session":null,"active_break":null,
+         "auto_clock_in":{{B(auto)}},
          "allowed_actions":{"clock_in":{{B(ci)}},"clock_out":{{B(co)}},"break_start":{{B(bs)}},"break_end":{{B(be)}} } }
         """;
 

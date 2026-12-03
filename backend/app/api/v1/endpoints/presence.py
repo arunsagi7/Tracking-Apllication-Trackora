@@ -1,0 +1,16 @@
+from fastapi import APIRouter
+
+from app.api.deps import CurrentUserDep, PresenceServiceDep
+from app.schemas.presence import PresenceResponse, PresenceUpdate
+
+router = APIRouter()
+
+
+@router.get("/", response_model=list[PresenceResponse], summary="Everyone's live presence in the office")
+def list_presence(_: CurrentUserDep, service: PresenceServiceDep):
+    return service.list()
+
+
+@router.post("/update", response_model=PresenceResponse, summary="Update your own presence (position, status, camera/mic)")
+def update_presence(data: PresenceUpdate, _: CurrentUserDep, service: PresenceServiceDep):
+    return service.update(data)

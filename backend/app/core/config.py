@@ -213,6 +213,20 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _email_verification_needs_deliverable_backend(self) -> "Settings":
+        # Fail closed: if new accounts must verify their email in production, the email backend must
+        # actually deliver. 'console' only logs the link and 'memory' drops it, so a verification
+        # link would never reach the user and they could never complete sign-in. Refuse to start.
+        if self.is_production and self.REQUIRE_EMAIL_VERIFICATION and self.EMAIL_BACKEND != "smtp":
+            raise ValueError(
+                "REQUIRE_EMAIL_VERIFICATION is enabled in production but EMAIL_BACKEND is "
+                f"'{self.EMAIL_BACKEND}', which does not deliver email. New users could never verify "
+                "their address and so could never log in. Set EMAIL_BACKEND=smtp (and the SMTP_* "
+                "values), or disable REQUIRE_EMAIL_VERIFICATION. Refusing to start."
+            )
+        return self
+
     @property
     def livekit_configured(self) -> bool:
         return bool(self.LIVEKIT_URL and self.LIVEKIT_API_KEY and self.LIVEKIT_API_SECRET)

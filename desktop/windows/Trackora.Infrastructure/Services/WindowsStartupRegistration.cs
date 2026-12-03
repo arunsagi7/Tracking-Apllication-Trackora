@@ -5,7 +5,8 @@ namespace Trackora.Infrastructure.Services;
 
 /// <summary>
 /// Launch at Windows sign-in through the per-user Run key (HKCU, no admin rights). The app starts
-/// hidden in the tray with --tray; it never clocks in by itself.
+/// hidden in the tray with --tray; it does not clock in by itself unless the organization has
+/// enabled automatic clock-in (a server-controlled setting).
 /// </summary>
 public sealed class WindowsStartupRegistration : IStartupRegistration
 {

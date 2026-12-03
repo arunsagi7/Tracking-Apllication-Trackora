@@ -34,6 +34,16 @@ class TaskTimerRepository:
             )
         )
 
+    def open_pause_for_employee(self, organization_id: uuid.UUID, employee_id: uuid.UUID) -> TaskPauseLog | None:
+        """The employee's currently open pause (task on break / paused), if any."""
+        return self.db.scalar(
+            select(TaskPauseLog).where(
+                TaskPauseLog.organization_id == organization_id,
+                TaskPauseLog.employee_id == employee_id,
+                TaskPauseLog.end_time.is_(None),
+            )
+        )
+
     def open_session_for_employee(
         self, organization_id: uuid.UUID, employee_id: uuid.UUID, *, exclude_task_id: uuid.UUID | None = None
     ) -> TimerSession | None:

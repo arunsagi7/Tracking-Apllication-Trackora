@@ -121,6 +121,10 @@ namespace Trackora.Desktop.ViewModels
         }
 
         public bool NeedsPolicy => _session.IsAuthenticated && _coordinator.LastServerStatus is { PolicyAccepted: false };
+
+        /// <summary>Server-confirmed acceptance of the current monitoring policy (from the tracking-status
+        /// endpoint). False until the server confirms it, so callers that gate on it fail closed.</summary>
+        public bool ServerPolicyAccepted => _coordinator.LastServerStatus is { PolicyAccepted: true };
         public bool IsInfoVisible { get => _infoVisible; private set => Set(ref _infoVisible, value); }
         public string? Message { get => _message; private set { if (Set(ref _message, value)) OnPropertyChanged(nameof(HasMessage)); } }
         public bool HasMessage => !string.IsNullOrEmpty(_message);

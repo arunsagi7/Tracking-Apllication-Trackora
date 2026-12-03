@@ -74,6 +74,9 @@ class MyStatus(ORMModel):
     active_session: ActiveSession | None
     active_break: ActiveBreak | None
     allowed_actions: AllowedActions
+    # Org-wide setting: when true, the desktop app clocks the employee in automatically while
+    # state == NOT_CLOCKED_IN (a manual clock-out, which yields CLOCKED_OUT, suppresses it until next day).
+    auto_clock_in: bool
 
 
 class AttendanceRecord(ORMModel):
@@ -127,6 +130,7 @@ class SettingsResponse(ORMModel):
     grace_period_minutes: int
     half_day_min_hours: Decimal
     is_default: bool  # true until an admin saves their own rules
+    auto_clock_in_enabled: bool  # org-wide automatic clock-in (ADMIN-controlled); false by default
 
 
 class SettingsUpdate(InputModel):
@@ -136,6 +140,7 @@ class SettingsUpdate(InputModel):
     expected_end_time: time | None = None
     grace_period_minutes: Annotated[int, Field(ge=0, le=240)] | None = None
     half_day_min_hours: Annotated[Decimal, Field(ge=0, le=24, decimal_places=2)] | None = None
+    auto_clock_in_enabled: bool | None = None
 
     @field_validator("working_days")
     @classmethod

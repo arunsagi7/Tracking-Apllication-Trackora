@@ -35,7 +35,11 @@ from app.services.department_service import DepartmentService
 from app.services.employee_service import EmployeeService
 from app.services.leave_request_service import LeaveRequestService
 from app.services.task_service import TaskService
+from app.services.room_service import RoomService
+from app.services.chat_service import ChatService
+from app.services.presence_service import PresenceService
 from app.services.task_report_service import TaskReportService
+from app.services.notification_service import NotificationService
 from app.services.organization_service import OrganizationService
 from app.services.screen_share_service import ScreenShareService
 
@@ -162,6 +166,22 @@ def get_task_report_service(db: DbDep, user: CurrentUserDep) -> TaskReportServic
     return TaskReportService(db, user)
 
 
+def get_notification_service(db: DbDep, user: CurrentUserDep) -> NotificationService:
+    return NotificationService(db, user)
+
+
+def get_room_service(db: DbDep, user: CurrentUserDep) -> RoomService:
+    return RoomService(db, user)
+
+
+def get_chat_service(db: DbDep, user: CurrentUserDep) -> ChatService:
+    return ChatService(db, user)
+
+
+def get_presence_service(db: DbDep, user: CurrentUserDep) -> PresenceService:
+    return PresenceService(db, user)
+
+
 @dataclass
 class PaginationParams:
     page: int
@@ -187,6 +207,10 @@ EmployeeServiceDep = Annotated[EmployeeService, Depends(get_employee_service)]
 LeaveRequestServiceDep = Annotated[LeaveRequestService, Depends(get_leave_request_service)]
 TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 TaskReportServiceDep = Annotated[TaskReportService, Depends(get_task_report_service)]
+NotificationServiceDep = Annotated[NotificationService, Depends(get_notification_service)]
+RoomServiceDep = Annotated[RoomService, Depends(get_room_service)]
+ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+PresenceServiceDep = Annotated[PresenceService, Depends(get_presence_service)]
 
 AttendanceServiceDep = Annotated[AttendanceService, Depends(get_attendance_service)]
 

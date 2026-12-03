@@ -1,0 +1,85 @@
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import NotFoundError
+from app.models.chat_message import ChatMessage
+from app.models.room import Room
+from app.models.user import User
+from app.repositories.chat_repository import ChatRepository
+from app.schemas.chat import ContactResponse, MessageResponse
+
+
+def _sender_name(first: str | None, last: str | None, email: str) -> str:
+    full = f"{first or ''} {last or ''}".strip()
+    return full or email
+
+
+class ChatService:
+    """Virtual-office chat (Cosmos port). Organization is always the signed-in user's."""
+
+    def __init__(self, db: Session, user: User) -> None:
+        self.db = db
+        self.user = user
+        self.organization_id = user.organization_id
+        self.repo = ChatRepository(db)
+
+    def _row_to_response(self, row) -> MessageResponse:
+        msg, first, last, email = row
+        return MessageResponse(
+            id=msg.id, room_id=msg.room_id, sender_user_id=msg.sender_user_id,
+            sender_name=_sender_name(first, last, email), recipient_user_id=msg.recipient_user_id,
+            text=msg.text, is_direct=msg.is_direct, created_at=msg.created_at,
+        )
+
+    def _room_or_404(self, room_id: uuid.UUID) -> Room:
+        room = self.db.scalar(
+            select(Room).where(Room.organization_id == self.organization_id, Room.id == room_id)
+        )
+        if room is None:
+            raise NotFoundError("Room not found")
+        return room
+
+    def list_room_messages(self, room_id: uuid.UUID) -> list[MessageResponse]:
+        self._room_or_404(room_id)
+        return [self._row_to_response(r) for r in self.repo.room_messages(self.organization_id, room_id)]
+
+    def send_room_message(self, room_id: uuid.UUID, text: str) -> MessageResponse:
+        self._room_or_404(room_id)
+        msg = self.repo.add(ChatMessage(
+            organization_id=self.organization_id, sender_user_id=self.user.id,
+            room_id=room_id, text=text, is_direct=False,
+        ))
+        rows = self.repo.room_messages(self.organization_id, room_id)
+        for r in rows:
+            if r[0].id == msg.id:
+                return self._row_to_response(r)
+        return self._row_to_response((msg, None, None, self.user.email))
+
+    def _resolve_contact(self, user_id: uuid.UUID) -> User:
+        other = self.db.scalar(
+            select(User).where(User.organization_id == self.organization_id, User.id == user_id)
+        )
+        if other is None:
+            raise NotFoundError("User not found")
+        return other
+
+    def list_direct_messages(self, user_id: uuid.UUID) -> list[MessageResponse]:
+        self._resolve_contact(user_id)
+        return [self._row_to_response(r) for r in self.repo.direct_messages(self.organization_id, self.user.id, user_id)]
+
+    def send_direct_message(self, user_id: uuid.UUID, text: str) -> MessageResponse:
+        self._resolve_contact(user_id)
+        msg = self.repo.add(ChatMessage(
+            organization_id=self.organization_id, sender_user_id=self.user.id,
+            recipient_user_id=user_id, text=text, is_direct=True,
+        ))
+        return self._row_to_response((msg, self.user.employee.first_name if self.user.employee else None,
+                                      self.user.employee.last_name if self.user.employee else None, self.user.email))
+
+    def contacts(self) -> list[ContactResponse]:
+        out = []
+        for uid, first, last, email, role in self.repo.contacts(self.organization_id, self.user.id):
+            out.append(ContactResponse(user_id=uid, name=_sender_name(first, last, email), email=email, role=role))
+        return out

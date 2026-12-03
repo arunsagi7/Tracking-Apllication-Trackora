@@ -15,7 +15,9 @@ productivity analytics for organizations.
 
 - Windows installer, auto-update and a Windows service (`desktop/windows/Trackora.Agent.Service`, `Trackora.Updater`)
 - macOS app (`desktop/macos/` is empty)
-- Docker, nginx and CI setup (`infrastructure/` is empty), and a hosted HTTPS deployment
+- A hosted HTTPS deployment. The pieces to deploy now exist — backend and frontend `Dockerfile`s,
+  GitHub Actions CI (`.github/workflows/ci.yml`), a manual staging-deploy workflow, and Railway
+  Infrastructure-as-Code (`.railway/railway.ts`) — but no environment has been stood up yet
 - Screenshots, screen recording and live screen viewing are **deliberately not collected**; the monitoring policy
   employees accept says so.
 

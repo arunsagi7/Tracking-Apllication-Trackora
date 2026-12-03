@@ -64,6 +64,11 @@ class OrganizationAttendanceSettings(TimestampMixin, Base):
     half_day_min_hours: Mapped[Decimal] = mapped_column(
         Numeric(4, 2), default=Decimal("4.0"), server_default=text("4.0")
     )
+    # When true, the desktop app clocks an employee in automatically on open (server-authoritative,
+    # org-wide). Off by default; only an organization ADMIN can enable it. The employee is still
+    # signed in and must have accepted the monitoring policy; a manual clock-out stays in effect for
+    # the rest of the organization's local day.
+    auto_clock_in_enabled: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 

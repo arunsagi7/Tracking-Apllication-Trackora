@@ -41,6 +41,9 @@ public sealed record MyStatus(
     WorkState State, DateTimeOffset ServerTime, string Timezone, DateOnly? AttendanceDate,
     string? AttendanceStatus, DateTimeOffset? FirstClockIn, DateTimeOffset? LastClockOut,
     long TodayWorkSeconds, long TodayBreakSeconds, ActiveSession? ActiveSession, ActiveBreak? ActiveBreak,
-    AllowedActions AllowedActions);
+    AllowedActions AllowedActions,
+    // Org-wide automatic clock-in (maps from backend auto_clock_in). Optional for back-compat; the
+    // server always sends it. The desktop only acts on it while State == NotClockedIn.
+    bool AutoClockIn = false);
 
 public enum AttendanceAction { ClockIn, ClockOut, BreakStart, BreakEnd }

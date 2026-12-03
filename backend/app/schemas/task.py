@@ -111,12 +111,27 @@ class TimerSessionResponse(ORMModel):
     is_rework_session: bool
 
 
+class ActivePauseInfo(BaseModel):
+    """The employee's currently open pause (break or paused task), if any."""
+
+    task_id: uuid.UUID
+    task_code: str | None = None
+    task_name: str | None = None
+    pause_type: PauseType = PauseType.BREAK
+    break_option: str = ""
+    break_duration_minutes: int | None = None
+    reason: str = ""
+    start_time: datetime
+
+
 class ActiveSessionResponse(BaseModel):
     active: bool
     task_id: uuid.UUID | None = None
     task_code: str | None = None
     task_name: str | None = None
     session: TimerSessionResponse | None = None
+    # Populated when the employee has no running timer but an open pause (task is on break / paused).
+    active_pause: ActivePauseInfo | None = None
 
 
 class TaskAttachmentCreate(InputModel):
@@ -214,7 +229,18 @@ class ReportDepartmentStat(InputModel):
     hours: float
 
 
-class AdminReportSummary(InputModel):
+class CapacityMetrics(InputModel):
+    """Current-month workload vs the organization's working-time capacity (derived from
+    the org's attendance settings: working days + the expected daily window, in its time zone)."""
+
+    monthly_assigned_hours: float
+    monthly_working_hours: float
+    monthly_working_days: int
+    monthly_capacity_percentage: float
+    month_name: str
+
+
+class AdminReportSummary(CapacityMetrics):
     total_tasks: int
     completed: int
     completion_rate: float
@@ -230,7 +256,7 @@ class AdminReport(InputModel):
     by_department: list[ReportDepartmentStat]
 
 
-class MyReportSummary(InputModel):
+class MyReportSummary(CapacityMetrics):
     total_tasks: int
     completed: int
     completion_rate: float
@@ -242,3 +268,100 @@ class MyReport(InputModel):
     summary: MyReportSummary
     by_status: list[ReportStatusCount]
     by_quality: list[ReportQualityCount]
+
+
+class TimelinePoint(InputModel):
+    """One day of work vs break time for the dashboard's Work Timeline chart."""
+
+    date: date
+    work_seconds: int
+    break_seconds: int
+
+
+class AllocationPoint(InputModel):
+    """One day of assigned hours vs the org's daily capacity for the Weekly Allocation chart."""
+
+    date: date
+    assigned_hours: float
+    capacity_hours: float
+
+
+# ---- Task Management · Projects/Boards overview (org-scoped department→project rollup) ----
+
+class ProjectOverview(InputModel):
+    """One project's task rollup inside a department. `project_name` is the raw value;
+    an empty string is the catch-all bucket (shown as "General Tasks" on the client)."""
+
+    project_name: str
+    task_count: int
+    not_started: int
+    in_progress: int
+    in_review: int
+    completed: int
+    on_hold: int
+    cancelled: int
+    total_hours: float
+    allotted_hours: float
+
+
+class DepartmentOverview(InputModel):
+    """One department's task rollup. `department_id` is null for tasks with no department."""
+
+    department_id: uuid.UUID | None
+    department_name: str
+    project_count: int
+    task_count: int
+    not_started: int
+    in_progress: int
+    in_review: int
+    completed: int
+    on_hold: int
+    cancelled: int
+    total_hours: float
+    allotted_hours: float
+    projects: list[ProjectOverview]
+
+
+class TaskOverview(InputModel):
+    """Projects/Boards landing payload for the Task Management area, scoped by role
+    (ADMIN / SUPER_ADMIN: whole org; MANAGER: own department)."""
+
+    department_count: int
+    project_count: int
+    task_count: int
+    departments: list[DepartmentOverview]
+
+
+# ---- Task Management · per-project Summary (server-computed, pagination-independent) ----
+
+class ProjectStatusCount(InputModel):
+    status: TaskStatus
+    count: int
+
+
+class ProjectPriorityCount(InputModel):
+    priority: TaskPriority
+    count: int
+
+
+class ProjectQualityCount(InputModel):
+    quality: TaskQuality
+    count: int
+
+
+class ProjectSummary(InputModel):
+    """Accurate aggregates for one department+project, computed in SQL (not from a page),
+    for the board's Summary tab. Buckets are disjoint and sum to total."""
+
+    total: int
+    backlog: int
+    active: int
+    in_review: int
+    completed: int
+    cancelled: int
+    completion_percentage: float
+    total_hours: float
+    allotted_hours: float
+    by_status: list[ProjectStatusCount]
+    by_priority: list[ProjectPriorityCount]
+    by_quality: list[ProjectQualityCount]

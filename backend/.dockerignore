@@ -1,0 +1,20 @@
+# Keep the build context small and secret-free.
+.git/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+# Never copy secrets or local env into the image:
+.env
+.env.*
+# Not needed at runtime:
+tests/
+docker-compose.yml
+setup.ps1
+README.md
+**/*.md

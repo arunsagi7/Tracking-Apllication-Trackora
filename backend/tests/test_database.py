@@ -46,4 +46,8 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "email_verification_tokens",  # Email verification (Phase C2)
         "password_reset_tokens",  # Password recovery (Phase C3)
         "mfa_reset_audit_events",  # Admin MFA reset audit (Phase C4)
+        "leave_requests",  # Leave / permission requests
+        "tasks", "timer_sessions", "task_pause_logs", "task_attachments",  # Tasks (HRMS port, Phases B1-B3)
+        "task_activity_logs", "task_corrections",  # Task audit + corrections (HRMS port, Phases B5/B7)
+        "notifications", "rooms", "chat_messages", "presence",  # In-app notifications (HRMS port, Phase B10)
     }

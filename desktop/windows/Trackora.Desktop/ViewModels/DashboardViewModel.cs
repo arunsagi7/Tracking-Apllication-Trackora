@@ -25,6 +25,7 @@ namespace Trackora.Desktop.ViewModels
         private readonly DispatcherTimer _tick;
         private DateTime _lastSync = DateTime.MinValue;
         private bool _syncing;
+        private bool _autoClockInInFlight;
 
         private string _employeeName = "—", _employeeCode = "—", _department = "—", _designation = "";
         private string _attendanceText = "Not recorded yet", _stateText = "Not clocked in";
@@ -112,8 +113,11 @@ namespace Trackora.Desktop.ViewModels
                 {
                     _startup.SetEnabled(value);
                     _startWithWindows = value;
-                    Info = value ? "Trackora will start in the tray when you sign in to Windows. It never clocks you in by itself."
-                                 : "Trackora will no longer start with Windows.";
+                    Info = value
+                        ? (_session.Status?.AutoClockIn == true
+                            ? "Trackora will start in the tray when you sign in to Windows. Your organization has turned on automatic clock-in, so Trackora clocks you in automatically once it starts and you have accepted the monitoring policy. You can still clock out at any time."
+                            : "Trackora will start in the tray when you sign in to Windows. It does not clock you in by itself.")
+                        : "Trackora will no longer start with Windows.";
                 }
                 catch (Exception)
                 {
@@ -150,12 +154,14 @@ namespace Trackora.Desktop.ViewModels
             _syncing = true;
             IsBusy = true;
             RaiseCommands();
+            var synced = false;
             try
             {
                 if (_session.Profile is null) await _profiles.GetMyProfileAsync();
                 await _statusService.GetMyStatusAsync();
                 _lastSync = DateTime.UtcNow;
                 if (showErrors) Error = null;
+                synced = true;
             }
             catch (ApiException ex) when (ex.Kind == ApiErrorKind.SessionExpired)
             {
@@ -168,6 +174,65 @@ namespace Trackora.Desktop.ViewModels
             finally
             {
                 _syncing = false;
+                IsBusy = false;
+                Render();
+            }
+
+            // Only after a confirmed, authoritative status: evaluate organization auto clock-in.
+            if (synced) await MaybeAutoClockInAsync();
+        }
+
+        /// <summary>
+        /// Organization-wide automatic clock-in. It fires only when the SERVER says so and the employee is
+        /// genuinely eligible: auto clock-in is enabled for the org, there is a valid authenticated session,
+        /// the monitoring policy is server-confirmed accepted, and the server-reported state is EXACTLY
+        /// NotClockedIn. It never fires on Working, OnBreak or ClockedOut. Because a manual clock-out moves
+        /// the server state to ClockedOut (not NotClockedIn), that clock-out stays in effect for the rest of
+        /// the organization's local day across app restarts and session restores — the state is the server's,
+        /// never a local flag. It de-duplicates across polling, restarts and retries (an in-flight guard here,
+        /// plus the server's own idempotent clock-in), never starts screen sharing, and never assumes success:
+        /// the work session is announced only once a fresh server status reports Working.
+        /// </summary>
+        private async Task MaybeAutoClockInAsync()
+        {
+            if (_autoClockInInFlight || _isBusy || _syncing) return;
+
+            // Pure, server-authoritative eligibility (tested in Trackora.Core): org-enabled, authenticated,
+            // monitoring policy accepted, state is exactly NotClockedIn, and the server still allows clock-in.
+            if (!AutoClockInPolicy.ShouldAutoClockIn(_session.Status, _session.IsAuthenticated,
+                    Monitor?.ServerPolicyAccepted == true))
+                return;
+
+            _autoClockInInFlight = true;
+            IsBusy = true;
+            RaiseCommands();
+            try
+            {
+                await _attendance.ExecuteAsync(AttendanceAction.ClockIn);
+                // Do not assume success: re-read the authoritative status before telling the employee anything.
+                await _statusService.GetMyStatusAsync();
+                _lastSync = DateTime.UtcNow;
+                if (_session.Status is { State: WorkState.Working })
+                    Info = "Automatically clocked in by your organization.";
+            }
+            catch (ApiException ex) when (ex.Kind == ApiErrorKind.SessionExpired)
+            {
+                throw; // routed to the sign-in screen by MainViewModel
+            }
+            catch (ApiException ex) when (ex.Kind == ApiErrorKind.Conflict)
+            {
+                // Already clocked in (e.g. a concurrent client): not an error. Re-sync to the source of truth.
+                try { await _statusService.GetMyStatusAsync(); } catch (ApiException) { /* keep current state */ }
+            }
+            catch (ApiException)
+            {
+                // Network, timeout, unavailable or server error: leave the employee clocked out and show NO
+                // success. The next poll retries while the state is still NotClockedIn; the server's idempotent
+                // clock-in makes a retry safe even if a timed-out request actually succeeded.
+            }
+            finally
+            {
+                _autoClockInInFlight = false;
                 IsBusy = false;
                 Render();
             }

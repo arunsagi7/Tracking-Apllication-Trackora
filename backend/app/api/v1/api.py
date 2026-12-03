@@ -1,6 +1,9 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    rooms,
+    chat,
+    presence,
     activity,
     analytics,
     attendance,
@@ -9,6 +12,7 @@ from app.api.v1.endpoints import (
     employees,
     health,
     leave_requests,
+    notifications,
     tasks,
     organizations,
     platform_organizations,
@@ -27,7 +31,11 @@ api_router.include_router(employees.router, prefix="/employees", tags=["Employee
 api_router.include_router(attendance.router, prefix="/attendance", tags=["Attendance"])
 api_router.include_router(leave_requests.router, prefix="/leave-requests", tags=["Leave requests"])
 api_router.include_router(tasks.router, prefix="/tasks", tags=["Tasks"])
+api_router.include_router(notifications.router, prefix="/notifications", tags=["Notifications"])
 api_router.include_router(activity.policy_router, prefix="/monitoring", tags=["Monitoring policy"])
 api_router.include_router(activity.router, prefix="/activity", tags=["Activity"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["Analytics"])
 api_router.include_router(screen_share.router, prefix="/screen-share", tags=["Screen sharing"])
+api_router.include_router(rooms.router, prefix="/rooms", tags=["Rooms (virtual office)"])
+api_router.include_router(chat.router, prefix="/chat", tags=["Chat (virtual office)"])
+api_router.include_router(presence.router, prefix="/presence", tags=["Presence (virtual office)"])

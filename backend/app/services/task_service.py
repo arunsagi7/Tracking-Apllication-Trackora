@@ -19,13 +19,16 @@ from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
 from app.models.task_activity import TaskActivityAction, TaskActivityLog
 from app.models.task_correction import CorrectionStatus, TaskCorrectionRequest
+from app.models.notification import Notification, NotificationEventType
 from app.models.user import User
 from app.repositories.task_repository import TaskRepository
 from app.repositories.task_timer_repository import TaskTimerRepository
 from app.repositories.task_attachment_repository import TaskAttachmentRepository
 from app.repositories.task_activity_repository import TaskActivityRepository
 from app.repositories.task_correction_repository import TaskCorrectionRepository
+from app.repositories.notification_repository import NotificationRepository
 from app.schemas.task import (
+    ActivePauseInfo,
     ActiveSessionResponse,
     CorrectionCreate,
     CorrectionDecision,
@@ -99,6 +102,7 @@ class TaskService:
         self.attachments = TaskAttachmentRepository(db)
         self.activity = TaskActivityRepository(db)
         self.corrections = TaskCorrectionRepository(db)
+        self.notify_repo = NotificationRepository(db)
 
     # ---- access helpers -------------------------------------------------------------
     def _my_employee(self) -> Employee:
@@ -204,6 +208,21 @@ class TaskService:
             )
         )
 
+    def _assignee_user_id(self, task: Task) -> uuid.UUID | None:
+        employee = self.db.get(Employee, task.assigned_to_employee_id)
+        return employee.user_id if employee else None
+
+    def _notify(self, recipient_user_id, title: str, message: str, event_type, action_url: str = "") -> None:
+        if recipient_user_id is None or recipient_user_id == self.user.id:
+            return
+        self.notify_repo.create(
+            Notification(
+                organization_id=self.organization_id, recipient_user_id=recipient_user_id,
+                sender_name=self.user.email, title=title, message=message,
+                event_type=event_type, action_url=action_url,
+            )
+        )
+
     def list_activity(self, task_id: uuid.UUID) -> list[TaskActivityResponse]:
         task = self._get_or_404(task_id)
         self._assert_can_view(task)
@@ -246,6 +265,7 @@ class TaskService:
         )
         self.repo.add(task)
         self._log(task, TaskActivityAction.CREATED, to_status=task.status, note=f"Assigned to {employee.employee_code}")
+        self._notify(employee.user_id, "New task assigned", f"You were assigned '{task.task_name}'.", NotificationEventType.TASK_ASSIGNED, "/me/tasks")
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -288,6 +308,48 @@ class TaskService:
             if department_id is None:
                 return [], 0
         rows, total = self.repo.list(
+            self.organization_id, department_id=department_id, statuses=statuses, offset=offset, limit=limit
+        )
+        return [self._response_from_row(r) for r in rows], total
+
+    def list_project(
+        self,
+        department_id: uuid.UUID | None,
+        project_name: str,
+        statuses: Sequence[TaskStatus] | None = None,
+        offset: int = 0,
+        limit: int = 200,
+    ) -> tuple[list[TaskResponse], int]:
+        """One project's tasks for the board. Role-scoped like the task list: ADMIN/SUPER_ADMIN
+        see any department; a MANAGER only their own (any other department -> empty)."""
+        if self.user.role == UserRole.MANAGER:
+            own = manager_department_id(self.user)
+            if own is None or department_id != own:
+                return [], 0
+        rows, total = self.repo.list_project(
+            self.organization_id,
+            department_id=department_id,
+            project_name=project_name,
+            statuses=statuses,
+            offset=offset,
+            limit=limit,
+        )
+        return [self._response_from_row(r) for r in rows], total
+
+    def list_department(
+        self,
+        department_id: uuid.UUID | None,
+        statuses: Sequence[TaskStatus] | None = None,
+        offset: int = 0,
+        limit: int = 200,
+    ) -> tuple[list[TaskResponse], int]:
+        """All of a department's tasks (Trello view). Role-scoped: ADMIN/SUPER_ADMIN any
+        department; MANAGER only their own (else empty)."""
+        if self.user.role == UserRole.MANAGER:
+            own = manager_department_id(self.user)
+            if own is None or department_id != own:
+                return [], 0
+        rows, total = self.repo.list_department(
             self.organization_id, department_id=department_id, statuses=statuses, offset=offset, limit=limit
         )
         return [self._response_from_row(r) for r in rows], total
@@ -355,6 +417,7 @@ class TaskService:
         task.submitted_date = now
         task.status = TaskStatus.RESUBMITTED if task.rework_count > 0 else TaskStatus.SUBMITTED
         self._log(task, TaskActivityAction.SUBMITTED, from_status=TaskStatus.IN_PROGRESS, to_status=task.status)
+        self._notify(task.assigned_by_user_id, "Task submitted", f"'{task.task_name}' was submitted for review.", NotificationEventType.TASK_SUBMITTED, "/tasks")
         self._recalc(task)
         self.db.commit()
         self.db.refresh(task)
@@ -442,16 +505,33 @@ class TaskService:
     def active_session(self) -> ActiveSessionResponse:
         employee = self._my_employee()
         session = self.timer.open_session_for_employee(self.organization_id, employee.id)
-        if session is None:
-            return ActiveSessionResponse(active=False)
-        task = self.repo.get(self.organization_id, session.task_id)
-        return ActiveSessionResponse(
-            active=True,
-            task_id=session.task_id,
-            task_code=task.task_code if task else None,
-            task_name=task.task_name if task else None,
-            session=TimerSessionResponse.model_validate(session),
-        )
+        if session is not None:
+            task = self.repo.get(self.organization_id, session.task_id)
+            return ActiveSessionResponse(
+                active=True,
+                task_id=session.task_id,
+                task_code=task.task_code if task else None,
+                task_name=task.task_name if task else None,
+                session=TimerSessionResponse.model_validate(session),
+            )
+        # No running timer: the employee may still have a task on break / paused (an open pause).
+        pause = self.timer.open_pause_for_employee(self.organization_id, employee.id)
+        if pause is not None:
+            task = self.repo.get(self.organization_id, pause.task_id)
+            return ActiveSessionResponse(
+                active=False,
+                active_pause=ActivePauseInfo(
+                    task_id=pause.task_id,
+                    task_code=task.task_code if task else None,
+                    task_name=task.task_name if task else None,
+                    pause_type=pause.pause_type,
+                    break_option=pause.break_option,
+                    break_duration_minutes=pause.break_duration_minutes,
+                    reason=pause.reason,
+                    start_time=pause.start_time,
+                ),
+            )
+        return ActiveSessionResponse(active=False)
 
     def list_sessions(self, task_id: uuid.UUID) -> list[TimerSessionResponse]:
         self.get_one(task_id)  # same access check as viewing the task
@@ -473,6 +553,7 @@ class TaskService:
         task.reviewed_by_user_id = self.user.id
         self._log(task, TaskActivityAction.APPROVED, from_status=previous, to_status=task.status,
                   note=f"Quality {data.quality_of_task}" + (f", {data.rating}/5" if data.rating else ""))
+        self._notify(self._assignee_user_id(task), "Task approved", f"Your task '{task.task_name}' was approved.", NotificationEventType.TASK_APPROVED, "/me/tasks")
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -490,6 +571,7 @@ class TaskService:
         task.reviewed_by_user_id = self.user.id
         self._log(task, TaskActivityAction.REWORK_REQUESTED, from_status=previous, to_status=task.status,
                   note=data.admin_remarks or "")
+        self._notify(self._assignee_user_id(task), "Rework needed", f"Your task '{task.task_name}' needs rework.", NotificationEventType.TASK_REWORK, "/me/tasks")
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -638,6 +720,9 @@ class TaskService:
         task = self.repo.get(self.organization_id, session.task_id)
         if task is not None:
             self._log(task, TaskActivityAction.CORRECTION_REQUESTED, note=data.reason)
+            self._notify(task.assigned_by_user_id, "Correction requested",
+                         f"A time correction was requested on '{task.task_name}'.",
+                         NotificationEventType.CORRECTION_REQUESTED, "/corrections")
         self.db.commit()
         return self._correction_response(correction.id)
 
@@ -684,6 +769,10 @@ class TaskService:
         correction.decided_by_user_id = self.user.id
         correction.decided_at = clock.utcnow()
         self._log(task, TaskActivityAction.CORRECTION_DECIDED, note=str(correction.status))
+        requester = self.db.get(Employee, correction.requested_by_employee_id)
+        self._notify(requester.user_id if requester else None, "Correction decided",
+                     f"Your time correction was {correction.status}.",
+                     NotificationEventType.CORRECTION_DECIDED, "/me/tasks")
         self.db.commit()
         return self._correction_response(correction.id)
 
@@ -706,6 +795,10 @@ class TaskService:
             action=TaskActivityAction.COMMENT, note=text, created_at=clock.utcnow(),
         )
         self.activity.add(entry)
+        assignee_uid = self._assignee_user_id(task)
+        recipient = task.assigned_by_user_id if self.user.id == assignee_uid else assignee_uid
+        self._notify(recipient, "New comment", f"New comment on '{task.task_name}': {text[:120]}",
+                     NotificationEventType.COMMENT, "/me/tasks" if recipient == assignee_uid else "/tasks")
         self.db.commit()
         self.db.refresh(entry)
         return self._comment_response(entry)

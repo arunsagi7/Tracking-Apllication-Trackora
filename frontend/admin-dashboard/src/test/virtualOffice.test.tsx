@@ -1,0 +1,162 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import MembersPage from '@/pages/Rooms/MembersPage'
+import OfficePage from '@/pages/Rooms/OfficePage'
+import RoomsPage from '@/pages/Rooms/RoomsPage'
+import { presenceService } from '@/services/presenceService'
+import { roomService } from '@/services/roomService'
+import { useAuthStore } from '@/stores/authStore'
+
+vi.mock('@/services/roomService', () => ({
+  roomService: {
+    list: vi.fn(),
+    create: vi.fn(),
+    remove: vi.fn(),
+    contacts: vi.fn(),
+    directMessages: vi.fn(),
+    sendDirect: vi.fn(),
+    messages: vi.fn(),
+    sendMessage: vi.fn(),
+    token: vi.fn(),
+    end: vi.fn(),
+    moderate: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/presenceService', () => ({
+  presenceService: {
+    list: vi.fn(),
+    update: vi.fn(),
+  },
+}))
+
+const roomsMock = vi.mocked(roomService)
+const presenceMock = vi.mocked(presenceService)
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  useAuthStore.setState({
+    user: {
+      id: 'u-admin',
+      organization_id: 'org-1',
+      email: 'admin@trackora.test',
+      role: 'ADMIN',
+      is_active: true,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+      organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+      employee_id: null,
+      department_id: null,
+    },
+    organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+    status: 'authenticated',
+  })
+  roomsMock.list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, pages: 1 })
+  roomsMock.contacts.mockResolvedValue([
+    { user_id: 'u-2', name: 'Charu Latha', email: 'charu@trackora.test', role: 'EMPLOYEE' },
+  ])
+  roomsMock.directMessages.mockResolvedValue([])
+  presenceMock.list.mockResolvedValue([
+    {
+      user_id: 'u-2',
+      user_name: 'Charu Latha',
+      user_email: 'charu@trackora.test',
+      user_role: 'EMPLOYEE',
+      status: 'ONLINE',
+      current_desk: 'Cabin 1',
+      x: 270,
+      y: 440,
+      is_camera_on: false,
+      is_muted: true,
+      updated_at: '2026-12-02T12:00:00Z',
+    },
+  ])
+  presenceMock.update.mockResolvedValue({
+    user_id: 'u-admin',
+    user_name: 'Admin',
+    user_email: 'admin@trackora.test',
+    user_role: 'ADMIN',
+    status: 'ONLINE',
+    current_desk: 'Reception Area',
+    x: 270,
+    y: 725,
+    is_camera_on: false,
+    is_muted: true,
+    updated_at: '2026-12-02T12:00:00Z',
+  })
+})
+
+describe('Cosmos Virtual Office', () => {
+  it('renders Cosmos Office header, rooms sidebar, floor zones, and switches to Call mode', async () => {
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Trackora HQ')).toBeInTheDocument()
+    expect(screen.getAllByText('War Room').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Desk 1')).toBeInTheDocument()
+    expect(screen.getByText('# announcements')).toBeInTheDocument()
+
+    await waitFor(() => expect(screen.getByText('Charu Latha')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Call' }))
+    expect(screen.getAllByText(/Admin/i).length).toBeGreaterThan(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(screen.getByText('Room chat')).toBeInTheDocument()
+  })
+
+  it('opens direct messages drawer from Space mode dock', async () => {
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(await screen.findByText('Office Messages')).toBeInTheDocument()
+  })
+
+  it('renders Rooms Directory and Members directory cleanly', async () => {
+    roomsMock.list.mockResolvedValue({
+      items: [
+        {
+          id: 'r-1',
+          organization_id: 'org-1',
+          name: 'All-Hands Auditorium',
+          type: 'PERMANENT',
+          capacity: 50,
+          description: 'Main town hall',
+          created_by_user_id: 'u-admin',
+          scheduled_at: null,
+          created_at: '2026-12-02T10:00:00Z',
+          updated_at: '2026-12-02T10:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 100,
+      pages: 1,
+    })
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <RoomsPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('All-Hands Auditorium')).toBeInTheDocument()
+    unmount()
+
+    render(
+      <MemoryRouter>
+        <MembersPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Charu Latha')).toBeInTheDocument()
+    expect(screen.getByText('Cabin 1')).toBeInTheDocument()
+  })
+})

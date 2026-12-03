@@ -75,3 +75,16 @@ Run a disposable restore (`RESTORE_RUNBOOK.md` step 3) on representative data an
 | _pending_ | | | | | | |
 
 Until a row exists here, treat RPO/RTO as unproven targets.
+
+## Live restore validation — STATUS: PENDING (Phase 6 note)
+
+The automated live restore test (`backend/tests/test_backup_restore_integration.py`) has **not** been
+executed against a live PostgreSQL server. It is a tracked DR-validation task. Until it has been run
+on a separate, disposable database and a row is recorded in the drill log above:
+
+- **RPO and RTO remain targets only — unmeasured.** Do not claim a measured recovery objective.
+- No live restore has been performed or verified.
+
+To run it safely, use a dedicated least-privilege role (`LOGIN` + `CREATEDB`) against a disposable
+database — never `trackora_dev` or production. The test creates and drops only its own uniquely-named
+throwaway databases.

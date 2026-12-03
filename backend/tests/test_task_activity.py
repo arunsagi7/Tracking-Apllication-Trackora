@@ -25,7 +25,7 @@ def test_full_trail_is_recorded(client, org):
     assert actions(client, tid, org_headers(org)) == ["CREATED"]
 
     client.post(f"{BASE}/{tid}/start", headers=w["headers"])
-    client.post(f"{BASE}/{tid}/submit", json={}, headers=w["headers"])
+    client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=w["headers"])
     client.post(f"{BASE}/{tid}/review/approve", json={"quality_of_task": "GOOD", "rating": 4}, headers=org_headers(org))
 
     acts = actions(client, tid, org_headers(org))  # newest first
@@ -42,7 +42,7 @@ def test_rework_hold_cancel_logged(client, org):
     w = make_staff(client, org, "EMPLOYEE", code="W-1")
     tid = make_task(client, org, w["id"])
     client.post(f"{BASE}/{tid}/start", headers=w["headers"])
-    client.post(f"{BASE}/{tid}/submit", json={}, headers=w["headers"])
+    client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=w["headers"])
     client.post(f"{BASE}/{tid}/review/rework", json={"admin_remarks": "redo"}, headers=org_headers(org))
     assert "REWORK_REQUESTED" in actions(client, tid, org_headers(org))
 

@@ -58,7 +58,7 @@ def test_submit_closes_timer_and_totals(client, org):
     w = make_staff(client, org, "EMPLOYEE", code="W-1")
     tid = make_task(client, org, w["id"])
     client.post(f"{BASE}/{tid}/start", headers=w["headers"])
-    sub = client.post(f"{BASE}/{tid}/submit", json={}, headers=w["headers"])
+    sub = client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=w["headers"])
     assert sub.status_code == 200 and sub.json()["status"] == "SUBMITTED"
     assert client.get(f"{BASE}/active-session", headers=w["headers"]).json()["active"] is False
     b = sub.json()
@@ -79,7 +79,7 @@ def test_rework_session_is_flagged(client, org):
     w = make_staff(client, org, "EMPLOYEE", code="W-1")
     tid = make_task(client, org, w["id"])
     client.post(f"{BASE}/{tid}/start", headers=w["headers"])
-    client.post(f"{BASE}/{tid}/submit", json={}, headers=w["headers"])
+    client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=w["headers"])
     client.post(f"{BASE}/{tid}/review/rework", json={"admin_remarks": "redo"}, headers=org_headers(org))
     r = client.post(f"{BASE}/{tid}/resume", headers=w["headers"])
     assert r.status_code == 200

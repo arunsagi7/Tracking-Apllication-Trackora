@@ -35,6 +35,13 @@ class TaskAttachmentRepository:
             )
         )
 
+    def exists_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> bool:
+        return self.db.scalar(
+            select(TaskAttachment.id)
+            .where(TaskAttachment.organization_id == organization_id, TaskAttachment.task_id == task_id)
+            .limit(1)
+        ) is not None
+
     def list_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> list[TaskAttachment]:
         return list(
             self.db.scalars(

@@ -21,6 +21,9 @@ import type {
   TaskStatus,
   TaskSubmitInput,
   TaskUpdateInput,
+  TaskOverview,
+  ProjectSummary,
+  TaskBucket,
   TimerSession,
 } from '@/types/task'
 
@@ -116,6 +119,25 @@ export const taskService = {
   },
   reportMine(): Promise<MyReport> {
     return apiClient.get<MyReport>('/tasks/reports/mine').then((r) => r.data)
+  },
+  overview(): Promise<TaskOverview> {
+    return apiClient.get<TaskOverview>('/tasks/overview').then((r) => r.data)
+  },
+  projectTasks(params: {
+    department_id?: string
+    project_name?: string
+    bucket?: TaskBucket
+    status?: TaskStatus
+    page: number
+    page_size: number
+  }): Promise<TaskPage> {
+    return apiClient.get<TaskPage>('/tasks/project-tasks', { params: clean(params) }).then((r) => r.data)
+  },
+  projectSummary(params: { department_id?: string; project_name?: string }): Promise<ProjectSummary> {
+    return apiClient.get<ProjectSummary>('/tasks/project-summary', { params: clean(params) }).then((r) => r.data)
+  },
+  departmentTasks(params: { department_id?: string; bucket?: TaskBucket; page: number; page_size: number }): Promise<TaskPage> {
+    return apiClient.get<TaskPage>('/tasks/department-tasks', { params: clean(params) }).then((r) => r.data)
   },
 
   // attachments

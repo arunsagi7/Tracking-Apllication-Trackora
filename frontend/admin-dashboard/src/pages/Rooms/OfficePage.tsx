@@ -1,0 +1,1959 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  BarChart3, ChevronDown, Clock, Crosshair, DoorOpen, ExternalLink, FileText, HelpCircle, Home,
+  LayoutGrid, LogOut, Maximize2, MessageSquare, MicOff, Minus, MoreHorizontal, Plus, Search,
+  Settings, UserPlus, Users, Video, Wrench, X,
+} from 'lucide-react'
+import {
+  Room as LiveKitRoom,
+  RoomEvent,
+  Track,
+  VideoPresets,
+  type AudioTrack,
+  type RemoteParticipant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
+  type VideoTrack,
+} from 'livekit-client'
+import {
+  displayNameFromEmail,
+  getAvatarUrl,
+  loadVoProfile,
+  saveVoProfile,
+  type VoProfilePrefs,
+} from '@/components/virtualOffice/avatarUtils'
+import { CosmosCallSection, EmptyOfficeChairView, type CallParticipant } from '@/components/virtualOffice/CosmosCallSection'
+import { CamActiveIcon, CamSlashIcon, HandSvgIcon, MicActiveIcon, MicSlashIcon, ScreenIcon } from '@/components/virtualOffice/CosmosIcons'
+import { CosmosModals } from '@/components/virtualOffice/CosmosModals'
+import { CosmosPipCard } from '@/components/virtualOffice/CosmosPipCard'
+import { CosmosProfileStatusModal } from '@/components/virtualOffice/CosmosProfileStatusModal'
+import { DirectChatDrawer } from '@/components/virtualOffice/DirectChatDrawer'
+import { OfficeZoneItem } from '@/components/virtualOffice/OfficeFloorZones'
+import { OFFICE_ZONES, SIDEBAR_ROOMS, type OfficeZone } from '@/components/virtualOffice/officeZonesData'
+import { RoomChatSidebar } from '@/components/virtualOffice/RoomChatSidebar'
+import { createVirtualCameraStream } from '@/components/virtualOffice/VirtualCamera'
+import { useOfficeBase } from '@/hooks/useOfficeBase'
+import { presenceService } from '@/services/presenceService'
+import { roomService } from '@/services/roomService'
+import { useAuthStore } from '@/stores/authStore'
+import type { ChatMessage, Contact, Presence, PresenceStatus, Room } from '@/types/room'
+
+interface RemoteMediaEntry {
+  videoTrack?: VideoTrack | null
+  audioTrack?: AudioTrack | null
+}
+
+function CallViewVideoTile({
+  track,
+  stream,
+  isScreenShare,
+}: {
+  track?: VideoTrack | MediaStreamTrack | Track | null
+  stream?: MediaStream | null
+  isScreenShare?: boolean
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el) return
+    el.muted = true
+    el.defaultMuted = true
+    el.playsInline = true
+
+    if (track && 'attach' in track && typeof track.attach === 'function') {
+      try {
+        track.attach(el)
+      } catch {
+        /* ignore attach error */
+      }
+      return () => {
+        try {
+          track.detach(el)
+        } catch {
+          /* ignore */
+        }
+        el.srcObject = null
+      }
+    }
+    if (stream instanceof MediaStream) {
+      el.srcObject = stream
+      void el.play().catch(() => {})
+      return () => {
+        el.srcObject = null
+      }
+    }
+    if (track instanceof MediaStreamTrack) {
+      el.srcObject = new MediaStream([track])
+      void el.play().catch(() => {})
+      return () => {
+        el.srcObject = null
+      }
+    }
+    el.srcObject = null
+  }, [track, stream])
+
+  return (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      style={{ width: '100%', height: '100%', objectFit: isScreenShare ? 'contain' : 'cover', backgroundColor: '#000000' }}
+    />
+  )
+}
+
+function CallViewAudioPlayer({ track }: { track?: AudioTrack | MediaStreamTrack | Track | null }) {
+  const audioRef = useRef<HTMLAudioElement>(null)
+
+  useEffect(() => {
+    const el = audioRef.current
+    if (!el || !track) return
+    if ('attach' in track && typeof track.attach === 'function') {
+      try {
+        track.attach(el)
+        void el.play().catch(() => {})
+      } catch {
+        /* ignore */
+      }
+      return () => {
+        try {
+          track.detach(el)
+        } catch {
+          /* ignore */
+        }
+        el.srcObject = null
+      }
+    }
+    if (track instanceof MediaStreamTrack) {
+      el.srcObject = new MediaStream([track])
+      void el.play().catch(() => {})
+      return () => {
+        el.srcObject = null
+      }
+    }
+  }, [track])
+
+  return <audio ref={audioRef} autoPlay playsInline />
+}
+
+export default function OfficePage() {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const base = useOfficeBase()
+  const me = useAuthStore((s) => s.user)
+  const org = useAuthStore((s) => s.organization)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const manualZoomRef = useRef(false)
+
+  const [profile, setProfile] = useState<VoProfilePrefs>(() => loadVoProfile(me?.id))
+  const myDisplayName = profile.name || displayNameFromEmail(me?.email, 'You')
+  const isAdminOrOwner = me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN' || me?.role === 'MANAGER'
+
+  const [toastText, setToastText] = useState<string | null>(null)
+  const notify = useCallback((msg: string) => {
+    setToastText(msg)
+    window.setTimeout(() => setToastText((cur) => (cur === msg ? null : cur)), 3200)
+  }, [])
+
+  // View & UI states
+  const [viewMode, setViewMode] = useState<'space' | 'call'>(() => (searchParams.get('gallery') === 'true' ? 'call' : 'space'))
+  const [isSpaceMenuOpen, setIsSpaceMenuOpen] = useState(false)
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false)
+  const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false)
+  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false)
+  const [isCustomStatusOpen, setIsCustomStatusOpen] = useState(false)
+  const [isUserPrefOpen, setIsUserPrefOpen] = useState(false)
+  const [isInviteOpen, setIsInviteOpen] = useState(false)
+  const [isOfficeHoursOpen, setIsOfficeHoursOpen] = useState(false)
+  const [isSpaceSettingsOpen, setIsSpaceSettingsOpen] = useState(false)
+  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false)
+  const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false)
+
+  // Chat & Notification states
+  const [isDirectChatOpen, setIsDirectChatOpen] = useState(false)
+  const [isCallChatOpen, setIsCallChatOpen] = useState(false)
+  const [selectedContact, setSelectedContact] = useState<Contact | null>(null)
+  const [activeChannelName, setActiveChannelName] = useState<string | null>(null)
+  const [previewLightboxUrl, setPreviewLightboxUrl] = useState<string | null>(null)
+  const [showNotificationBanner, setShowNotificationBanner] = useState<boolean>(() => {
+    try {
+      if (localStorage.getItem('cosmos_notif_banner_dismissed') === 'true') return false
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') return false
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  // Media & LiveKit states
+  const [isMuted, setIsMuted] = useState(true)
+  const [isCameraOff, setIsCameraOff] = useState(true)
+  const [isHandRaised, setIsHandRaised] = useState(false)
+  const [isPipVisible, setIsPipVisible] = useState(true)
+  const [isDocPipOpen, setIsDocPipOpen] = useState(false)
+  const [docPipContainer, setDocPipContainer] = useState<HTMLElement | null>(null)
+  const [localVideoTrack, setLocalVideoTrack] = useState<VideoTrack | MediaStreamTrack | null>(null)
+  const [localAudioTrack, setLocalAudioTrack] = useState<AudioTrack | MediaStreamTrack | null>(null)
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null)
+  const [activeScreenTrack, setActiveScreenTrack] = useState<Track | MediaStreamTrack | MediaStream | null>(null)
+  const [isScreenSharing, setIsScreenSharing] = useState(false)
+  const [isLocalScreenSharing, setIsLocalScreenSharing] = useState(false)
+  const [remoteScreenSharer, setRemoteScreenSharer] = useState<{ id: string; name: string } | null>(null)
+  const [remoteTracks, setRemoteTracks] = useState<Record<string, RemoteMediaEntry>>({})
+
+  const roomRef = useRef<LiveKitRoom | null>(null)
+  const localVideoStreamRef = useRef<MediaStream | null>(null)
+  const localAudioStreamRef = useRef<MediaStream | null>(null)
+  const localScreenStreamRef = useRef<MediaStream | null>(null)
+  const docPipWindowRef = useRef<Window | null>(null)
+  const isTogglingCameraRef = useRef(false)
+  const isMutedRef = useRef(isMuted)
+  const isCameraOffRef = useRef(isCameraOff)
+  const activeScreenTrackRef = useRef(activeScreenTrack)
+
+  useEffect(() => {
+    isMutedRef.current = isMuted
+    isCameraOffRef.current = isCameraOff
+    activeScreenTrackRef.current = activeScreenTrack
+  }, [isMuted, isCameraOff, activeScreenTrack])
+
+  // Backend data: rooms, contacts, presence
+  const [backendRooms, setBackendRooms] = useState<Room[]>([])
+  const [contacts, setContacts] = useState<Contact[]>([])
+  const [presences, setPresences] = useState<Presence[]>([])
+  const [roomMessagesByKey, setRoomMessagesByKey] = useState<Record<string, ChatMessage[]>>({})
+  const [isSendingRoomMsg, setIsSendingRoomMsg] = useState(false)
+  const [floatingRoomToast, setFloatingRoomToast] = useState<{ roomName: string; senderName: string; text: string } | null>(null)
+  const prevMsgCountRef = useRef(0)
+
+  // Map walking states
+  const initialRoomParam = searchParams.get('room')
+  const initialZoneObj = initialRoomParam ? OFFICE_ZONES.find((z) => z.id === initialRoomParam) : null
+  const [myPos, setMyPos] = useState<{ x: number; y: number }>(() =>
+    initialZoneObj
+      ? { x: Math.round(initialZoneObj.x + initialZoneObj.width / 2), y: Math.round(initialZoneObj.y + initialZoneObj.height / 2) }
+      : { x: 270, y: 725 },
+  )
+  const [targetPos, setTargetPos] = useState<{ x: number; y: number } | null>(null)
+  const [isWalking, setIsWalking] = useState(false)
+  const [facingDirection, setFacingDirection] = useState<'left' | 'right'>('right')
+  const [activeZone, setActiveZone] = useState<string | null>(() => initialZoneObj?.name ?? 'Reception Area')
+  const [zoom, setZoom] = useState<number>(0.78)
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const updateFit = () => {
+      if (manualZoomRef.current) return
+      const w = el.clientWidth
+      const h = el.clientHeight
+      if (w <= 0 || h <= 0) return
+      const ideal = Math.min(w / 1400, h / 900) * 0.94
+      setZoom(Math.max(0.45, Math.min(1.05, +ideal.toFixed(2))))
+    }
+    updateFit()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(updateFit)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [viewMode])
+
+  const playNotificationChime = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (!AudioCtx) return
+      const ctx = new AudioCtx()
+      const osc1 = ctx.createOscillator()
+      const osc2 = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc1.type = 'sine'
+      osc2.type = 'sine'
+      osc1.frequency.setValueAtTime(587.33, ctx.currentTime)
+      osc2.frequency.setValueAtTime(880, ctx.currentTime + 0.12)
+      gain.gain.setValueAtTime(0.15, ctx.currentTime)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42)
+      osc1.connect(gain)
+      osc2.connect(gain)
+      gain.connect(ctx.destination)
+      osc1.start(ctx.currentTime)
+      osc2.start(ctx.currentTime + 0.12)
+      osc1.stop(ctx.currentTime + 0.12)
+      osc2.stop(ctx.currentTime + 0.42)
+    } catch {
+      /* audio blocked before interaction */
+    }
+  }, [])
+
+  const triggerDesktopNotification = useCallback(
+    (title: string, body: string) => {
+      playNotificationChime()
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body, icon: getAvatarUrl({ name: myDisplayName, avatar_seed: profile.avatar_seed }) })
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+    [playNotificationChime, myDisplayName, profile.avatar_seed],
+  )
+
+  const handleEnableNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setShowNotificationBanner(false)
+      return
+    }
+    try {
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
+      if (perm === 'granted') {
+        playNotificationChime()
+        notify('Desktop notifications enabled!')
+        localStorage.setItem('cosmos_notif_banner_dismissed', 'true')
+      }
+    } catch {
+      /* ignore */
+    }
+    setShowNotificationBanner(false)
+  }
+
+  const syncPresence = useCallback(
+    (x: number, y: number, desk?: string, statusOverride?: PresenceStatus) => {
+      const status: PresenceStatus =
+        statusOverride ?? (profile.status_mode === 'Away' ? 'OFFLINE' : profile.status_mode === 'Listening' ? 'BUSY' : 'ONLINE')
+      presenceService
+        .update({
+          x: Math.round(x),
+          y: Math.round(y),
+          desk,
+          status,
+          is_muted: isMutedRef.current,
+          is_camera_on: !isCameraOffRef.current,
+        })
+        .catch(() => {})
+    },
+    [profile.status_mode],
+  )
+
+  // Initial rooms + contacts + presence fetch & polling
+  useEffect(() => {
+    let alive = true
+    roomService
+      .list({ page: 1, page_size: 100 })
+      .then((res) => {
+        if (alive) setBackendRooms(res.items)
+      })
+      .catch(() => {})
+    roomService
+      .contacts()
+      .then((list) => {
+        if (alive) setContacts(list.filter((c) => c.user_id !== me?.id))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [me?.id])
+
+  useEffect(() => {
+    let alive = true
+    presenceService
+      .update({ x: myPos.x, y: myPos.y, desk: activeZone ?? 'Reception Area', is_muted: true, is_camera_on: false, status: 'ONLINE' })
+      .catch(() => {})
+    const load = () => {
+      presenceService
+        .list()
+        .then((rows) => {
+          if (alive) setPresences(rows.filter((r) => r.user_id !== me?.id))
+        })
+        .catch(() => {})
+    }
+    load()
+    const iv = window.setInterval(load, 1500)
+    return () => {
+      alive = false
+      window.clearInterval(iv)
+    }
+    // Initial mount presence seed + poll
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id])
+
+  // LiveKit connection to org's primary virtual office room (if any backend room exists & LiveKit is configured)
+  const primaryRoomId = backendRooms[0]?.id ?? null
+  useEffect(() => {
+    if (!primaryRoomId) return
+    let alive = true
+    let connectedRoom: LiveKitRoom | null = null
+
+    const connectOffice = async () => {
+      try {
+        const tokenRes = await roomService.token(primaryRoomId)
+        if (!alive || !tokenRes.token || !tokenRes.server_url) return
+
+        const room = new LiveKitRoom({
+          adaptiveStream: false,
+          dynacast: false,
+          videoCaptureDefaults: { resolution: VideoPresets.h720.resolution },
+        })
+        connectedRoom = room
+        roomRef.current = room
+
+        const setTrackForParticipant = (p: RemoteParticipant, kind: 'video' | 'audio', val: VideoTrack | AudioTrack | null) => {
+          setRemoteTracks((prev) => {
+            const next = { ...prev }
+            const keys = [p.identity, p.identity.toLowerCase(), p.name, p.name?.toLowerCase()].filter((k): k is string => Boolean(k))
+            for (const k of keys) {
+              next[k] = { ...next[k], [kind === 'video' ? 'videoTrack' : 'audioTrack']: val }
+            }
+            return next
+          })
+        }
+
+        room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+          if (pub.source === Track.Source.ScreenShare) {
+            setActiveScreenTrack(track as VideoTrack)
+            setRemoteScreenSharer({ id: participant.identity, name: participant.name || 'Teammate' })
+            setIsScreenSharing(true)
+          } else if (pub.source === Track.Source.Camera) {
+            setTrackForParticipant(participant, 'video', track as VideoTrack)
+          } else if (pub.source === Track.Source.Microphone) {
+            setTrackForParticipant(participant, 'audio', track as AudioTrack)
+          }
+        })
+
+        room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+          if (pub.source === Track.Source.ScreenShare || track === activeScreenTrackRef.current) {
+            setActiveScreenTrack(null)
+            setRemoteScreenSharer(null)
+            setIsScreenSharing(false)
+          } else if (pub.source === Track.Source.Camera) {
+            setTrackForParticipant(participant, 'video', null)
+          } else if (pub.source === Track.Source.Microphone) {
+            setTrackForParticipant(participant, 'audio', null)
+          }
+        })
+
+        await Promise.race([
+          room.connect(tokenRes.server_url, tokenRes.token),
+          new Promise((_, reject) => window.setTimeout(() => reject(new Error('LiveKit timeout')), 6000)),
+        ])
+      } catch {
+        /* LiveKit optional: fall back cleanly to local avatar/WebRTC mode */
+      }
+    }
+
+    void connectOffice()
+    return () => {
+      alive = false
+      if (connectedRoom) void connectedRoom.disconnect()
+      roomRef.current = null
+    }
+  }, [primaryRoomId])
+
+  const closeDocumentPip = useCallback(() => {
+    if (docPipWindowRef.current && !docPipWindowRef.current.closed) docPipWindowRef.current.close()
+    setIsDocPipOpen(false)
+    setDocPipContainer(null)
+    docPipWindowRef.current = null
+  }, [])
+
+  const cleanupMedia = useCallback(() => {
+    closeDocumentPip()
+    if (roomRef.current) {
+      void roomRef.current.disconnect()
+      roomRef.current = null
+    }
+    localVideoStreamRef.current?.getTracks().forEach((t) => t.stop())
+    localVideoStreamRef.current = null
+    localAudioStreamRef.current?.getTracks().forEach((t) => t.stop())
+    localAudioStreamRef.current = null
+    localScreenStreamRef.current?.getTracks().forEach((t) => t.stop())
+    localScreenStreamRef.current = null
+    setLocalVideoTrack(null)
+    setLocalAudioTrack(null)
+    setCameraStream(null)
+    setScreenStream(null)
+    setActiveScreenTrack(null)
+    setIsScreenSharing(false)
+    setIsLocalScreenSharing(false)
+  }, [closeDocumentPip])
+
+  useEffect(() => () => cleanupMedia(), [cleanupMedia])
+
+  const openDocumentPip = useCallback(async () => {
+    const winObj = window as unknown as { documentPictureInPicture?: { requestWindow: (opts: { width: number; height: number }) => Promise<Window> } }
+    if (!winObj.documentPictureInPicture) {
+      notify('Picture-in-Picture widget is active inside this tab.')
+      return
+    }
+    try {
+      if (docPipWindowRef.current && !docPipWindowRef.current.closed) {
+        docPipWindowRef.current.focus()
+        return
+      }
+      const pipWin = await winObj.documentPictureInPicture.requestWindow({ width: isScreenSharing || !isCameraOff ? 460 : 340, height: 260 })
+      docPipWindowRef.current = pipWin
+      pipWin.document.body.style.margin = '0'
+      pipWin.document.body.style.backgroundColor = '#0c0d19'
+      setDocPipContainer(pipWin.document.body)
+      setIsDocPipOpen(true)
+      pipWin.addEventListener('pagehide', () => {
+        setIsDocPipOpen(false)
+        setDocPipContainer(null)
+        docPipWindowRef.current = null
+      })
+    } catch {
+      /* ignore user/browser denial */
+    }
+  }, [isScreenSharing, isCameraOff, notify])
+
+  const toggleMicrophone = async () => {
+    const nextMuted = !isMuted
+    if (!nextMuted) {
+      let activeTrack: MediaStreamTrack | AudioTrack | null = null
+      if (roomRef.current?.state === 'connected') {
+        try {
+          await roomRef.current.localParticipant.setMicrophoneEnabled(true)
+          const pub = Array.from(roomRef.current.localParticipant.audioTrackPublications.values())[0]
+          if (pub?.track) activeTrack = pub.track as AudioTrack
+        } catch {
+          /* fallback below */
+        }
+      }
+      if (!activeTrack) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+          localAudioStreamRef.current = stream
+          activeTrack = stream.getAudioTracks()[0] ?? null
+          if (roomRef.current?.state === 'connected' && activeTrack) {
+            void roomRef.current.localParticipant.publishTrack(activeTrack, { name: 'microphone', source: Track.Source.Microphone }).catch(() => {})
+          }
+        } catch {
+          notify('Microphone permission not granted or unavailable.')
+          return
+        }
+      }
+      setLocalAudioTrack(activeTrack)
+      setIsMuted(false)
+      presenceService.update({ is_muted: false }).catch(() => {})
+    } else {
+      if (roomRef.current?.state === 'connected') {
+        try {
+          await roomRef.current.localParticipant.setMicrophoneEnabled(false)
+        } catch {
+          /* ignore */
+        }
+      }
+      localAudioStreamRef.current?.getAudioTracks().forEach((t) => t.stop())
+      localAudioStreamRef.current = null
+      setLocalAudioTrack(null)
+      setIsMuted(true)
+      presenceService.update({ is_muted: true }).catch(() => {})
+    }
+  }
+
+  const toggleCamera = async () => {
+    if (isTogglingCameraRef.current) return
+    isTogglingCameraRef.current = true
+    const nextOff = !isCameraOff
+    if (!nextOff) {
+      try {
+        let stream: MediaStream | null = null
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } })
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true })
+          } catch {
+            stream = createVirtualCameraStream(myDisplayName)
+            notify('Physical camera busy — virtual camera active.')
+          }
+        }
+        if (stream) {
+          localVideoStreamRef.current = stream
+          setCameraStream(stream)
+          const track = stream.getVideoTracks()[0] ?? null
+          setLocalVideoTrack(track)
+          setIsCameraOff(false)
+          presenceService.update({ is_camera_on: true }).catch(() => {})
+          if (roomRef.current?.state === 'connected' && track) {
+            try {
+              await roomRef.current.localParticipant.publishTrack(track, { name: 'camera', source: Track.Source.Camera })
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      } catch {
+        setIsCameraOff(true)
+        notify('Camera permission denied.')
+      } finally {
+        isTogglingCameraRef.current = false
+      }
+    } else {
+      setIsCameraOff(true)
+      setCameraStream(null)
+      setLocalVideoTrack(null)
+      localVideoStreamRef.current?.getTracks().forEach((t) => t.stop())
+      localVideoStreamRef.current = null
+      if (roomRef.current?.localParticipant) {
+        roomRef.current.localParticipant.videoTrackPublications.forEach((pub) => {
+          if (pub.source === Track.Source.Camera && pub.track) {
+            void roomRef.current?.localParticipant.unpublishTrack(pub.track).catch(() => {})
+          }
+        })
+      }
+      presenceService.update({ is_camera_on: false }).catch(() => {})
+      isTogglingCameraRef.current = false
+    }
+  }
+
+  const stopScreenShare = useCallback(() => {
+    if (roomRef.current) void roomRef.current.localParticipant.setScreenShareEnabled(false).catch(() => {})
+    localScreenStreamRef.current?.getTracks().forEach((t) => t.stop())
+    localScreenStreamRef.current = null
+    setIsLocalScreenSharing(false)
+    if (!remoteScreenSharer) {
+      setActiveScreenTrack(null)
+      setScreenStream(null)
+      setIsScreenSharing(false)
+    }
+  }, [remoteScreenSharer])
+
+  const toggleScreenShare = async () => {
+    if (isLocalScreenSharing) {
+      stopScreenShare()
+      return
+    }
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      localScreenStreamRef.current = displayStream
+      setScreenStream(displayStream)
+      setActiveScreenTrack(displayStream)
+      setIsLocalScreenSharing(true)
+      setIsScreenSharing(true)
+      setRemoteScreenSharer(null)
+      const track = displayStream.getVideoTracks()[0]
+      if (track) track.onended = () => stopScreenShare()
+      notify('Screen sharing started.')
+      void openDocumentPip()
+    } catch {
+      /* cancelled */
+    }
+  }
+
+  // Smooth walk animation
+  useEffect(() => {
+    if (!targetPos) return
+    const iv = window.setInterval(() => {
+      setMyPos((prev) => {
+        const dx = targetPos.x - prev.x
+        const dy = targetPos.y - prev.y
+        const dist = Math.hypot(dx, dy)
+        if (dist < 8) {
+          window.clearInterval(iv)
+          setTargetPos(null)
+          setIsWalking(false)
+          syncPresence(targetPos.x, targetPos.y)
+          return targetPos
+        }
+        const speed = 14
+        return { x: Math.round(prev.x + (dx / dist) * speed), y: Math.round(prev.y + (dy / dist) * speed) }
+      })
+    }, 16)
+    return () => window.clearInterval(iv)
+  }, [targetPos, syncPresence])
+
+  // Keyboard navigation + Cmd/Ctrl+K
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setIsQuickSearchOpen((v) => !v)
+        return
+      }
+      const tag = (e.target as HTMLElement)?.tagName
+      const isEditable = (e.target as HTMLElement)?.isContentEditable
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || isEditable) return
+
+      const step = 24
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(e.key)) return
+      e.preventDefault()
+      setTargetPos(null)
+      setIsWalking(false)
+      setMyPos((prev) => {
+        let nx = prev.x
+        let ny = prev.y
+        if (e.key === 'ArrowUp' || e.key.toLowerCase() === 'w') ny -= step
+        if (e.key === 'ArrowDown' || e.key.toLowerCase() === 's') ny += step
+        if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
+          nx -= step
+          setFacingDirection('left')
+        }
+        if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
+          nx += step
+          setFacingDirection('right')
+        }
+        nx = Math.max(60, Math.min(1340, nx))
+        ny = Math.max(60, Math.min(840, ny))
+        const hitZone = OFFICE_ZONES.find((z) => nx >= z.x - 15 && nx <= z.x + z.width + 15 && ny >= z.y - 15 && ny <= z.y + z.height + 15)
+        setActiveZone(hitZone?.name ?? null)
+        syncPresence(nx, ny, hitZone?.name)
+        return { x: nx, y: ny }
+      })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [syncPresence])
+
+  const moveToZone = useCallback(
+    (zone: OfficeZone) => {
+      const seatX = Math.round(zone.x + zone.width / 2)
+      const seatY = Math.round(zone.y + zone.height / 2)
+      setFacingDirection(seatX < myPos.x ? 'left' : 'right')
+      setIsWalking(true)
+      setTargetPos({ x: seatX, y: seatY })
+      setActiveZone(zone.name)
+      setActiveChannelName(null)
+      syncPresence(seatX, seatY, zone.name)
+    },
+    [myPos.x, syncPresence],
+  )
+
+  const handleFloorClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canvasRef.current) return
+    const rect = canvasRef.current.getBoundingClientRect()
+    const scaleX = rect.width / 1400
+    const scaleY = rect.height / 900
+    const cx = (e.clientX - rect.left) / scaleX
+    const cy = (e.clientY - rect.top) / scaleY
+    if (cx < 0 || cx > 1400 || cy < 0 || cy > 900) return
+    const tx = Math.max(40, Math.min(1360, Math.round(cx)))
+    const ty = Math.max(40, Math.min(860, Math.round(cy)))
+    setFacingDirection(tx < myPos.x ? 'left' : 'right')
+    setIsWalking(true)
+    setTargetPos({ x: tx, y: ty })
+    const hitZone = OFFICE_ZONES.find((z) => tx >= z.x - 10 && tx <= z.x + z.width + 10 && ty >= z.y - 10 && ty <= z.y + z.height + 10)
+    setActiveZone(hitZone?.name ?? null)
+    syncPresence(tx, ty, hitZone?.name)
+  }
+
+  // Proximity detection
+  const nearbyPresences = useMemo(() => {
+    return presences.filter((p) => {
+      const dist = Math.hypot((p.x || 0) - myPos.x, (p.y || 0) - myPos.y)
+      const sameZone = Boolean(activeZone && p.current_desk && activeZone === p.current_desk)
+      return dist <= 50 || sameZone
+    })
+  }, [presences, myPos.x, myPos.y, activeZone])
+
+  const isProximityCallActive = nearbyPresences.length > 0
+  const isLocalAway = profile.status_mode === 'Away'
+
+  const localCallParticipant: CallParticipant = {
+    id: me?.id || 'local',
+    name: myDisplayName,
+    isLocal: true,
+    isCameraOn: !isLocalAway && !isCameraOff,
+    isMuted: isLocalAway || isMuted,
+    isAway: isLocalAway,
+    customStatus: profile.custom_status,
+    videoStream: cameraStream,
+    videoTrack: localVideoTrack,
+    statusDotColor: isLocalAway ? '#ef4444' : '#22c55e',
+    bgColor: '#ec4899',
+    avatarSeed: profile.avatar_seed || myDisplayName,
+  }
+
+  const remoteCallParticipants: CallParticipant[] = useMemo(() => {
+    const bgColors = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4']
+    return nearbyPresences.map((p, idx) => {
+      const away = p.status === 'OFFLINE'
+      const media = remoteTracks[p.user_id] || remoteTracks[p.user_name] || remoteTracks[p.user_email]
+      const videoTrack = !away && p.is_camera_on ? media?.videoTrack ?? null : null
+      return {
+        id: p.user_id,
+        name: p.user_name || 'Teammate',
+        isLocal: false,
+        isCameraOn: Boolean(videoTrack),
+        isMuted: away || p.is_muted,
+        isAway: away,
+        videoTrack,
+        audioTrack: media?.audioTrack ?? null,
+        statusDotColor: away ? '#ef4444' : '#22c55e',
+        bgColor: bgColors[idx % bgColors.length],
+        avatarSeed: p.user_name || p.user_id,
+      }
+    })
+  }, [nearbyPresences, remoteTracks])
+
+  const activeCallParticipants = [localCallParticipant, ...remoteCallParticipants]
+  const shouldRenderCallSection = isProximityCallActive || !isCameraOff
+
+  // Room chat key & backend room UUID matching
+  const currentRoomDisplayName = activeChannelName || (activeZone && activeZone !== 'Reception Area' ? activeZone : 'Meeting Room 1')
+  const matchedBackendRoom = useMemo(
+    () => backendRooms.find((r) => r.name.toLowerCase() === currentRoomDisplayName.toLowerCase()) ?? null,
+    [backendRooms, currentRoomDisplayName],
+  )
+  const roomChatKey = matchedBackendRoom?.id ?? currentRoomDisplayName.toLowerCase().replace(/\s+/g, '-')
+
+  useEffect(() => {
+    if (!matchedBackendRoom?.id) return
+    let alive = true
+    const loadMsgs = () => {
+      roomService
+        .messages(matchedBackendRoom.id)
+        .then((msgs) => {
+          if (!alive) return
+          setRoomMessagesByKey((prev) => ({ ...prev, [matchedBackendRoom.id]: msgs }))
+          if (msgs.length > prevMsgCountRef.current && prevMsgCountRef.current > 0) {
+            const last = msgs[msgs.length - 1]
+            if (last && last.sender_user_id !== me?.id) {
+              const previewText = last.text.includes('__cosmos_file__') ? 'Shared an attachment' : last.text
+              setFloatingRoomToast({ roomName: currentRoomDisplayName, senderName: last.sender_name, text: previewText })
+              triggerDesktopNotification(currentRoomDisplayName, `${last.sender_name}: ${previewText}`)
+            }
+          }
+          prevMsgCountRef.current = msgs.length
+        })
+        .catch(() => {})
+    }
+    loadMsgs()
+    const iv = window.setInterval(loadMsgs, 2000)
+    return () => {
+      alive = false
+      window.clearInterval(iv)
+    }
+  }, [matchedBackendRoom?.id, me?.id, currentRoomDisplayName, triggerDesktopNotification])
+
+  useEffect(() => {
+    if (!floatingRoomToast) return
+    const t = window.setTimeout(() => setFloatingRoomToast(null), 6000)
+    return () => window.clearTimeout(t)
+  }, [floatingRoomToast])
+
+  const handleSendRoomMessage = async (payload: string) => {
+    const tempMsg: ChatMessage = {
+      id: `local-${Date.now()}`,
+      room_id: matchedBackendRoom?.id ?? null,
+      sender_user_id: me?.id ?? 'me',
+      sender_name: myDisplayName,
+      recipient_user_id: null,
+      text: payload,
+      is_direct: false,
+      created_at: new Date().toISOString(),
+    }
+    setRoomMessagesByKey((prev) => ({ ...prev, [roomChatKey]: [...(prev[roomChatKey] ?? []), tempMsg] }))
+    if (matchedBackendRoom?.id) {
+      setIsSendingRoomMsg(true)
+      try {
+        const saved = await roomService.sendMessage(matchedBackendRoom.id, payload)
+        setRoomMessagesByKey((prev) => ({
+          ...prev,
+          [roomChatKey]: (prev[roomChatKey] ?? []).map((m) => (m.id === tempMsg.id ? saved : m)),
+        }))
+      } finally {
+        setIsSendingRoomMsg(false)
+      }
+    }
+  }
+
+  const handleStartNewCall = async () => {
+    if (backendRooms[0]) {
+      navigate(`${base}/meet/${backendRooms[0].id}`)
+      return
+    }
+    try {
+      const created = await roomService.create({ name: 'Quick Huddle', type: 'TEMPORARY', capacity: 20, description: 'Instant huddle room' })
+      navigate(`${base}/meet/${created.id}`)
+    } catch {
+      setViewMode('call')
+      setIsCallChatOpen(true)
+    }
+  }
+
+  const handleUpdateProfile = (patch: Partial<VoProfilePrefs>) => {
+    const next = saveVoProfile(me?.id, patch)
+    setProfile(next)
+    notify('Profile updated!')
+  }
+
+  const handleChangeStatusMode = (mode: 'Available' | 'Listening' | 'Away') => {
+    const next = saveVoProfile(me?.id, { status_mode: mode })
+    setProfile(next)
+    if (mode === 'Away') {
+      setIsMuted(true)
+      setIsCameraOff(true)
+      localVideoStreamRef.current?.getTracks().forEach((t) => t.stop())
+      setCameraStream(null)
+      setLocalVideoTrack(null)
+      syncPresence(myPos.x, myPos.y, activeZone ?? undefined, 'OFFLINE')
+    } else {
+      syncPresence(myPos.x, myPos.y, activeZone ?? undefined, mode === 'Listening' ? 'BUSY' : 'ONLINE')
+      notify(`Status updated to ${mode}`)
+    }
+  }
+
+  const presenceStatusMap: Record<string, PresenceStatus> = useMemo(
+    () => Object.fromEntries(presences.map((p) => [p.user_id, p.status])),
+    [presences],
+  )
+  const screenPresenterName = isLocalScreenSharing ? myDisplayName : remoteScreenSharer?.name || 'Teammate'
+  const currentRoomMessages = roomMessagesByKey[roomChatKey] ?? []
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: 'calc(100vh - 64px)',
+        minHeight: 520,
+        display: 'flex',
+        flexDirection: 'column',
+        backgroundColor: '#0c0f17',
+        color: '#ffffff',
+        overflow: 'hidden',
+        position: 'relative',
+      }}
+    >
+      {/* 1. TOP COSMOS HEADER (#0e1122) */}
+      <header
+        style={{
+          height: 52,
+          backgroundColor: '#0e1122',
+          borderBottom: '1px solid #1a2038',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 20px',
+          zIndex: 30,
+          flexShrink: 0,
+        }}
+      >
+        {/* Left: Space Dropdown */}
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            onClick={() => setIsSpaceMenuOpen((v) => !v)}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14, color: '#fff', padding: '5px 8px', borderRadius: 8, background: 'none', border: 'none' }}
+          >
+            <div style={{ width: 22, height: 22, borderRadius: '50%', background: 'linear-gradient(135deg, #f43f5e 0%, #38bdf8 100%)' }} />
+            <span>{org?.name || 'Virtual Office'}</span>
+            <ChevronDown size={14} color="#94a3b8" />
+          </button>
+
+          {isSpaceMenuOpen && (
+            <>
+              <div onClick={() => setIsSpaceMenuOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 990 }} />
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 44,
+                  left: 0,
+                  width: 240,
+                  backgroundColor: '#ffffff',
+                  borderRadius: 12,
+                  padding: '6px 0',
+                  boxShadow: '0 12px 32px rgba(0,0,0,0.28)',
+                  zIndex: 995,
+                  color: '#1e293b',
+                }}
+              >
+                <SpaceMenuItem icon={<Settings size={15} />} label="User Preferences" onClick={() => { setIsSpaceMenuOpen(false); setIsUserPrefOpen(true) }} />
+                <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
+                <SpaceMenuItem icon={<UserPlus size={15} />} label="Invite" onClick={() => { setIsSpaceMenuOpen(false); setIsInviteOpen(true) }} />
+                <SpaceMenuItem icon={<DoorOpen size={15} />} label="Rooms Directory" external onClick={() => { setIsSpaceMenuOpen(false); navigate(`${base}/list`) }} />
+                <SpaceMenuItem icon={<Users size={15} />} label="Space Members" external onClick={() => { setIsSpaceMenuOpen(false); navigate(`${base}/members`) }} />
+                <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
+                <SpaceMenuItem
+                  icon={<LayoutGrid size={15} />}
+                  label="Floor Plan"
+                  onClick={() => {
+                    setIsSpaceMenuOpen(false)
+                    setViewMode('space')
+                    setTargetPos({ x: 705, y: 450 })
+                    syncPresence(705, 450)
+                  }}
+                />
+                <SpaceMenuItem icon={<Clock size={15} />} label="Office hours" onClick={() => { setIsSpaceMenuOpen(false); setIsOfficeHoursOpen(true) }} />
+                {isAdminOrOwner && (
+                  <>
+                    <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
+                    <SpaceMenuItem icon={<Wrench size={15} />} label="Space Settings" onClick={() => { setIsSpaceMenuOpen(false); setIsSpaceSettingsOpen(true) }} />
+                    <SpaceMenuItem icon={<BarChart3 size={15} />} label="Analytics & Insights" onClick={() => { setIsSpaceMenuOpen(false); setIsAnalyticsOpen(true) }} />
+                  </>
+                )}
+                <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
+                <SpaceMenuItem icon={<Home size={15} />} label="Dashboard" external onClick={() => { setIsSpaceMenuOpen(false); navigate('/dashboard') }} />
+                <SpaceMenuItem icon={<LogOut size={15} />} label="Exit Space" danger onClick={() => { cleanupMedia(); navigate('/dashboard') }} />
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Center: Space vs Call Mode Switcher */}
+        <div style={{ backgroundColor: '#1c223c', borderRadius: 24, padding: '3px 4px', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            onClick={() => setViewMode('space')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '6px 18px',
+              borderRadius: 20,
+              backgroundColor: viewMode === 'space' ? '#ffffff' : 'transparent',
+              color: viewMode === 'space' ? '#0f172a' : '#94a3b8',
+              border: 'none',
+              cursor: 'pointer',
+              fontWeight: 700,
+              fontSize: 13,
+            }}
+          >
+            <span>🪐</span>
+            <span>Space</span>
+            <span>🎧</span>
+            <span>📢</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode((m) => (m === 'call' ? 'space' : 'call'))}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+              padding: '6px 18px',
+              borderRadius: 20,
+              backgroundColor: isProximityCallActive ? '#064e3b' : viewMode === 'call' ? '#ffffff' : 'transparent',
+              color: isProximityCallActive ? '#34d399' : viewMode === 'call' ? '#0f172a' : '#94a3b8',
+              border: isProximityCallActive ? '1px solid #059669' : 'none',
+              cursor: 'pointer',
+              fontWeight: 700,
+              fontSize: 13,
+            }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: isProximityCallActive ? '#22c55e' : '#94a3b8', boxShadow: isProximityCallActive ? '0 0 8px #22c55e' : 'none' }} />
+            <span>Call</span>
+            {isProximityCallActive && <span style={{ fontSize: 11, fontWeight: 700, color: '#6ee7b7' }}>({nearbyPresences.length + 1})</span>}
+          </button>
+        </div>
+
+        {/* Right: Rooms / Members quick access + Window Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button type="button" onClick={() => navigate(`${base}/list`)} style={topPillBtn}>
+            <DoorOpen size={14} /> Rooms
+          </button>
+          <button type="button" onClick={() => navigate(`${base}/members`)} style={topPillBtn}>
+            <Users size={14} /> Members
+          </button>
+          <button type="button" title="Pop out window" onClick={() => window.open(window.location.href, '_blank')} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex' }}>
+            <ExternalLink size={15} />
+          </button>
+          <button
+            type="button"
+            title="Fullscreen"
+            onClick={() => {
+              if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {})
+              else void document.exitFullscreen().catch(() => {})
+            }}
+            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex' }}
+          >
+            <Maximize2 size={15} />
+          </button>
+        </div>
+      </header>
+
+      {/* 2. BODY: LEFT SIDEBAR + MAIN STAGE */}
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+        <aside
+          style={{
+            width: 244,
+            backgroundColor: '#ffffff',
+            color: '#1e293b',
+            borderRight: '1px solid #e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            overflowY: 'auto',
+            padding: '16px 12px',
+            fontSize: 13,
+            flexShrink: 0,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setIsQuickSearchOpen(true)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 12px',
+              backgroundColor: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              cursor: 'pointer',
+              marginBottom: 16,
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#94a3b8', fontSize: 12 }}>
+              <Search size={14} /> Search
+            </span>
+            <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>⌘ K</span>
+          </button>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
+            <button type="button" onClick={() => setIsAnalyticsOpen(true)} style={sideLinkBtn}>🔔 Activities</button>
+            <button type="button" onClick={() => { setViewMode('call'); setIsCallChatOpen(true) }} style={sideLinkBtn}>💬 Past Meeting Chats</button>
+            <button type="button" onClick={() => navigate(`${base}/list`)} style={sideLinkBtn}>📹 Rooms Directory</button>
+            <button type="button" onClick={() => setIsOfficeHoursOpen(true)} style={sideLinkBtn}>📅 Today&apos;s Calendar</button>
+          </div>
+
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Rooms</div>
+            <button
+              type="button"
+              onClick={() => void handleStartNewCall()}
+              style={{
+                marginTop: 8,
+                padding: '6px 8px',
+                borderRadius: 6,
+                cursor: 'pointer',
+                color: '#2563eb',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                border: 'none',
+                background: 'transparent',
+                width: '100%',
+              }}
+            >
+              <Video size={15} /> Start New Call
+            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
+              {SIDEBAR_ROOMS.map((r) => {
+                const z = OFFICE_ZONES.find((oz) => oz.id === r.id)
+                const isCurrent = activeZone === r.name
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      if (z) {
+                        setViewMode('space')
+                        moveToZone(z)
+                      }
+                    }}
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: 5,
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      fontWeight: isCurrent ? 700 : 500,
+                      color: isCurrent ? '#2563eb' : '#475569',
+                      backgroundColor: isCurrent ? '#eff6ff' : 'transparent',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      border: 'none',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>{r.icon}</span>
+                    <span>{r.name}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Channels</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+              {['# announcements', '# general', '# introductions'].map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => {
+                    setActiveChannelName(ch)
+                    setViewMode('call')
+                    setIsCallChatOpen(true)
+                  }}
+                  style={{
+                    ...sideLinkBtn,
+                    color: activeChannelName === ch ? '#2563eb' : '#475569',
+                    fontWeight: activeChannelName === ch ? 700 : 500,
+                  }}
+                >
+                  {ch}
+                </button>
+              ))}
+            </div>
+          </div>
+        </aside>
+
+        {/* MAIN STAGE */}
+        <div style={{ flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: '#f8fafc' }}>
+          {viewMode === 'space' ? (
+            <div ref={stageRef} style={{ width: '100%', height: '100%', backgroundColor: '#f8fafc', overflow: 'hidden', position: 'relative' }}>
+              <div
+                ref={canvasRef}
+                onClick={handleFloorClick}
+                style={{
+                  width: 1400,
+                  height: 900,
+                  transform: `scale(${zoom})`,
+                  transformOrigin: 'center center',
+                  transition: 'transform 0.15s ease-out',
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  marginLeft: -700,
+                  marginTop: -450,
+                  backgroundImage: 'radial-gradient(#cbd5e1 1.5px, transparent 1.5px)',
+                  backgroundSize: '24px 24px',
+                  backgroundColor: '#ffffff',
+                  cursor: 'crosshair',
+                  borderRadius: 16,
+                  border: '1px solid #e2e8f0',
+                  boxShadow: '0 4px 30px rgba(0,0,0,0.06)',
+                }}
+              >
+                {targetPos && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: targetPos.x - 16,
+                      top: targetPos.y - 16,
+                      width: 32,
+                      height: 32,
+                      borderRadius: '50%',
+                      border: '2px solid #3b82f6',
+                      backgroundColor: 'rgba(59, 130, 246, 0.25)',
+                      pointerEvents: 'none',
+                      zIndex: 10,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <div style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: '#2563eb' }} />
+                  </div>
+                )}
+
+                {OFFICE_ZONES.map((zone) => (
+                  <OfficeZoneItem key={zone.id} zone={zone} isCurrentZone={activeZone === zone.name} onSelect={moveToZone} />
+                ))}
+
+                {presences.map((p) => {
+                  const statusColor = p.status === 'BUSY' ? '#f59e0b' : p.status === 'IN_ROOM' ? '#3b82f6' : p.status === 'OFFLINE' ? '#94a3b8' : '#10b981'
+                  return (
+                    <div
+                      key={p.user_id}
+                      style={{
+                        position: 'absolute',
+                        left: (p.x || 300) - 20,
+                        top: (p.y || 400) - 20,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        zIndex: 15,
+                        transition: 'left 0.4s ease-out, top 0.4s ease-out',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        title={`Message ${p.user_name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedContact({ user_id: p.user_id, name: p.user_name, email: p.user_email, role: p.user_role })
+                          setIsDirectChatOpen(true)
+                        }}
+                        style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', position: 'relative' }}
+                      >
+                        <img
+                          src={getAvatarUrl({ name: p.user_name, email: p.user_email })}
+                          alt={p.user_name}
+                          style={{
+                            width: 40,
+                            height: 40,
+                            borderRadius: '50%',
+                            objectFit: 'cover',
+                            border: `2.5px solid ${statusColor}`,
+                            backgroundColor: '#f1f5f9',
+                            boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            right: 0,
+                            bottom: 0,
+                            width: 10,
+                            height: 10,
+                            borderRadius: '50%',
+                            backgroundColor: statusColor,
+                            border: '2px solid #fff',
+                          }}
+                        />
+                      </button>
+                      <div
+                        style={{
+                          marginTop: 3,
+                          backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                          color: '#fff',
+                          fontSize: 10,
+                          fontWeight: 600,
+                          padding: '1px 7px',
+                          borderRadius: 8,
+                          whiteSpace: 'nowrap',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        {p.user_name}
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {/* Local User Avatar */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: myPos.x - 24,
+                    top: myPos.y - 24,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    zIndex: 25,
+                    pointerEvents: 'none',
+                    transition: 'left 0.05s linear, top 0.05s linear',
+                  }}
+                >
+                  <img
+                    src={getAvatarUrl({ name: myDisplayName, email: me?.email, avatar_seed: profile.avatar_seed, avatar_url: profile.avatar_url })}
+                    alt={myDisplayName}
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: '3px solid #f59e0b',
+                      backgroundColor: '#f1f5f9',
+                      boxShadow: '0 4px 14px rgba(245, 158, 11, 0.6)',
+                      transform: isWalking
+                        ? facingDirection === 'left'
+                          ? 'scaleX(-1) rotate(-6deg)'
+                          : 'rotate(6deg)'
+                        : facingDirection === 'left'
+                          ? 'scaleX(-1)'
+                          : 'none',
+                      transition: 'transform 0.15s ease',
+                    }}
+                  />
+                  <div
+                    style={{
+                      marginTop: 3,
+                      backgroundColor: '#0f172a',
+                      color: '#ffffff',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: 10,
+                      whiteSpace: 'nowrap',
+                      boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
+                    }}
+                  >
+                    {myDisplayName}
+                  </div>
+                </div>
+              </div>
+
+              {/* Zoom & Recenter Vertical Pill */}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  right: 24,
+                  bottom: 24,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 6,
+                  zIndex: 20,
+                  backgroundColor: '#ffffff',
+                  padding: '10px 6px',
+                  borderRadius: 22,
+                  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.12)',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <button
+                  type="button"
+                  title="Recenter Avatar"
+                  onClick={() => {
+                    manualZoomRef.current = false
+                    const el = stageRef.current
+                    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+                      const ideal = Math.min(el.clientWidth / 1400, el.clientHeight / 900) * 0.94
+                      setZoom(Math.max(0.45, Math.min(1.05, +ideal.toFixed(2))))
+                    }
+                    setMyPos({ x: 270, y: 725 })
+                    setTargetPos(null)
+                    setActiveZone('Reception Area')
+                    syncPresence(270, 725, 'Reception Area')
+                  }}
+                  style={zoomIconBtn}
+                >
+                  <Crosshair size={16} />
+                </button>
+                <div style={{ width: 20, height: 1, backgroundColor: '#e2e8f0' }} />
+                <button type="button" title="Zoom In" onClick={() => { manualZoomRef.current = true; setZoom((z) => Math.min(1.6, +(z + 0.08).toFixed(2))) }} style={zoomIconBtn}>
+                  <Plus size={14} />
+                </button>
+                <div style={{ fontSize: 11, fontWeight: 600, color: '#475569' }}>{Math.round(zoom * 100)}%</div>
+                <button type="button" title="Zoom Out" onClick={() => { manualZoomRef.current = true; setZoom((z) => Math.max(0.3, +(z - 0.08).toFixed(2))) }} style={zoomIconBtn}>
+                  <Minus size={14} />
+                </button>
+                <div style={{ width: 20, height: 1, backgroundColor: '#e2e8f0' }} />
+                <button
+                  type="button"
+                  title="Controls Help"
+                  onClick={() => notify('Click any floor spot or desk to walk, use WASD / Arrow keys, or press Cmd/Ctrl+K to jump.')}
+                  style={zoomIconBtn}
+                >
+                  <HelpCircle size={16} />
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* CALL VIEW */
+            <div style={{ width: '100%', height: '100%', backgroundColor: '#ffffff', display: 'flex', position: 'relative', overflow: 'hidden' }}>
+              <div style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px 24px', position: 'relative' }}>
+                <div style={{ display: 'flex', width: '100%', height: '100%', gap: 18, alignItems: 'center', justifyContent: 'center' }}>
+                  <div
+                    style={{
+                      flex: remoteCallParticipants.length > 0 ? 1 : 'none',
+                      width: '100%',
+                      maxWidth: remoteCallParticipants.length > 0 ? 'none' : isCallChatOpen ? 640 : 780,
+                      height: '100%',
+                      maxHeight: 'calc(100vh - 200px)',
+                      borderRadius: 16,
+                      backgroundColor: isCameraOff && !isScreenSharing ? '#ec4899' : '#000000',
+                      overflow: 'hidden',
+                      position: 'relative',
+                      boxShadow: '0 4px 18px rgba(0, 0, 0, 0.08)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {!isCameraOff || isScreenSharing ? (
+                      <CallViewVideoTile track={isScreenSharing ? (activeScreenTrack as VideoTrack | MediaStreamTrack | null) : localVideoTrack} stream={isScreenSharing ? screenStream : cameraStream} isScreenShare={isScreenSharing} />
+                    ) : (
+                      <img src={getAvatarUrl({ name: myDisplayName, avatar_seed: profile.avatar_seed, avatar_url: profile.avatar_url })} alt={myDisplayName} style={{ width: 210, height: 210, borderRadius: '50%', objectFit: 'cover', border: '4px solid #ffffff' }} />
+                    )}
+                    <div style={{ position: 'absolute', bottom: 16, left: 16, backgroundColor: 'rgba(255, 255, 255, 0.92)', padding: '4px 12px', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {isMuted && <MicOff size={13} color="#ef4444" />}
+                      <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{isScreenSharing ? `${myDisplayName} (Screen)` : myDisplayName}</span>
+                    </div>
+                    <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: isLocalAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
+                  </div>
+
+                  {remoteCallParticipants.map((p) => (
+                    <div
+                      key={p.id}
+                      style={{
+                        flex: 1,
+                        height: '100%',
+                        maxHeight: 'calc(100vh - 200px)',
+                        borderRadius: 16,
+                        backgroundColor: p.isAway ? '#06b6d4' : p.isCameraOn ? '#000000' : p.bgColor || '#0ea5e9',
+                        overflow: 'hidden',
+                        position: 'relative',
+                        boxShadow: '0 4px 18px rgba(0, 0, 0, 0.08)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {p.isAway ? (
+                        <EmptyOfficeChairView />
+                      ) : p.isCameraOn && (p.videoTrack || p.videoStream) ? (
+                        <CallViewVideoTile track={p.videoTrack} stream={p.videoStream} />
+                      ) : (
+                        <img src={getAvatarUrl({ name: p.name, avatar_seed: p.avatarSeed })} alt={p.name} style={{ width: 210, height: 210, borderRadius: '50%', objectFit: 'cover', border: '4px solid #ffffff' }} />
+                      )}
+                      <div style={{ position: 'absolute', bottom: 16, left: 16, backgroundColor: 'rgba(255, 255, 255, 0.92)', padding: '4px 12px', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {p.isMuted && <MicOff size={13} color="#ef4444" />}
+                        <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{p.name}</span>
+                      </div>
+                      <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: p.isAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
+                      <CallViewAudioPlayer track={p.audioTrack} />
+                    </div>
+                  ))}
+                </div>
+
+                {floatingRoomToast && (
+                  <div style={{ position: 'absolute', bottom: 24, right: 28, backgroundColor: '#ffffff', borderRadius: 12, padding: '12px 16px', boxShadow: '0 12px 30px rgba(0,0,0,0.16)', border: '1px solid #e2e8f0', minWidth: 260, maxWidth: 360, zIndex: 35 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>{floatingRoomToast.roomName}</span>
+                      <button type="button" onClick={() => setFloatingRoomToast(null)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#94a3b8' }}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 13, color: '#475569' }}>
+                      <strong style={{ color: '#1e293b' }}>{floatingRoomToast.senderName}: </strong>
+                      {floatingRoomToast.text}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {isCallChatOpen && (
+                <RoomChatSidebar
+                  roomName={currentRoomDisplayName}
+                  messages={currentRoomMessages}
+                  sending={isSendingRoomMsg}
+                  onSendMessage={handleSendRoomMessage}
+                  onClose={() => setIsCallChatOpen(false)}
+                  onEnableNotifications={() => void handleEnableNotifications()}
+                  onPreviewImage={setPreviewLightboxUrl}
+                />
+              )}
+            </div>
+          )}
+
+          {isDocPipOpen && (
+            <div style={{ position: 'absolute', top: '38%', left: '50%', transform: 'translate(-50%, -50%)', backgroundColor: '#ffffff', borderRadius: 16, padding: '32px 40px', boxShadow: '0 20px 40px rgba(0,0,0,0.12)', textAlign: 'center', zIndex: 35, border: '1px solid #e2e8f0' }}>
+              <h2 style={{ fontSize: 18, fontWeight: 700, color: '#0f172a', marginBottom: 16 }}>Videos moved to picture-in-picture</h2>
+              <button type="button" onClick={closeDocumentPip} style={{ backgroundColor: '#ffffff', border: '1.5px solid #cbd5e1', borderRadius: 8, padding: '8px 20px', fontSize: 13, fontWeight: 600, color: '#0f172a', cursor: 'pointer' }}>
+                Bring videos back here
+              </button>
+            </div>
+          )}
+
+          {isDocPipOpen &&
+            docPipContainer &&
+            createPortal(
+              <CosmosPipCard
+                userName={myDisplayName}
+                userAvatarSeed={profile.avatar_seed || myDisplayName}
+                isCameraOff={isCameraOff}
+                isMuted={isMuted}
+                isScreenSharing={isScreenSharing}
+                isLocalPresenter={isLocalScreenSharing}
+                presenterName={screenPresenterName}
+                isHandRaised={isHandRaised}
+                cameraStream={cameraStream}
+                screenStream={screenStream}
+                activeScreenTrack={activeScreenTrack}
+                videoTrack={localVideoTrack}
+                audioTrack={localAudioTrack}
+                participants={activeCallParticipants}
+                onToggleMute={() => void toggleMicrophone()}
+                onToggleCamera={() => void toggleCamera()}
+                onToggleScreenShare={() => void toggleScreenShare()}
+                onToggleHand={() => setIsHandRaised((h) => !h)}
+                onExpandToCall={() => {
+                  closeDocumentPip()
+                  setViewMode('call')
+                }}
+                onClose={closeDocumentPip}
+                onPopOutPip={closeDocumentPip}
+                isPoppedOut
+                onLeave={() => {
+                  cleanupMedia()
+                  navigate('/dashboard')
+                }}
+                spaceName={org?.name || 'Virtual Office'}
+              />,
+              docPipContainer,
+            )}
+
+          {viewMode === 'space' && !isDocPipOpen && isPipVisible && !isScreenSharing && shouldRenderCallSection && (
+            <CosmosCallSection participants={activeCallParticipants} onToggleMyMic={() => void toggleMicrophone()} onToggleMyCam={() => void toggleCamera()} />
+          )}
+
+          {viewMode === 'space' && !isDocPipOpen && isPipVisible && isScreenSharing && (
+            <CosmosPipCard
+              userName={myDisplayName}
+              userAvatarSeed={profile.avatar_seed || myDisplayName}
+              isCameraOff={isCameraOff}
+              isMuted={isMuted}
+              isScreenSharing={isScreenSharing}
+              isLocalPresenter={isLocalScreenSharing}
+              presenterName={screenPresenterName}
+              isHandRaised={isHandRaised}
+              cameraStream={cameraStream}
+              screenStream={screenStream}
+              activeScreenTrack={activeScreenTrack}
+              videoTrack={localVideoTrack}
+              audioTrack={localAudioTrack}
+              participants={activeCallParticipants}
+              onToggleMute={() => void toggleMicrophone()}
+              onToggleCamera={() => void toggleCamera()}
+              onToggleScreenShare={() => void toggleScreenShare()}
+              onToggleHand={() => setIsHandRaised((h) => !h)}
+              onExpandToCall={() => setViewMode('call')}
+              onClose={() => setIsPipVisible(false)}
+              onPopOutPip={() => void openDocumentPip()}
+              onLeave={() => {
+                cleanupMedia()
+                navigate('/dashboard')
+              }}
+              spaceName={org?.name || 'Virtual Office'}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* 3. BOTTOM CALL CONTROLS DOCK (#0c0d19) */}
+      <footer
+        style={{
+          height: 64,
+          backgroundColor: '#0c0d19',
+          borderTop: '1px solid #1a2038',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 28px',
+          zIndex: 30,
+          flexShrink: 0,
+        }}
+      >
+        {/* Left: Avatar + Mic + Camera + Share */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 22 }}>
+          <button
+            type="button"
+            onClick={() => setIsProfilePopoverOpen((v) => !v)}
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', cursor: 'pointer', minWidth: 46, background: 'none', border: 'none', padding: 0 }}
+          >
+            <div style={{ position: 'relative', width: 28, height: 28 }}>
+              <img
+                src={getAvatarUrl({ name: myDisplayName, email: me?.email, avatar_seed: profile.avatar_seed, avatar_url: profile.avatar_url })}
+                alt=""
+                style={{ width: 28, height: 28, borderRadius: '50%', backgroundColor: '#f1f5f9', objectFit: 'cover', border: isProfilePopoverOpen ? '2px solid #38bdf8' : '1.5px solid rgba(255,255,255,0.4)' }}
+              />
+              <span
+                style={{
+                  position: 'absolute',
+                  bottom: -1,
+                  right: -1,
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  backgroundColor: profile.status_mode === 'Away' ? '#ef4444' : profile.status_mode === 'Listening' ? '#f59e0b' : '#22c55e',
+                  border: '1.5px solid #0c0d19',
+                }}
+              />
+            </div>
+            <span style={{ fontSize: 11, fontWeight: 600, marginTop: 2, color: '#facc15', maxWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {myDisplayName.split(' ')[0]}
+            </span>
+          </button>
+
+          <button type="button" onClick={() => void toggleMicrophone()} style={{ ...dockItemBtn, color: isMuted ? '#ef4444' : '#f8fafc' }}>
+            {isMuted ? <MicSlashIcon size={20} color="#ef4444" /> : <MicActiveIcon size={20} color="#f8fafc" />}
+            <span style={dockLabel}>{isMuted ? 'Unmute' : 'Mute'}</span>
+          </button>
+
+          <button type="button" onClick={() => void toggleCamera()} style={{ ...dockItemBtn, color: isCameraOff ? '#ef4444' : '#f8fafc' }}>
+            {isCameraOff ? <CamSlashIcon size={20} color="#ef4444" /> : <CamActiveIcon size={20} color="#f8fafc" />}
+            <span style={dockLabel}>Camera</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void toggleScreenShare()}
+            style={{
+              ...dockItemBtn,
+              color: isLocalScreenSharing ? '#38bdf8' : '#f8fafc',
+              backgroundColor: isLocalScreenSharing ? '#1e293b' : 'transparent',
+              border: isLocalScreenSharing ? '1.5px solid #3b82f6' : '1.5px solid transparent',
+              borderRadius: 8,
+              padding: isLocalScreenSharing ? '4px 10px' : '4px 0',
+            }}
+          >
+            <ScreenIcon size={20} color={isLocalScreenSharing ? '#38bdf8' : '#f8fafc'} />
+            <span style={dockLabel}>{isLocalScreenSharing ? 'Stop Share' : 'Share'}</span>
+          </button>
+        </div>
+
+        {/* Center: Invite + Hand + More */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
+          <button type="button" onClick={() => setIsInviteOpen(true)} style={{ ...dockItemBtn, color: '#f8fafc' }}>
+            <UserPlus size={20} />
+            <span style={dockLabel}>Invite</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isHandRaised
+              setIsHandRaised(next)
+              notify(next ? 'Raised your hand ✋' : 'Lowered your hand')
+            }}
+            style={{ ...dockItemBtn, color: isHandRaised ? '#f59e0b' : '#f8fafc' }}
+          >
+            <HandSvgIcon size={20} active={isHandRaised} />
+            <span style={dockLabel}>Hand</span>
+          </button>
+
+          <div style={{ position: 'relative' }}>
+            <button type="button" onClick={() => setIsMoreMenuOpen((v) => !v)} style={{ ...dockItemBtn, color: '#f8fafc' }}>
+              <MoreHorizontal size={20} />
+              <span style={dockLabel}>More</span>
+            </button>
+            {isMoreMenuOpen && (
+              <>
+                <div onClick={() => setIsMoreMenuOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 990 }} />
+                <div style={{ position: 'absolute', bottom: 54, left: '50%', transform: 'translateX(-50%)', width: 220, backgroundColor: '#ffffff', borderRadius: 10, padding: '6px 0', boxShadow: '0 12px 32px rgba(0,0,0,0.28)', zIndex: 995, color: '#1e293b' }}>
+                  <SpaceMenuItem icon={<Video size={14} />} label={isPipVisible ? 'Hide Mini Video Card' : 'Show Mini Video Card'} onClick={() => { setIsPipVisible((v) => !v); setIsMoreMenuOpen(false) }} />
+                  <SpaceMenuItem icon={<Settings size={14} />} label="Audio & Video Settings" onClick={() => { setIsUserPrefOpen(true); setIsMoreMenuOpen(false) }} />
+                  <SpaceMenuItem icon={<HelpCircle size={14} />} label="Keyboard Shortcuts" onClick={() => { notify('WASD / Arrows: Walk · Cmd/Ctrl+K: Quick Jump'); setIsMoreMenuOpen(false) }} />
+                  <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
+                  <SpaceMenuItem icon={<LogOut size={14} />} label="Leave Office Space" danger onClick={() => { cleanupMedia(); navigate('/dashboard') }} />
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Chat + Captions + Apps + Leave */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+          <button
+            type="button"
+            onClick={() => {
+              if (viewMode === 'call') setIsCallChatOpen((v) => !v)
+              else setIsDirectChatOpen(true)
+            }}
+            style={{ ...dockItemBtn, color: (viewMode === 'call' ? isCallChatOpen : isDirectChatOpen) ? '#38bdf8' : '#94a3b8' }}
+          >
+            <MessageSquare size={20} />
+            <span style={dockLabel}>Chat</span>
+          </button>
+
+          <button type="button" onClick={() => notify('Live captions ready')} style={{ ...dockItemBtn, color: '#94a3b8' }}>
+            <FileText size={20} />
+            <span style={dockLabel}>Captions</span>
+          </button>
+
+          <button type="button" onClick={() => navigate(`${base}/list`)} style={{ ...dockItemBtn, color: '#94a3b8' }}>
+            <LayoutGrid size={20} />
+            <span style={dockLabel}>Rooms</span>
+          </button>
+
+          <button type="button" onClick={() => { cleanupMedia(); navigate('/dashboard') }} style={{ ...dockItemBtn, color: '#ef4444' }}>
+            <LogOut size={20} />
+            <span style={{ ...dockLabel, color: '#ef4444', fontWeight: 600 }}>Leave</span>
+          </button>
+        </div>
+      </footer>
+
+      {/* Enable Notifications Floating Card */}
+      {showNotificationBanner && (
+        <div style={{ position: 'fixed', bottom: 80, right: 28, zIndex: 45, backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', boxShadow: '0 12px 30px rgba(0, 0, 0, 0.15)', border: '1px solid #e2e8f0', width: 320, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontSize: 13, color: '#334155', fontWeight: 500, lineHeight: 1.4 }}>
+              Enable notifications to keep on top of messages in Virtual Office.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.setItem('cosmos_notif_banner_dismissed', 'true')
+                setShowNotificationBanner(false)
+              }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleEnableNotifications()}
+            style={{ alignSelf: 'flex-start', backgroundColor: '#1e1e24', color: '#ffffff', border: 'none', borderRadius: 8, padding: '8px 18px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+          >
+            Enable Notifications
+          </button>
+        </div>
+      )}
+
+      {toastText && (
+        <div style={{ position: 'fixed', top: 76, left: '50%', transform: 'translateX(-50%)', zIndex: 1100, backgroundColor: '#0f172a', color: '#ffffff', padding: '8px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: '0 8px 24px rgba(0,0,0,0.28)' }}>
+          {toastText}
+        </div>
+      )}
+
+      {previewLightboxUrl && (
+        <div onClick={() => setPreviewLightboxUrl(null)} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.88)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <button
+            type="button"
+            onClick={() => setPreviewLightboxUrl(null)}
+            style={{ position: 'absolute', top: 24, right: 28, width: 42, height: 42, borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.25)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
+            <X size={20} />
+          </button>
+          <img src={previewLightboxUrl} alt="Preview" style={{ maxWidth: '90vw', maxHeight: '88vh', objectFit: 'contain', borderRadius: 8 }} onClick={(e) => e.stopPropagation()} />
+        </div>
+      )}
+
+      <DirectChatDrawer
+        open={isDirectChatOpen}
+        onClose={() => setIsDirectChatOpen(false)}
+        selectedContact={selectedContact}
+        presenceStatus={presenceStatusMap}
+      />
+
+      <CosmosProfileStatusModal
+        key={`${profile.name ?? ''}-${profile.avatar_seed ?? ''}-${profile.status_mode ?? ''}`}
+        userName={myDisplayName}
+        userEmail={me?.email || ''}
+        profile={profile}
+        onUpdateProfile={handleUpdateProfile}
+        onChangeStatusMode={handleChangeStatusMode}
+        isPopoverOpen={isProfilePopoverOpen}
+        onClosePopover={() => setIsProfilePopoverOpen(false)}
+        onOpenEditProfile={() => setIsEditProfileOpen(true)}
+        isEditProfileOpen={isEditProfileOpen}
+        onCloseEditProfile={() => setIsEditProfileOpen(false)}
+        isCustomStatusOpen={isCustomStatusOpen}
+        onOpenCustomStatus={() => setIsCustomStatusOpen(true)}
+        onCloseCustomStatus={() => setIsCustomStatusOpen(false)}
+        onOpenPreferences={() => setIsUserPrefOpen(true)}
+      />
+
+      <CosmosModals
+        userName={myDisplayName}
+        userEmail={me?.email || ''}
+        userRole={me?.role || 'ADMIN'}
+        orgName={org?.name || 'Virtual Office'}
+        orgSlug={org?.slug || 'office'}
+        basePath={base}
+        contacts={contacts}
+        activeOnlineCount={presences.filter((p) => p.status !== 'OFFLINE').length + 1}
+        isUserPrefOpen={isUserPrefOpen}
+        onCloseUserPref={() => setIsUserPrefOpen(false)}
+        isInviteOpen={isInviteOpen}
+        onCloseInvite={() => setIsInviteOpen(false)}
+        isOfficeHoursOpen={isOfficeHoursOpen}
+        onCloseOfficeHours={() => setIsOfficeHoursOpen(false)}
+        isSpaceSettingsOpen={isSpaceSettingsOpen}
+        onCloseSpaceSettings={() => setIsSpaceSettingsOpen(false)}
+        isAnalyticsOpen={isAnalyticsOpen}
+        onCloseAnalytics={() => setIsAnalyticsOpen(false)}
+        isQuickSearchOpen={isQuickSearchOpen}
+        onCloseQuickSearch={() => setIsQuickSearchOpen(false)}
+        onSelectZone={(z) => {
+          setViewMode('space')
+          moveToZone(z)
+        }}
+        onSelectContact={(c) => {
+          setSelectedContact(c)
+          setIsDirectChatOpen(true)
+        }}
+        onNavigateMembers={() => navigate(`${base}/members`)}
+        onNotify={notify}
+      />
+    </div>
+  )
+}
+
+function SpaceMenuItem({
+  icon,
+  label,
+  external,
+  danger,
+  onClick,
+}: {
+  icon: React.ReactNode
+  label: string
+  external?: boolean
+  danger?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        padding: '8px 14px',
+        fontSize: 13,
+        fontWeight: 500,
+        color: danger ? '#ef4444' : '#1e293b',
+        background: 'none',
+        border: 'none',
+        cursor: 'pointer',
+        textAlign: 'left',
+      }}
+    >
+      <span style={{ color: danger ? '#ef4444' : '#64748b', display: 'flex' }}>{icon}</span>
+      <span style={{ flex: 1 }}>{label}</span>
+      {external && <ExternalLink size={12} color="#94a3b8" />}
+    </button>
+  )
+}
+
+const topPillBtn: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 5,
+  borderRadius: 8,
+  border: '1px solid #262f52',
+  backgroundColor: '#161b33',
+  color: '#cbd5e1',
+  padding: '5px 10px',
+  fontSize: 12,
+  fontWeight: 600,
+  cursor: 'pointer',
+}
+
+const sideLinkBtn: React.CSSProperties = {
+  background: 'none',
+  border: 'none',
+  cursor: 'pointer',
+  color: '#475569',
+  fontWeight: 500,
+  fontSize: 13,
+  textAlign: 'left',
+  padding: '2px 4px',
+}
+
+const zoomIconBtn: React.CSSProperties = {
+  width: 30,
+  height: 30,
+  borderRadius: '50%',
+  border: 'none',
+  background: 'transparent',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+  color: '#334155',
+}
+
+const dockItemBtn: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+  minWidth: 46,
+  background: 'none',
+  border: 'none',
+}
+
+const dockLabel: React.CSSProperties = {
+  fontSize: 11,
+  fontWeight: 500,
+  marginTop: 4,
+  letterSpacing: '0.01em',
+}

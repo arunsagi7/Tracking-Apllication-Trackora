@@ -1,0 +1,98 @@
+# Trackora CI — lint, test and build the backend, frontend and Windows desktop on every push and PR.
+# No deployment happens here (see deploy-staging.yml). Secrets used below are CI-only throwaways.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: trackora
+          POSTGRES_PASSWORD: trackora
+          POSTGRES_DB: trackora_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U trackora"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # CI-only throwaways. Never real secrets. The app refuses weak/placeholder values, so these are
+      # deliberately long and non-placeholder. DATABASE_URL points at the postgres service above.
+      DATABASE_URL: "postgresql+psycopg://trackora:trackora@localhost:5432/trackora_test"
+      SECRET_KEY: "ci-only-app-secret-not-for-production-0123456789"
+      JWT_SECRET_KEY: "ci-only-jwt-signing-secret-0123456789abcdef0123456789"
+      ENVIRONMENT: "testing"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Apply migrations to the throwaway CI database
+        run: alembic upgrade head
+      - name: Check ORM models match migrations (no schema drift)
+        run: alembic check
+      - name: Run tests
+        run: pytest -q
+
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/admin-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/admin-dashboard/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Type-check
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm run test
+      - name: Production build
+        run: npm run build
+
+  desktop:
+    name: Windows desktop (.NET build + test)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop/windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore
+        run: dotnet restore Trackora.Windows.sln
+      - name: Build (whole solution, incl. WPF app)
+        run: dotnet build Trackora.Windows.sln -c Release --no-restore
+      - name: Test
+        run: dotnet test Trackora.Windows.sln -c Release --no-build

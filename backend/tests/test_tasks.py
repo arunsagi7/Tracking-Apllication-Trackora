@@ -87,7 +87,7 @@ def test_rework_loop(client, org):
     worker = make_staff(client, org, "EMPLOYEE", code="W-1")
     tid = create_task(client, org_headers(org), worker["id"]).json()["id"]
     client.post(f"{BASE}/{tid}/start", headers=worker["headers"])
-    client.post(f"{BASE}/{tid}/submit", json={}, headers=worker["headers"])
+    client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=worker["headers"])
 
     rework = client.post(f"{BASE}/{tid}/review/rework",
                          json={"admin_remarks": "fix the totals"}, headers=org_headers(org))
@@ -96,7 +96,7 @@ def test_rework_loop(client, org):
     assert rework.json()["rework_count"] == 1
 
     client.post(f"{BASE}/{tid}/start", headers=worker["headers"])
-    resub = client.post(f"{BASE}/{tid}/submit", json={}, headers=worker["headers"])
+    resub = client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=worker["headers"])
     assert resub.json()["status"] == "RESUBMITTED"
 
     approved = client.post(f"{BASE}/{tid}/review/approve",
@@ -108,7 +108,7 @@ def test_submit_requires_in_progress(client, org):
     worker = make_staff(client, org, "EMPLOYEE", code="W-1")
     tid = create_task(client, org_headers(org), worker["id"]).json()["id"]
     # NOT_STARTED -> submit is a business-rule violation (422)
-    assert client.post(f"{BASE}/{tid}/submit", json={}, headers=worker["headers"]).status_code == 422
+    assert client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=worker["headers"]).status_code == 422
 
 
 def test_cannot_approve_unsubmitted(client, org):
@@ -207,7 +207,7 @@ def test_status_filter(client, org):
     t1 = create_task(client, org_headers(org), w1["id"]).json()["id"]
     create_task(client, org_headers(org), w2["id"])
     client.post(f"{BASE}/{t1}/start", headers=w1["headers"])
-    client.post(f"{BASE}/{t1}/submit", json={}, headers=w1["headers"])
+    client.post(f"{BASE}/{t1}/submit", json={"employee_remarks": "done"}, headers=w1["headers"])
     client.post(f"{BASE}/{t1}/review/approve", json={"quality_of_task": "GOOD"}, headers=org_headers(org))
 
     completed = client.get(f"{BASE}/?status=COMPLETED", headers=org_headers(org)).json()
