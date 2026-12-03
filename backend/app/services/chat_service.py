@@ -11,9 +11,9 @@ from app.repositories.chat_repository import ChatRepository
 from app.schemas.chat import ContactResponse, MessageResponse
 
 
-def _sender_name(first: str | None, last: str | None, email: str) -> str:
-    full = f"{first or ''} {last or ''}".strip()
-    return full or email
+def _sender_name(first: str | None, last: str | None, full_name: str | None, email: str) -> str:
+    emp_name = f"{first or ''} {last or ''}".strip()
+    return emp_name or (full_name or "").strip() or email
 
 
 class ChatService:
@@ -26,10 +26,10 @@ class ChatService:
         self.repo = ChatRepository(db)
 
     def _row_to_response(self, row) -> MessageResponse:
-        msg, first, last, email = row
+        msg, first, last, full_name, email = row
         return MessageResponse(
             id=msg.id, room_id=msg.room_id, sender_user_id=msg.sender_user_id,
-            sender_name=_sender_name(first, last, email), recipient_user_id=msg.recipient_user_id,
+            sender_name=_sender_name(first, last, full_name, email), recipient_user_id=msg.recipient_user_id,
             text=msg.text, is_direct=msg.is_direct, created_at=msg.created_at,
         )
 
@@ -55,7 +55,7 @@ class ChatService:
         for r in rows:
             if r[0].id == msg.id:
                 return self._row_to_response(r)
-        return self._row_to_response((msg, None, None, self.user.email))
+        return self._row_to_response((msg, None, None, self.user.full_name, self.user.email))
 
     def _resolve_contact(self, user_id: uuid.UUID) -> User:
         other = self.db.scalar(
@@ -75,11 +75,16 @@ class ChatService:
             organization_id=self.organization_id, sender_user_id=self.user.id,
             recipient_user_id=user_id, text=text, is_direct=True,
         ))
-        return self._row_to_response((msg, self.user.employee.first_name if self.user.employee else None,
-                                      self.user.employee.last_name if self.user.employee else None, self.user.email))
+        return self._row_to_response((
+            msg,
+            self.user.employee.first_name if self.user.employee else None,
+            self.user.employee.last_name if self.user.employee else None,
+            self.user.full_name,
+            self.user.email,
+        ))
 
     def contacts(self) -> list[ContactResponse]:
         out = []
-        for uid, first, last, email, role in self.repo.contacts(self.organization_id, self.user.id):
-            out.append(ContactResponse(user_id=uid, name=_sender_name(first, last, email), email=email, role=role))
+        for uid, first, last, full_name, email, role in self.repo.contacts(self.organization_id, self.user.id):
+            out.append(ContactResponse(user_id=uid, name=_sender_name(first, last, full_name, email), email=email, role=role))
         return out

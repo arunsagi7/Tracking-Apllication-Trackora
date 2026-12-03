@@ -512,8 +512,8 @@ export default function OfficePage() {
   const leaveOffice = useCallback(() => {
     presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
     cleanupMedia()
-    navigate('/dashboard')
-  }, [cleanupMedia, navigate])
+    navigate(base === '/me/rooms' ? '/me' : '/dashboard')
+  }, [cleanupMedia, navigate, base])
 
   useEffect(() => () => cleanupMedia(), [cleanupMedia])
 
@@ -853,8 +853,68 @@ export default function OfficePage() {
   )
   const roomChatKey = matchedBackendRoom?.id ?? currentRoomDisplayName.toLowerCase().replace(/\s+/g, '-')
 
+  const ensureBackendRoom = useCallback(
+    async (roomName: string): Promise<Room | null> => {
+      const normalized = roomName.trim().toLowerCase()
+      const existing = backendRooms.find((r) => r.name.toLowerCase() === normalized)
+      if (existing) return existing
+      try {
+        const listRes = await roomService.list({ page: 1, page_size: 100 })
+        if (listRes?.items) {
+          setBackendRooms(listRes.items)
+          const fromServer = listRes.items.find((r) => r.name.toLowerCase() === normalized)
+          if (fromServer) return fromServer
+        }
+        const created = await roomService.create({
+          name: roomName,
+          type: 'TEMPORARY',
+          capacity: 50,
+          description: 'Virtual office space',
+        })
+        if (created) {
+          setBackendRooms((prev) => (prev.some((r) => r.id === created.id) ? prev : [...prev, created]))
+          return created
+        }
+      } catch {
+        /* fallback cleanly */
+      }
+      return null
+    },
+    [backendRooms],
+  )
+
+  useEffect(() => {
+    if (!isCallChatOpen || matchedBackendRoom?.id) return
+    let alive = true
+    const targetName = currentRoomDisplayName
+    const normalized = targetName.trim().toLowerCase()
+    roomService
+      .list({ page: 1, page_size: 100 })
+      .then(async (listRes) => {
+        if (!alive) return
+        if (listRes?.items) {
+          setBackendRooms(listRes.items)
+          if (listRes.items.some((r) => r.name.toLowerCase() === normalized)) return
+        }
+        const created = await roomService.create({
+          name: targetName,
+          type: 'TEMPORARY',
+          capacity: 50,
+          description: 'Virtual office space',
+        })
+        if (alive && created) {
+          setBackendRooms((prev) => (prev.some((r) => r.id === created.id) ? prev : [...prev, created]))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [isCallChatOpen, matchedBackendRoom?.id, currentRoomDisplayName])
+
   useEffect(() => {
     if (!matchedBackendRoom?.id) return
+    prevMsgCountRef.current = 0
     let alive = true
     const loadMsgs = () => {
       roomService
@@ -889,6 +949,7 @@ export default function OfficePage() {
   }, [floatingRoomToast])
 
   const handleSendRoomMessage = async (payload: string) => {
+    const optimisticRoomKey = roomChatKey
     const tempMsg: ChatMessage = {
       id: `local-${Date.now()}`,
       room_id: matchedBackendRoom?.id ?? null,
@@ -899,18 +960,23 @@ export default function OfficePage() {
       is_direct: false,
       created_at: new Date().toISOString(),
     }
-    setRoomMessagesByKey((prev) => ({ ...prev, [roomChatKey]: [...(prev[roomChatKey] ?? []), tempMsg] }))
-    if (matchedBackendRoom?.id) {
-      setIsSendingRoomMsg(true)
-      try {
-        const saved = await roomService.sendMessage(matchedBackendRoom.id, payload)
-        setRoomMessagesByKey((prev) => ({
-          ...prev,
-          [roomChatKey]: (prev[roomChatKey] ?? []).map((m) => (m.id === tempMsg.id ? saved : m)),
-        }))
-      } finally {
-        setIsSendingRoomMsg(false)
-      }
+    setRoomMessagesByKey((prev) => ({ ...prev, [optimisticRoomKey]: [...(prev[optimisticRoomKey] ?? []), tempMsg] }))
+    setIsSendingRoomMsg(true)
+    try {
+      const targetRoom = matchedBackendRoom ?? (await ensureBackendRoom(currentRoomDisplayName))
+      if (!targetRoom?.id) return
+      const saved = await roomService.sendMessage(targetRoom.id, payload)
+      setRoomMessagesByKey((prev) => {
+        const current = prev[targetRoom.id] ?? prev[optimisticRoomKey] ?? []
+        const replaced = current.some((m) => m.id === tempMsg.id)
+          ? current.map((m) => (m.id === tempMsg.id ? saved : m))
+          : [...current, saved]
+        return { ...prev, [targetRoom.id]: replaced }
+      })
+    } catch {
+      notify('Could not send message. Please try again.')
+    } finally {
+      setIsSendingRoomMsg(false)
     }
   }
 
@@ -1654,10 +1720,7 @@ export default function OfficePage() {
               onExpandToCall={() => setViewMode('call')}
               onClose={() => setIsPipVisible(false)}
               onPopOutPip={() => void openDocumentPip()}
-              onLeave={() => {
-                cleanupMedia()
-                navigate('/dashboard')
-              }}
+              onLeave={leaveOffice}
               spaceName={org?.name || 'Virtual Office'}
             />
           )}

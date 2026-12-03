@@ -20,9 +20,9 @@ class ChatRepository:
         return message
 
     def _with_sender(self):
-        # Carry the sender's name (employee full name, else email) without an N+1 per row.
+        # Carry the sender's name (employee full name, admin full_name, else email) without an N+1 per row.
         return (
-            select(ChatMessage, Employee.first_name, Employee.last_name, User.email)
+            select(ChatMessage, Employee.first_name, Employee.last_name, User.full_name, User.email)
             .join(User, ChatMessage.sender_user_id == User.id)
             .outerjoin(Employee, User.id == Employee.user_id)
         )
@@ -60,9 +60,9 @@ class ChatRepository:
 
     def contacts(self, organization_id: uuid.UUID, me: uuid.UUID) -> list[Row]:
         stmt = (
-            select(User.id, Employee.first_name, Employee.last_name, User.email, User.role)
+            select(User.id, Employee.first_name, Employee.last_name, User.full_name, User.email, User.role)
             .outerjoin(Employee, User.id == Employee.user_id)
-            .where(User.organization_id == organization_id, User.id != me)
-            .order_by(Employee.first_name, User.email)
+            .where(User.organization_id == organization_id, User.id != me, User.is_active.is_(True))
+            .order_by(Employee.first_name, User.full_name, User.email)
         )
         return list(self.db.execute(stmt).all())

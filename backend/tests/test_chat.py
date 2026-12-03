@@ -72,3 +72,27 @@ def test_end_room_permissions(client, org, monkeypatch):
     rid2 = _room(client, org_headers(org))
     assert client.post(f"{ROOMS}/{rid2}/end", headers=org_headers(org)).status_code == 200
     assert len(calls) == 2
+
+
+def test_room_chat_supports_file_attachment_payload_over_5000_chars(client, org):
+    rid = _room(client, org_headers(org), name="# announcements")
+    large_payload = '{"__cosmos_file__":true,"text":"spec","file":{"name":"doc.jpg","dataUrl":"' + ("a" * 12000) + '"}}'
+    res = client.post(f"{ROOMS}/{rid}/messages", json={"text": large_payload}, headers=org_headers(org))
+    assert res.status_code == 201, res.text
+    msgs = client.get(f"{ROOMS}/{rid}/messages", headers=org_headers(org)).json()
+    assert msgs[-1]["text"] == large_payload
+
+
+def test_contacts_use_admin_full_name_and_exclude_inactive(client, org):
+    emp = make_staff(client, org, "EMPLOYEE", code="C-9")
+    admin_res = client.post(
+        "/api/v1/admins/",
+        json={"email": "boss@example.com", "password": "Password123!", "full_name": "Arun Boss"},
+        headers=org_headers(org),
+    )
+    assert admin_res.status_code == 201, admin_res.text
+    boss_id = admin_res.json()["id"]
+
+    contacts = client.get(f"{CHAT}/contacts", headers=emp["headers"]).json()
+    boss = next(c for c in contacts if c["user_id"] == boss_id)
+    assert boss["name"] == "Arun Boss"

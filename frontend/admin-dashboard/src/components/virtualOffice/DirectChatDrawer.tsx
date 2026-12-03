@@ -22,6 +22,7 @@ export function DirectChatDrawer({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [inputText, setInputText] = useState('')
   const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
   const contactList = contacts ?? []
@@ -75,11 +76,15 @@ export function DirectChatDrawer({
   const handleSend = async () => {
     const text = inputText.trim()
     if (!text || !activeUserId || sending) return
+    setSendError(null)
     setInputText('')
     setSending(true)
     try {
       const msg = await roomService.sendDirect(activeUserId, text)
       setMessages((prev) => [...prev, msg])
+    } catch {
+      setInputText(text)
+      setSendError('Could not send message. Please try again.')
     } finally {
       setSending(false)
     }
@@ -203,11 +208,18 @@ export function DirectChatDrawer({
                   <div ref={endRef} />
                 </div>
 
+                {sendError && (
+                  <div style={{ padding: '6px 16px 0', fontSize: 11, color: '#dc2626' }}>{sendError}</div>
+                )}
+
                 <div style={{ padding: '12px 16px', borderTop: '1px solid #e2e8f0', display: 'flex', gap: 8 }}>
                   <input
                     placeholder={`Message ${activeContact.name.split(' ')[0] || 'teammate'}...`}
                     value={inputText}
-                    onChange={(e) => setInputText(e.target.value)}
+                    onChange={(e) => {
+                      setInputText(e.target.value)
+                      if (sendError) setSendError(null)
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void handleSend()
                     }}

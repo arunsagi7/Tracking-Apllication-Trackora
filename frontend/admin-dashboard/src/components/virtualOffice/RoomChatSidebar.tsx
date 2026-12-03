@@ -404,6 +404,8 @@ export function RoomChatSidebar({
 
             <button
               type="button"
+              title="Send message"
+              aria-label="Send message"
               disabled={(isEditorEmpty && !attachedFile) || sending}
               onClick={() => void handleSend()}
               style={{

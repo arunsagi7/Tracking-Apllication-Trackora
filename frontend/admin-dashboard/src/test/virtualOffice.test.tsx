@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -70,6 +70,7 @@ beforeEach(() => {
     { user_id: 'u-2', name: 'Charu Latha', email: 'charu@trackora.test', role: 'EMPLOYEE' },
   ])
   roomsMock.directMessages.mockResolvedValue([])
+  roomsMock.messages.mockResolvedValue([])
   presenceMock.list.mockResolvedValue([
     {
       user_id: 'u-2',
@@ -225,5 +226,54 @@ describe('Cosmos Virtual Office', () => {
       is_camera_on: false,
       is_muted: true,
     })
+  })
+
+  it('auto-creates channel room when sending message in # announcements', async () => {
+    roomsMock.create.mockImplementation(async (input) => ({
+      id: input.name === '# announcements' ? 'r-ann' : 'r-main',
+      organization_id: 'org-1',
+      name: input.name,
+      type: input.type,
+      capacity: input.capacity,
+      description: input.description ?? '',
+      created_by_user_id: 'u-admin',
+      scheduled_at: null,
+      created_at: '2026-12-02T10:00:00Z',
+      updated_at: '2026-12-02T10:00:00Z',
+    }))
+    roomsMock.sendMessage.mockResolvedValue({
+      id: 'm-1',
+      room_id: 'r-ann',
+      sender_user_id: 'u-admin',
+      sender_name: 'Admin',
+      recipient_user_id: null,
+      text: 'Hello everyone',
+      is_direct: false,
+      created_at: '2026-12-02T12:00:00Z',
+    })
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: '# announcements' }))
+    await waitFor(() =>
+      expect(roomsMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '# announcements', type: 'TEMPORARY' }),
+      ),
+    )
+
+    const textbox = document.querySelector('[contenteditable="true"]') as HTMLElement
+    expect(textbox).toBeTruthy()
+    textbox.innerText = 'Hello everyone'
+    textbox.innerHTML = 'Hello everyone'
+    fireEvent.input(textbox)
+    await userEvent.click(screen.getByTitle('Send message'))
+
+    await waitFor(() =>
+      expect(roomsMock.sendMessage).toHaveBeenCalledWith('r-ann', 'Hello everyone'),
+    )
   })
 })
