@@ -37,11 +37,13 @@ namespace Trackora.Desktop.ViewModels
         private bool _startWithWindows;
 
         public DashboardViewModel(IEmployeeProfileService profiles, ISessionStatusService statusService,
-            IAttendanceService attendance, IStartupRegistration startup, ISessionState session, Uri? policyUri,
+            IAttendanceService attendance, IStartupRegistration startup, ISessionState session,
+            IMyTaskService myTasks, Uri? policyUri,
             Uri? webAppUri, Func<Task> logout)
         {
             _profiles = profiles; _statusService = statusService; _attendance = attendance;
             _startup = startup; _session = session; _policyUri = policyUri; _webAppUri = webAppUri; _logout = logout;
+            Tasks = new MyTasksViewModel(myTasks);
             try { _startWithWindows = _startup.IsEnabled; } catch (Exception) { _startWithWindows = false; }
 
             ClockInCommand = new AsyncCommand(() => RunAsync(AttendanceAction.ClockIn), () => Can(AttendanceAction.ClockIn), OnError);
@@ -68,6 +70,9 @@ namespace Trackora.Desktop.ViewModels
 
         /// <summary>True when a web dashboard URL is configured, so the "Open my dashboard" button is shown.</summary>
         public bool HasWebApp => _webAppUri is not null;
+
+        /// <summary>The signed-in employee's assigned tasks (GET /tasks/mine), shown as a card on the dashboard.</summary>
+        public MyTasksViewModel Tasks { get; }
 
         /// <summary>The tracking indicator and monitoring information screen (set by MainViewModel).</summary>
         public ActivityMonitorViewModel? Monitor { get; set; }
@@ -141,10 +146,15 @@ namespace Trackora.Desktop.ViewModels
         public async Task StartAsync()
         {
             _tick.Start();
+            Tasks.Start();
             await SyncAsync(showErrors: true);
         }
 
-        public void Dispose() => _tick.Stop();
+        public void Dispose()
+        {
+            _tick.Stop();
+            Tasks.Dispose();
+        }
 
         private bool Can(AttendanceAction a) => !_isBusy && ActionGuard.CanExecute(_session.Status, a);
 

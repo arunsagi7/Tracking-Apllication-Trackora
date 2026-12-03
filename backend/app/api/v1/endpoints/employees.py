@@ -8,7 +8,7 @@ from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.enums import EmploymentStatus, UserRole
 from app.schemas.auth import MessageResponse, SetPasswordRequest
 from app.schemas.common import Page
-from app.schemas.employee import EmployeeCreate, EmployeeResponse, EmployeeUpdate
+from app.schemas.employee import EmployeeBulkRequest, EmployeeBulkResponse, EmployeeCreate, EmployeeResponse, EmployeeUpdate
 from app.services.access_policy import MANAGER_EDITABLE_FIELDS, can_view_employee, manager_department_id
 
 router = APIRouter()
@@ -20,6 +20,13 @@ def create_employee(data: EmployeeCreate, _: AdminDep, service: EmployeeServiceD
     """Creates the profile and its login identity. Send `password` (and optionally
     `role` MANAGER/EMPLOYEE) if the person should be able to log in."""
     return service.create(data)
+
+
+@router.post("/bulk", response_model=EmployeeBulkResponse, status_code=status.HTTP_200_OK,
+             summary="Bulk import employees (ADMIN)")
+def bulk_create_employees(data: EmployeeBulkRequest, _: AdminDep, service: EmployeeServiceDep):
+    """Creates up to 200 team members in one request, returning per-row outcomes."""
+    return service.bulk_create(data)
 
 
 @router.get("/", response_model=Page[EmployeeResponse], summary="List employees (ADMIN, MANAGER)")

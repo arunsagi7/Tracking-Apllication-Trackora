@@ -17,6 +17,7 @@ export interface EmployeeUser {
   id: string
   organization_id: string
   email: string
+  full_name?: string | null
   role: UserRole
   is_active: boolean
 }
@@ -26,6 +27,9 @@ export interface EmployeeRecord {
   organization_id: string
   user_id: string
   department_id: string | null
+  reports_to_user_id?: string | null
+  reports_to_name?: string | null
+  reports_to_role?: UserRole | null
   employee_code: string
   first_name: string
   last_name: string | null
@@ -54,6 +58,7 @@ export interface EmployeeCreateInput {
   first_name: string
   last_name?: string | null
   department_id?: string | null
+  reports_to_user_id?: string | null
   designation?: string | null
   phone?: string | null
   date_of_joining?: string | null
@@ -66,9 +71,72 @@ export interface EmployeeCreateInput {
 export type EmployeeUpdateInput = Partial<
   Pick<
     EmployeeRecord,
-    'employee_code' | 'first_name' | 'last_name' | 'department_id' | 'designation' | 'phone' | 'date_of_joining' | 'employment_status'
+    | 'employee_code'
+    | 'first_name'
+    | 'last_name'
+    | 'department_id'
+    | 'reports_to_user_id'
+    | 'designation'
+    | 'phone'
+    | 'date_of_joining'
+    | 'employment_status'
   >
->
+> & {
+  role?: 'EMPLOYEE' | 'MANAGER'
+}
+
+export interface AdminMember {
+  id: string
+  organization_id: string
+  full_name: string | null
+  email: string
+  role: UserRole
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminCreateInput {
+  full_name: string
+  email: string
+  password: string
+  is_active: boolean
+}
+
+export interface AdminUpdateInput {
+  full_name?: string
+  email?: string
+  is_active?: boolean
+}
+
+export interface EmployeeBulkItemInput {
+  email: string
+  employee_code: string
+  first_name: string
+  last_name?: string | null
+  department_id?: string | null
+  department_name?: string | null
+  reports_to_user_id?: string | null
+  designation?: string | null
+  employment_status?: EmploymentStatus
+  role?: 'EMPLOYEE' | 'MANAGER'
+  password?: string
+}
+
+export interface EmployeeBulkRowResult {
+  index: number
+  employee_code: string
+  email: string
+  status: 'created' | 'failed'
+  employee_id: string | null
+  error: string | null
+}
+
+export interface EmployeeBulkResponse {
+  created_count: number
+  failed_count: number
+  results: EmployeeBulkRowResult[]
+}
 
 export interface EmployeeListParams {
   page: number

@@ -1,11 +1,12 @@
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus
+from app.models.user import User
 from app.repositories.pagination import count_rows
 
 
@@ -15,7 +16,11 @@ def _like_pattern(term: str) -> str:
     return f"%{escaped}%"
 
 
-_EAGER = (selectinload(Employee.user), selectinload(Employee.department))
+_EAGER = (
+    selectinload(Employee.user),
+    selectinload(Employee.department),
+    selectinload(Employee.reports_to_user).selectinload(User.employee),
+)
 
 
 class EmployeeRepository:
@@ -77,4 +82,15 @@ class EmployeeRepository:
 
     def delete(self, employee: Employee) -> None:
         self.db.delete(employee)
+        self.db.flush()
+
+    def clear_reports_to(self, organization_id: uuid.UUID, manager_user_id: uuid.UUID) -> None:
+        self.db.execute(
+            update(Employee)
+            .where(
+                Employee.organization_id == organization_id,
+                Employee.reports_to_user_id == manager_user_id,
+            )
+            .values(reports_to_user_id=None)
+        )
         self.db.flush()

@@ -6,13 +6,20 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password
+from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.user import User
 from app.repositories.department_repository import DepartmentRepository
 from app.repositories.employee_repository import EmployeeRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.employee import EmployeeCreate, EmployeeUpdate
+from app.schemas.employee import (
+    EmployeeBulkRequest,
+    EmployeeBulkResponse,
+    EmployeeBulkRowResult,
+    EmployeeCreate,
+    EmployeeUpdate,
+)
 
 
 class EmployeeService:
@@ -34,10 +41,28 @@ class EmployeeService:
         if self.employees.get_by_code(self.organization_id, employee_code):
             raise ConflictError(f"Employee code '{employee_code}' already exists in this organization")
 
-    # -- operations --------------------------------------------------------------
-    def create(self, data: EmployeeCreate) -> Employee:
+    def _ensure_reports_to(
+        self,
+        reports_to_user_id: uuid.UUID | None,
+        target_role: UserRole,
+        target_user_id: uuid.UUID | None = None,
+    ) -> None:
+        if reports_to_user_id is None:
+            return
+        if target_user_id is not None and reports_to_user_id == target_user_id:
+            raise BusinessRuleError("An employee cannot report to themselves")
+        reporter = self.users.get_in_org(self.organization_id, reports_to_user_id)
+        if reporter is None:
+            raise BusinessRuleError("reports_to_user_id does not exist in this organization")
+        if reporter.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPER_ADMIN):
+            raise BusinessRuleError("Reporting manager must be an ADMIN or MANAGER")
+        if target_role == UserRole.MANAGER and reporter.role == UserRole.MANAGER:
+            raise BusinessRuleError("Team leads / managers must report to an ADMIN")
+
+    def _create_in_session(self, data: EmployeeCreate) -> Employee:
         self._ensure_department(data.department_id)
         self._ensure_code_free(data.employee_code)
+        self._ensure_reports_to(data.reports_to_user_id, data.role)
         if self.users.get_by_email(self.organization_id, data.email):
             raise ConflictError(f"A user with email '{data.email}' already exists in this organization")
 
@@ -48,16 +73,98 @@ class EmployeeService:
             role=data.role,  # schema allows only EMPLOYEE or MANAGER
         )
         fields = data.model_dump(exclude={"email", "role", "password"})
+        self.users.add(user)
+        return self.employees.add(
+            Employee(organization_id=self.organization_id, user_id=user.id, **fields)
+        )
+
+    # -- operations --------------------------------------------------------------
+    def create(self, data: EmployeeCreate) -> Employee:
         try:
-            self.users.add(user)
-            employee = self.employees.add(
-                Employee(organization_id=self.organization_id, user_id=user.id, **fields)
-            )
+            employee = self._create_in_session(data)
             self.db.commit()
         except IntegrityError as exc:  # lost a race against another request
             self.db.rollback()
             raise ConflictError("Employee code or email already exists in this organization") from exc
         return self.get(employee.id)
+
+    def bulk_create(self, data: EmployeeBulkRequest) -> EmployeeBulkResponse:
+        results: list[EmployeeBulkRowResult] = []
+        created_count = 0
+        failed_count = 0
+
+        for idx, item in enumerate(data.employees):
+            try:
+                with self.db.begin_nested():
+                    dept_id = item.department_id
+                    if dept_id is None and item.department_name and item.department_name.strip():
+                        clean_dept = item.department_name.strip()
+                        existing_dept = self.departments.get_by_name(self.organization_id, clean_dept)
+                        if existing_dept is not None:
+                            dept_id = existing_dept.id
+                        elif data.create_missing_departments:
+                            new_dept = self.departments.add(
+                                Department(organization_id=self.organization_id, name=clean_dept, description=None)
+                            )
+                            dept_id = new_dept.id
+                        else:
+                            raise BusinessRuleError(f"Department '{clean_dept}' does not exist")
+
+                    create_payload = EmployeeCreate(
+                        email=item.email,
+                        employee_code=item.employee_code,
+                        first_name=item.first_name,
+                        last_name=item.last_name,
+                        department_id=dept_id,
+                        reports_to_user_id=item.reports_to_user_id,
+                        designation=item.designation,
+                        phone=item.phone,
+                        date_of_joining=item.date_of_joining,
+                        employment_status=item.employment_status,
+                        role=item.role,
+                        password=item.password,
+                    )
+                    emp = self._create_in_session(create_payload)
+                created_count += 1
+                results.append(
+                    EmployeeBulkRowResult(
+                        index=idx,
+                        employee_code=item.employee_code,
+                        email=item.email,
+                        status="created",
+                        employee_id=emp.id,
+                    )
+                )
+            except (ConflictError, BusinessRuleError) as exc:
+                failed_count += 1
+                results.append(
+                    EmployeeBulkRowResult(
+                        index=idx,
+                        employee_code=item.employee_code,
+                        email=item.email,
+                        status="failed",
+                        error=str(exc),
+                    )
+                )
+            except IntegrityError:
+                failed_count += 1
+                results.append(
+                    EmployeeBulkRowResult(
+                        index=idx,
+                        employee_code=item.employee_code,
+                        email=item.email,
+                        status="failed",
+                        error="Employee code or email already exists in this organization",
+                    )
+                )
+
+        if created_count > 0:
+            self.db.commit()
+        return EmployeeBulkResponse(
+            created_count=created_count,
+            failed_count=failed_count,
+            results=results,
+        )
 
     def get(self, employee_id: uuid.UUID) -> Employee:
         employee = self.employees.get(self.organization_id, employee_id)
@@ -78,11 +185,27 @@ class EmployeeService:
     def update(self, employee_id: uuid.UUID, data: EmployeeUpdate) -> Employee:
         employee = self.get(employee_id)
         changes = data.model_dump(exclude_unset=True)
+        new_role = changes.pop("role", None)
+        effective_role = new_role if new_role is not None else employee.user.role
+
         if "department_id" in changes:
             self._ensure_department(changes["department_id"])
+
         new_code = changes.get("employee_code")
         if new_code and new_code != employee.employee_code:
             self._ensure_code_free(new_code)
+
+        if "reports_to_user_id" in changes or new_role is not None:
+            effective_reporter = (
+                changes["reports_to_user_id"]
+                if "reports_to_user_id" in changes
+                else employee.reports_to_user_id
+            )
+            self._ensure_reports_to(effective_reporter, effective_role, employee.user_id)
+
+        if new_role is not None:
+            employee.user.role = new_role
+
         for field, value in changes.items():
             setattr(employee, field, value)
         try:
@@ -90,7 +213,7 @@ class EmployeeService:
         except IntegrityError as exc:
             self.db.rollback()
             raise ConflictError("Employee code already exists in this organization") from exc
-        self.db.expire(employee)  # reload relationships (department may have changed)
+        self.db.expire(employee)  # reload relationships (department / reporter may have changed)
         return self.get(employee_id)
 
     def delete(self, employee_id: uuid.UUID) -> None:
@@ -98,6 +221,7 @@ class EmployeeService:
         employee = self.get(employee_id)
         user = employee.user
         try:
+            self.employees.clear_reports_to(self.organization_id, user.id)
             self.employees.delete(employee)
             if user.role in (UserRole.EMPLOYEE, UserRole.MANAGER):
                 self.users.delete(user)

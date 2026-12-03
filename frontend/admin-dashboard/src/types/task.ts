@@ -207,10 +207,27 @@ export interface AdminReport {
     overdue: number
     total_hours: number
     avg_rating: number | null
+    monthly_assigned_hours?: number
+    monthly_working_hours?: number
+    monthly_working_days?: number
+    monthly_capacity_percentage?: number
+    month_name?: string
   }
   by_status: ReportStatusCount[]
   by_employee: ReportEmployeeStat[]
   by_department: ReportDepartmentStat[]
+}
+
+export interface TimelinePoint {
+  date: string
+  work_seconds: number
+  break_seconds: number
+}
+
+export interface AllocationPoint {
+  date: string
+  assigned_hours: number
+  capacity_hours: number
 }
 
 export interface MyReport {

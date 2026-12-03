@@ -39,6 +39,9 @@ const MyLeavePage = lazy(() => import('@/pages/Employee/MyLeavePage'))
 const LeavePage = lazy(() => import('@/pages/Leave/LeavePage'))
 const MyTasksPage = lazy(() => import('@/pages/Employee/MyTasksPage'))
 const TasksPage = lazy(() => import('@/pages/Tasks/TasksPage'))
+const TasksDashboardPage = lazy(() => import('@/pages/TaskManagement/TasksDashboardPage'))
+const TasksDepartmentsPage = lazy(() => import('@/pages/TaskManagement/TasksDepartmentsPage'))
+const TasksTeamAccessPage = lazy(() => import('@/pages/TaskManagement/TasksTeamAccessPage'))
 const ProjectsPage = lazy(() => import('@/pages/TaskManagement/ProjectsPage'))
 const ProjectBoardPage = lazy(() => import('@/pages/TaskManagement/ProjectBoardPage'))
 const CorrectionsPage = lazy(() => import('@/pages/Corrections/CorrectionsPage'))
@@ -98,7 +101,10 @@ export default function App() {
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/leave" element={<LeavePage />} />
           <Route path="/tasks" element={<TaskManagementLayout />}>
-            <Route index element={<TasksPage />} />
+            <Route index element={<TasksDashboardPage />} />
+            <Route path="departments" element={<TasksDepartmentsPage />} />
+            <Route path="team-access" element={<TasksTeamAccessPage />} />
+            <Route path="list" element={<TasksPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/board" element={<ProjectBoardPage />} />
           </Route>

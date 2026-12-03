@@ -54,6 +54,18 @@ beforeEach(() => {
     status: 'authenticated',
   })
   roomsMock.list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, pages: 1 })
+  roomsMock.create.mockResolvedValue({
+    id: 'r-main',
+    organization_id: 'org-1',
+    name: 'Main Office',
+    type: 'TEMPORARY',
+    capacity: 50,
+    description: 'Virtual office shared space',
+    created_by_user_id: 'u-admin',
+    scheduled_at: null,
+    created_at: '2026-12-02T10:00:00Z',
+    updated_at: '2026-12-02T10:00:00Z',
+  })
   roomsMock.contacts.mockResolvedValue([
     { user_id: 'u-2', name: 'Charu Latha', email: 'charu@trackora.test', role: 'EMPLOYEE' },
   ])
@@ -158,5 +170,60 @@ describe('Cosmos Virtual Office', () => {
     )
     expect(await screen.findByText('Charu Latha')).toBeInTheDocument()
     expect(screen.getByText('Cabin 1')).toBeInTheDocument()
+  })
+
+  it('auto-creates Main Office room when empty, hides OFFLINE avatars on floor, and marks OFFLINE on Leave', async () => {
+    presenceMock.list.mockResolvedValue([
+      {
+        user_id: 'u-2',
+        user_name: 'Charu Latha',
+        user_email: 'charu@trackora.test',
+        user_role: 'EMPLOYEE',
+        status: 'ONLINE',
+        current_desk: 'Cabin 1',
+        x: 270,
+        y: 440,
+        is_camera_on: false,
+        is_muted: true,
+        updated_at: '2026-12-02T12:00:00Z',
+      },
+      {
+        user_id: 'u-3',
+        user_name: 'Offline User',
+        user_email: 'offline@trackora.test',
+        user_role: 'EMPLOYEE',
+        status: 'OFFLINE',
+        current_desk: 'Reception Area',
+        x: 320,
+        y: 720,
+        is_camera_on: false,
+        is_muted: true,
+        updated_at: '2026-12-02T12:00:00Z',
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Charu Latha')).toBeInTheDocument()
+    expect(screen.queryByText('Offline User')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(roomsMock.create).toHaveBeenCalledWith({
+        name: 'Main Office',
+        type: 'TEMPORARY',
+        capacity: 50,
+        description: 'Virtual office shared space',
+      }),
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Leave' }))
+    expect(presenceMock.update).toHaveBeenCalledWith({
+      status: 'OFFLINE',
+      is_camera_on: false,
+      is_muted: true,
+    })
   })
 })

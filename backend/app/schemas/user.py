@@ -11,6 +11,7 @@ class UserResponse(ORMModel):
     id: uuid.UUID
     organization_id: uuid.UUID
     email: str
+    full_name: str | None = None
     role: UserRole
     is_active: bool
     created_at: datetime

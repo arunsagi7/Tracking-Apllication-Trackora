@@ -17,6 +17,7 @@ namespace Trackora.Desktop.ViewModels
         private readonly IEmployeeProfileService _profiles;
         private readonly ISessionStatusService _status;
         private readonly IAttendanceService _attendance;
+        private readonly IMyTaskService _myTasks;
         private readonly IStartupRegistration _startup;
         private readonly ISessionState _session;
         private readonly ApiOptions _options;
@@ -27,7 +28,7 @@ namespace Trackora.Desktop.ViewModels
         private DashboardViewModel? _dashboard;
 
         public MainViewModel(IAuthService auth, IEmployeeProfileService profiles, ISessionStatusService status,
-            IAttendanceService attendance, IStartupRegistration startup, ISessionState session,
+            IAttendanceService attendance, IMyTaskService myTasks, IStartupRegistration startup, ISessionState session,
             ISessionEvents events, ApiOptions options, ActivityMonitorViewModel monitor, ScreenShareViewModel share)
         {
             _share = share;
@@ -36,6 +37,7 @@ namespace Trackora.Desktop.ViewModels
             _monitor = monitor;
             _monitor.StateChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
             _auth = auth; _profiles = profiles; _status = status; _attendance = attendance;
+            _myTasks = myTasks;
             _startup = startup; _session = session; _options = options;
             _ui = Dispatcher.CurrentDispatcher;
             events.SessionExpired += (_, _) => _ui.BeginInvoke(new Action(() =>
@@ -78,7 +80,7 @@ namespace Trackora.Desktop.ViewModels
         private async Task ShowDashboardAsync()
         {
             _dashboard?.Dispose();
-            _dashboard = new DashboardViewModel(_profiles, _status, _attendance, _startup, _session,
+            _dashboard = new DashboardViewModel(_profiles, _status, _attendance, _startup, _session, _myTasks,
                 _options.MonitoringPolicyUri, _options.WebAppUri, LogoutAsync);
             _dashboard.StatusChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
             _dashboard.Monitor = _monitor;

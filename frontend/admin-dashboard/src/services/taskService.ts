@@ -1,6 +1,7 @@
 import { apiClient } from '@/services/apiClient'
 import type {
   ActiveSession,
+  AllocationPoint,
   Correction,
   CorrectionCreateInput,
   CorrectionDecisionInput,
@@ -24,6 +25,7 @@ import type {
   TaskOverview,
   ProjectSummary,
   TaskBucket,
+  TimelinePoint,
   TimerSession,
 } from '@/types/task'
 
@@ -119,6 +121,12 @@ export const taskService = {
   },
   reportMine(): Promise<MyReport> {
     return apiClient.get<MyReport>('/tasks/reports/mine').then((r) => r.data)
+  },
+  dailyTimeline(params?: { employee_id?: string; days?: number }): Promise<TimelinePoint[]> {
+    return apiClient.get<TimelinePoint[]>('/tasks/reports/daily-timeline', { params: clean(params ?? {}) }).then((r) => r.data)
+  },
+  assignedHours(params?: { employee_id?: string; days?: number }): Promise<AllocationPoint[]> {
+    return apiClient.get<AllocationPoint[]>('/tasks/reports/assigned-hours', { params: clean(params ?? {}) }).then((r) => r.data)
   },
   overview(): Promise<TaskOverview> {
     return apiClient.get<TaskOverview>('/tasks/overview').then((r) => r.data)

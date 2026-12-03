@@ -8,6 +8,8 @@ export function AdminLayout() {
   const isFullBleed =
     pathname === '/dashboard' ||
     pathname === '/' ||
+    pathname === '/tasks' ||
+    pathname.startsWith('/tasks/') ||
     pathname === '/rooms' ||
     pathname === '/rooms/' ||
     pathname.startsWith('/rooms/meet/')

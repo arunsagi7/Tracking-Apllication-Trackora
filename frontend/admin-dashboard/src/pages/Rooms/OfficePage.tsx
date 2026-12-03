@@ -31,7 +31,7 @@ import { CosmosPipCard } from '@/components/virtualOffice/CosmosPipCard'
 import { CosmosProfileStatusModal } from '@/components/virtualOffice/CosmosProfileStatusModal'
 import { DirectChatDrawer } from '@/components/virtualOffice/DirectChatDrawer'
 import { OfficeZoneItem } from '@/components/virtualOffice/OfficeFloorZones'
-import { OFFICE_ZONES, SIDEBAR_ROOMS, type OfficeZone } from '@/components/virtualOffice/officeZonesData'
+import { FLOOR_HEIGHT, FLOOR_WIDTH, OFFICE_ZONES, SIDEBAR_ROOMS, type OfficeZone } from '@/components/virtualOffice/officeZonesData'
 import { RoomChatSidebar } from '@/components/virtualOffice/RoomChatSidebar'
 import { createVirtualCameraStream } from '@/components/virtualOffice/VirtualCamera'
 import { useOfficeBase } from '@/hooks/useOfficeBase'
@@ -254,7 +254,7 @@ export default function OfficePage() {
       const w = el.clientWidth
       const h = el.clientHeight
       if (w <= 0 || h <= 0) return
-      const ideal = Math.min(w / 1400, h / 900) * 0.94
+      const ideal = Math.min((w - 92) / FLOOR_WIDTH, (h - 24) / FLOOR_HEIGHT)
       setZoom(Math.max(0.45, Math.min(1.05, +ideal.toFixed(2))))
     }
     updateFit()
@@ -346,7 +346,24 @@ export default function OfficePage() {
     roomService
       .list({ page: 1, page_size: 100 })
       .then((res) => {
-        if (alive) setBackendRooms(res.items)
+        if (!alive) return
+        if (res.items.length > 0) {
+          setBackendRooms(res.items)
+          return
+        }
+        roomService
+          .create({
+            name: 'Main Office',
+            type: 'TEMPORARY',
+            capacity: 50,
+            description: 'Virtual office shared space',
+          })
+          .then((created) => {
+            if (alive && created) setBackendRooms([created])
+          })
+          .catch(() => {
+            if (alive) setBackendRooms([])
+          })
       })
       .catch(() => {})
     roomService
@@ -375,9 +392,18 @@ export default function OfficePage() {
     }
     load()
     const iv = window.setInterval(load, 1500)
+    const heartbeatIv = window.setInterval(() => {
+      presenceService.update({}).catch(() => {})
+    }, 20000)
+    const handlePageHide = () => {
+      presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
+    }
+    window.addEventListener('pagehide', handlePageHide)
     return () => {
       alive = false
       window.clearInterval(iv)
+      window.clearInterval(heartbeatIv)
+      window.removeEventListener('pagehide', handlePageHide)
     }
     // Initial mount presence seed + poll
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -482,6 +508,12 @@ export default function OfficePage() {
     setIsScreenSharing(false)
     setIsLocalScreenSharing(false)
   }, [closeDocumentPip])
+
+  const leaveOffice = useCallback(() => {
+    presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
+    cleanupMedia()
+    navigate('/dashboard')
+  }, [cleanupMedia, navigate])
 
   useEffect(() => () => cleanupMedia(), [cleanupMedia])
 
@@ -699,8 +731,8 @@ export default function OfficePage() {
           nx += step
           setFacingDirection('right')
         }
-        nx = Math.max(60, Math.min(1340, nx))
-        ny = Math.max(60, Math.min(840, ny))
+        nx = Math.max(50, Math.min(FLOOR_WIDTH - 50, nx))
+        ny = Math.max(50, Math.min(FLOOR_HEIGHT - 50, ny))
         const hitZone = OFFICE_ZONES.find((z) => nx >= z.x - 15 && nx <= z.x + z.width + 15 && ny >= z.y - 15 && ny <= z.y + z.height + 15)
         setActiveZone(hitZone?.name ?? null)
         syncPresence(nx, ny, hitZone?.name)
@@ -728,13 +760,13 @@ export default function OfficePage() {
   const handleFloorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!canvasRef.current) return
     const rect = canvasRef.current.getBoundingClientRect()
-    const scaleX = rect.width / 1400
-    const scaleY = rect.height / 900
+    const scaleX = rect.width / FLOOR_WIDTH
+    const scaleY = rect.height / FLOOR_HEIGHT
     const cx = (e.clientX - rect.left) / scaleX
     const cy = (e.clientY - rect.top) / scaleY
-    if (cx < 0 || cx > 1400 || cy < 0 || cy > 900) return
-    const tx = Math.max(40, Math.min(1360, Math.round(cx)))
-    const ty = Math.max(40, Math.min(860, Math.round(cy)))
+    if (cx < 0 || cx > FLOOR_WIDTH || cy < 0 || cy > FLOOR_HEIGHT) return
+    const tx = Math.max(40, Math.min(FLOOR_WIDTH - 40, Math.round(cx)))
+    const ty = Math.max(40, Math.min(FLOOR_HEIGHT - 40, Math.round(cy)))
     setFacingDirection(tx < myPos.x ? 'left' : 'right')
     setIsWalking(true)
     setTargetPos({ x: tx, y: ty })
@@ -743,14 +775,19 @@ export default function OfficePage() {
     syncPresence(tx, ty, hitZone?.name)
   }
 
+  const activeFloorPresences = useMemo(
+    () => presences.filter((p) => p.status !== 'OFFLINE'),
+    [presences],
+  )
+
   // Proximity detection
   const nearbyPresences = useMemo(() => {
-    return presences.filter((p) => {
+    return activeFloorPresences.filter((p) => {
       const dist = Math.hypot((p.x || 0) - myPos.x, (p.y || 0) - myPos.y)
       const sameZone = Boolean(activeZone && p.current_desk && activeZone === p.current_desk)
       return dist <= 50 || sameZone
     })
-  }, [presences, myPos.x, myPos.y, activeZone])
+  }, [activeFloorPresences, myPos.x, myPos.y, activeZone])
 
   const isProximityCallActive = nearbyPresences.length > 0
   const isLocalAway = profile.status_mode === 'Away'
@@ -915,18 +952,18 @@ export default function OfficePage() {
         minHeight: 520,
         display: 'flex',
         flexDirection: 'column',
-        backgroundColor: '#0c0f17',
-        color: '#ffffff',
+        backgroundColor: '#f8fafc',
+        color: '#0f172a',
         overflow: 'hidden',
         position: 'relative',
       }}
     >
-      {/* 1. TOP COSMOS HEADER (#0e1122) */}
+      {/* 1. TOP OFFICE CONTROL HEADER (Trackora-integrated light surface) */}
       <header
         style={{
           height: 52,
-          backgroundColor: '#0e1122',
-          borderBottom: '1px solid #1a2038',
+          backgroundColor: '#ffffff',
+          borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -940,11 +977,11 @@ export default function OfficePage() {
           <button
             type="button"
             onClick={() => setIsSpaceMenuOpen((v) => !v)}
-            style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14, color: '#fff', padding: '5px 8px', borderRadius: 8, background: 'none', border: 'none' }}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 700, fontSize: 14, color: '#0f172a', padding: '5px 8px', borderRadius: 8, background: 'none', border: 'none' }}
           >
-            <div style={{ width: 22, height: 22, borderRadius: '50%', background: 'linear-gradient(135deg, #f43f5e 0%, #38bdf8 100%)' }} />
+            <div style={{ width: 22, height: 22, borderRadius: '50%', background: 'linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)' }} />
             <span>{org?.name || 'Virtual Office'}</span>
-            <ChevronDown size={14} color="#94a3b8" />
+            <ChevronDown size={14} color="#64748b" />
           </button>
 
           {isSpaceMenuOpen && (
@@ -990,14 +1027,14 @@ export default function OfficePage() {
                 )}
                 <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
                 <SpaceMenuItem icon={<Home size={15} />} label="Dashboard" external onClick={() => { setIsSpaceMenuOpen(false); navigate('/dashboard') }} />
-                <SpaceMenuItem icon={<LogOut size={15} />} label="Exit Space" danger onClick={() => { cleanupMedia(); navigate('/dashboard') }} />
+                <SpaceMenuItem icon={<LogOut size={15} />} label="Exit Space" danger onClick={leaveOffice} />
               </div>
             </>
           )}
         </div>
 
         {/* Center: Space vs Call Mode Switcher */}
-        <div style={{ backgroundColor: '#1c223c', borderRadius: 24, padding: '3px 4px', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ backgroundColor: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 24, padding: '3px 4px', display: 'flex', alignItems: 'center', gap: 4 }}>
           <button
             type="button"
             onClick={() => setViewMode('space')}
@@ -1005,10 +1042,11 @@ export default function OfficePage() {
               display: 'flex',
               alignItems: 'center',
               gap: 8,
-              padding: '6px 18px',
+              padding: '5px 16px',
               borderRadius: 20,
               backgroundColor: viewMode === 'space' ? '#ffffff' : 'transparent',
-              color: viewMode === 'space' ? '#0f172a' : '#94a3b8',
+              color: viewMode === 'space' ? '#0f172a' : '#64748b',
+              boxShadow: viewMode === 'space' ? '0 1px 4px rgba(15, 23, 42, 0.1)' : 'none',
               border: 'none',
               cursor: 'pointer',
               fontWeight: 700,
@@ -1027,31 +1065,32 @@ export default function OfficePage() {
               display: 'flex',
               alignItems: 'center',
               gap: 7,
-              padding: '6px 18px',
+              padding: '5px 16px',
               borderRadius: 20,
-              backgroundColor: isProximityCallActive ? '#064e3b' : viewMode === 'call' ? '#ffffff' : 'transparent',
-              color: isProximityCallActive ? '#34d399' : viewMode === 'call' ? '#0f172a' : '#94a3b8',
-              border: isProximityCallActive ? '1px solid #059669' : 'none',
+              backgroundColor: isProximityCallActive ? '#ecfdf5' : viewMode === 'call' ? '#ffffff' : 'transparent',
+              color: isProximityCallActive ? '#059669' : viewMode === 'call' ? '#0f172a' : '#64748b',
+              boxShadow: viewMode === 'call' && !isProximityCallActive ? '0 1px 4px rgba(15, 23, 42, 0.1)' : 'none',
+              border: isProximityCallActive ? '1px solid #a7f3d0' : 'none',
               cursor: 'pointer',
               fontWeight: 700,
               fontSize: 13,
             }}
           >
-            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: isProximityCallActive ? '#22c55e' : '#94a3b8', boxShadow: isProximityCallActive ? '0 0 8px #22c55e' : 'none' }} />
+            <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: isProximityCallActive ? '#10b981' : '#94a3b8', boxShadow: isProximityCallActive ? '0 0 8px #10b981' : 'none' }} />
             <span>Call</span>
-            {isProximityCallActive && <span style={{ fontSize: 11, fontWeight: 700, color: '#6ee7b7' }}>({nearbyPresences.length + 1})</span>}
+            {isProximityCallActive && <span style={{ fontSize: 11, fontWeight: 700, color: '#059669' }}>({nearbyPresences.length + 1})</span>}
           </button>
         </div>
 
         {/* Right: Rooms / Members quick access + Window Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button type="button" onClick={() => navigate(`${base}/list`)} style={topPillBtn}>
             <DoorOpen size={14} /> Rooms
           </button>
           <button type="button" onClick={() => navigate(`${base}/members`)} style={topPillBtn}>
             <Users size={14} /> Members
           </button>
-          <button type="button" title="Pop out window" onClick={() => window.open(window.location.href, '_blank')} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex' }}>
+          <button type="button" title="Pop out window" onClick={() => window.open(window.location.href, '_blank')} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', display: 'flex', padding: 4 }}>
             <ExternalLink size={15} />
           </button>
           <button
@@ -1061,7 +1100,7 @@ export default function OfficePage() {
               if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {})
               else void document.exitFullscreen().catch(() => {})
             }}
-            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex' }}
+            style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', display: 'flex', padding: 4 }}
           >
             <Maximize2 size={15} />
           </button>
@@ -1204,23 +1243,23 @@ export default function OfficePage() {
                 ref={canvasRef}
                 onClick={handleFloorClick}
                 style={{
-                  width: 1400,
-                  height: 900,
+                  width: FLOOR_WIDTH,
+                  height: FLOOR_HEIGHT,
                   transform: `scale(${zoom})`,
                   transformOrigin: 'center center',
                   transition: 'transform 0.15s ease-out',
                   position: 'absolute',
                   left: '50%',
                   top: '50%',
-                  marginLeft: -700,
-                  marginTop: -450,
+                  marginLeft: -(FLOOR_WIDTH / 2),
+                  marginTop: -(FLOOR_HEIGHT / 2),
                   backgroundImage: 'radial-gradient(#cbd5e1 1.5px, transparent 1.5px)',
                   backgroundSize: '24px 24px',
                   backgroundColor: '#ffffff',
                   cursor: 'crosshair',
                   borderRadius: 16,
                   border: '1px solid #e2e8f0',
-                  boxShadow: '0 4px 30px rgba(0,0,0,0.06)',
+                  boxShadow: '0 4px 24px rgba(15, 23, 42, 0.05)',
                 }}
               >
                 {targetPos && (
@@ -1249,7 +1288,7 @@ export default function OfficePage() {
                   <OfficeZoneItem key={zone.id} zone={zone} isCurrentZone={activeZone === zone.name} onSelect={moveToZone} />
                 ))}
 
-                {presences.map((p) => {
+                {activeFloorPresences.map((p) => {
                   const statusColor = p.status === 'BUSY' ? '#f59e0b' : p.status === 'IN_ROOM' ? '#3b82f6' : p.status === 'OFFLINE' ? '#94a3b8' : '#10b981'
                   return (
                     <div
@@ -1399,13 +1438,13 @@ export default function OfficePage() {
                     manualZoomRef.current = false
                     const el = stageRef.current
                     if (el && el.clientWidth > 0 && el.clientHeight > 0) {
-                      const ideal = Math.min(el.clientWidth / 1400, el.clientHeight / 900) * 0.94
+                      const ideal = Math.min((el.clientWidth - 92) / FLOOR_WIDTH, (el.clientHeight - 24) / FLOOR_HEIGHT)
                       setZoom(Math.max(0.45, Math.min(1.05, +ideal.toFixed(2))))
                     }
-                    setMyPos({ x: 270, y: 725 })
+                    setMyPos({ x: 235, y: 704 })
                     setTargetPos(null)
                     setActiveZone('Reception Area')
-                    syncPresence(270, 725, 'Reception Area')
+                    syncPresence(235, 704, 'Reception Area')
                   }}
                   style={zoomIconBtn}
                 >
@@ -1612,12 +1651,12 @@ export default function OfficePage() {
         </div>
       </div>
 
-      {/* 3. BOTTOM CALL CONTROLS DOCK (#0c0d19) */}
+      {/* 3. BOTTOM CALL CONTROLS DOCK (Cohesive light surface) */}
       <footer
         style={{
           height: 64,
-          backgroundColor: '#0c0d19',
-          borderTop: '1px solid #1a2038',
+          backgroundColor: '#ffffff',
+          borderTop: '1px solid #e2e8f0',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -1637,7 +1676,7 @@ export default function OfficePage() {
               <img
                 src={getAvatarUrl({ name: myDisplayName, email: me?.email, avatar_seed: profile.avatar_seed, avatar_url: profile.avatar_url })}
                 alt=""
-                style={{ width: 28, height: 28, borderRadius: '50%', backgroundColor: '#f1f5f9', objectFit: 'cover', border: isProfilePopoverOpen ? '2px solid #38bdf8' : '1.5px solid rgba(255,255,255,0.4)' }}
+                style={{ width: 28, height: 28, borderRadius: '50%', backgroundColor: '#f1f5f9', objectFit: 'cover', border: isProfilePopoverOpen ? '2px solid #2563eb' : '1.5px solid #cbd5e1' }}
               />
               <span
                 style={{
@@ -1648,22 +1687,22 @@ export default function OfficePage() {
                   height: 8,
                   borderRadius: '50%',
                   backgroundColor: profile.status_mode === 'Away' ? '#ef4444' : profile.status_mode === 'Listening' ? '#f59e0b' : '#22c55e',
-                  border: '1.5px solid #0c0d19',
+                  border: '1.5px solid #ffffff',
                 }}
               />
             </div>
-            <span style={{ fontSize: 11, fontWeight: 600, marginTop: 2, color: '#facc15', maxWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, marginTop: 2, color: '#0f172a', maxWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {myDisplayName.split(' ')[0]}
             </span>
           </button>
 
-          <button type="button" onClick={() => void toggleMicrophone()} style={{ ...dockItemBtn, color: isMuted ? '#ef4444' : '#f8fafc' }}>
-            {isMuted ? <MicSlashIcon size={20} color="#ef4444" /> : <MicActiveIcon size={20} color="#f8fafc" />}
+          <button type="button" onClick={() => void toggleMicrophone()} style={{ ...dockItemBtn, color: isMuted ? '#ef4444' : '#334155' }}>
+            {isMuted ? <MicSlashIcon size={20} color="#ef4444" /> : <MicActiveIcon size={20} color="#0f172a" />}
             <span style={dockLabel}>{isMuted ? 'Unmute' : 'Mute'}</span>
           </button>
 
-          <button type="button" onClick={() => void toggleCamera()} style={{ ...dockItemBtn, color: isCameraOff ? '#ef4444' : '#f8fafc' }}>
-            {isCameraOff ? <CamSlashIcon size={20} color="#ef4444" /> : <CamActiveIcon size={20} color="#f8fafc" />}
+          <button type="button" onClick={() => void toggleCamera()} style={{ ...dockItemBtn, color: isCameraOff ? '#ef4444' : '#334155' }}>
+            {isCameraOff ? <CamSlashIcon size={20} color="#ef4444" /> : <CamActiveIcon size={20} color="#0f172a" />}
             <span style={dockLabel}>Camera</span>
           </button>
 
@@ -1672,21 +1711,21 @@ export default function OfficePage() {
             onClick={() => void toggleScreenShare()}
             style={{
               ...dockItemBtn,
-              color: isLocalScreenSharing ? '#38bdf8' : '#f8fafc',
-              backgroundColor: isLocalScreenSharing ? '#1e293b' : 'transparent',
+              color: isLocalScreenSharing ? '#2563eb' : '#334155',
+              backgroundColor: isLocalScreenSharing ? '#eff6ff' : 'transparent',
               border: isLocalScreenSharing ? '1.5px solid #3b82f6' : '1.5px solid transparent',
               borderRadius: 8,
               padding: isLocalScreenSharing ? '4px 10px' : '4px 0',
             }}
           >
-            <ScreenIcon size={20} color={isLocalScreenSharing ? '#38bdf8' : '#f8fafc'} />
+            <ScreenIcon size={20} color={isLocalScreenSharing ? '#2563eb' : '#0f172a'} />
             <span style={dockLabel}>{isLocalScreenSharing ? 'Stop Share' : 'Share'}</span>
           </button>
         </div>
 
         {/* Center: Invite + Hand + More */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
-          <button type="button" onClick={() => setIsInviteOpen(true)} style={{ ...dockItemBtn, color: '#f8fafc' }}>
+          <button type="button" onClick={() => setIsInviteOpen(true)} style={{ ...dockItemBtn, color: '#334155' }}>
             <UserPlus size={20} />
             <span style={dockLabel}>Invite</span>
           </button>
@@ -1698,14 +1737,14 @@ export default function OfficePage() {
               setIsHandRaised(next)
               notify(next ? 'Raised your hand ✋' : 'Lowered your hand')
             }}
-            style={{ ...dockItemBtn, color: isHandRaised ? '#f59e0b' : '#f8fafc' }}
+            style={{ ...dockItemBtn, color: isHandRaised ? '#d97706' : '#334155' }}
           >
             <HandSvgIcon size={20} active={isHandRaised} />
             <span style={dockLabel}>Hand</span>
           </button>
 
           <div style={{ position: 'relative' }}>
-            <button type="button" onClick={() => setIsMoreMenuOpen((v) => !v)} style={{ ...dockItemBtn, color: '#f8fafc' }}>
+            <button type="button" onClick={() => setIsMoreMenuOpen((v) => !v)} style={{ ...dockItemBtn, color: '#334155' }}>
               <MoreHorizontal size={20} />
               <span style={dockLabel}>More</span>
             </button>
@@ -1717,7 +1756,7 @@ export default function OfficePage() {
                   <SpaceMenuItem icon={<Settings size={14} />} label="Audio & Video Settings" onClick={() => { setIsUserPrefOpen(true); setIsMoreMenuOpen(false) }} />
                   <SpaceMenuItem icon={<HelpCircle size={14} />} label="Keyboard Shortcuts" onClick={() => { notify('WASD / Arrows: Walk · Cmd/Ctrl+K: Quick Jump'); setIsMoreMenuOpen(false) }} />
                   <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
-                  <SpaceMenuItem icon={<LogOut size={14} />} label="Leave Office Space" danger onClick={() => { cleanupMedia(); navigate('/dashboard') }} />
+                  <SpaceMenuItem icon={<LogOut size={14} />} label="Leave Office Space" danger onClick={leaveOffice} />
                 </div>
               </>
             )}
@@ -1732,23 +1771,23 @@ export default function OfficePage() {
               if (viewMode === 'call') setIsCallChatOpen((v) => !v)
               else setIsDirectChatOpen(true)
             }}
-            style={{ ...dockItemBtn, color: (viewMode === 'call' ? isCallChatOpen : isDirectChatOpen) ? '#38bdf8' : '#94a3b8' }}
+            style={{ ...dockItemBtn, color: (viewMode === 'call' ? isCallChatOpen : isDirectChatOpen) ? '#2563eb' : '#475569' }}
           >
             <MessageSquare size={20} />
             <span style={dockLabel}>Chat</span>
           </button>
 
-          <button type="button" onClick={() => notify('Live captions ready')} style={{ ...dockItemBtn, color: '#94a3b8' }}>
+          <button type="button" onClick={() => notify('Live captions ready')} style={{ ...dockItemBtn, color: '#475569' }}>
             <FileText size={20} />
             <span style={dockLabel}>Captions</span>
           </button>
 
-          <button type="button" onClick={() => navigate(`${base}/list`)} style={{ ...dockItemBtn, color: '#94a3b8' }}>
+          <button type="button" onClick={() => navigate(`${base}/list`)} style={{ ...dockItemBtn, color: '#475569' }}>
             <LayoutGrid size={20} />
             <span style={dockLabel}>Rooms</span>
           </button>
 
-          <button type="button" onClick={() => { cleanupMedia(); navigate('/dashboard') }} style={{ ...dockItemBtn, color: '#ef4444' }}>
+          <button type="button" onClick={leaveOffice} style={{ ...dockItemBtn, color: '#ef4444' }}>
             <LogOut size={20} />
             <span style={{ ...dockLabel, color: '#ef4444', fontWeight: 600 }}>Leave</span>
           </button>
@@ -1907,10 +1946,10 @@ const topPillBtn: React.CSSProperties = {
   alignItems: 'center',
   gap: 5,
   borderRadius: 8,
-  border: '1px solid #262f52',
-  backgroundColor: '#161b33',
-  color: '#cbd5e1',
-  padding: '5px 10px',
+  border: '1px solid #e2e8f0',
+  backgroundColor: '#f8fafc',
+  color: '#334155',
+  padding: '5px 11px',
   fontSize: 12,
   fontWeight: 600,
   cursor: 'pointer',

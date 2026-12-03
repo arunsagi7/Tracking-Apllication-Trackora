@@ -1,9 +1,14 @@
 import { apiClient } from '@/services/apiClient'
 import type {
+  AdminCreateInput,
+  AdminMember,
+  AdminUpdateInput,
   Department,
   DepartmentInput,
   Organization,
   OrganizationUpdateInput,
+  EmployeeBulkItemInput,
+  EmployeeBulkResponse,
   EmployeeCreateInput,
   EmployeeListParams,
   EmployeeRecord,
@@ -45,6 +50,34 @@ export const employeeService = {
   async countByStatus(status?: EmployeeListParams['employment_status']): Promise<number> {
     const page = await employeeService.list({ page: 1, page_size: 1, employment_status: status })
     return page.total
+  },
+  async bulkCreate(payload: {
+    employees: EmployeeBulkItemInput[]
+    create_missing_departments?: boolean
+  }): Promise<EmployeeBulkResponse> {
+    const { data } = await apiClient.post<EmployeeBulkResponse>('/employees/bulk', payload)
+    return data
+  },
+}
+
+export const adminService = {
+  async list(): Promise<AdminMember[]> {
+    const { data } = await apiClient.get<AdminMember[]>('/admins/')
+    return data
+  },
+  async create(input: AdminCreateInput): Promise<AdminMember> {
+    const { data } = await apiClient.post<AdminMember>('/admins/', input)
+    return data
+  },
+  async update(id: string, changes: AdminUpdateInput): Promise<AdminMember> {
+    const { data } = await apiClient.patch<AdminMember>(`/admins/${id}`, changes)
+    return data
+  },
+  async remove(id: string): Promise<void> {
+    await apiClient.delete(`/admins/${id}`)
+  },
+  async setPassword(id: string, newPassword: string): Promise<void> {
+    await apiClient.post(`/admins/${id}/set-password`, { new_password: newPassword })
   },
 }
 

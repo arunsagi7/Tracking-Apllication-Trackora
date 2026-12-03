@@ -30,6 +30,7 @@ class User(TimestampMixin, Base):
         ForeignKey("organizations.id"), index=True
     )
     email: Mapped[str] = mapped_column(String(320))
+    full_name: Mapped[str | None] = mapped_column(String(120))
     password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[UserRole] = mapped_column(
         Enum(UserRole, name="user_role"), default=UserRole.EMPLOYEE

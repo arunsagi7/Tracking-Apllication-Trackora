@@ -134,6 +134,7 @@ namespace Trackora.Desktop
             sc.AddSingleton<IAuthService, AuthService>();
             sc.AddSingleton<IEmployeeProfileService, EmployeeProfileService>();
             sc.AddSingleton<ISessionStatusService, SessionStatusService>();
+            sc.AddSingleton<IMyTaskService, MyTaskService>();
             sc.AddSingleton<IAttendanceService, AttendanceService>();
             sc.AddSingleton<IStartupRegistration>(
                 new WindowsStartupRegistration(Environment.ProcessPath ?? "Trackora.exe"));

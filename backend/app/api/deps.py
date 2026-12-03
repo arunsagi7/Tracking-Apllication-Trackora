@@ -28,6 +28,7 @@ from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.repositories.user_repository import UserRepository
 from app.services.activity_service import ActivityService
+from app.services.admin_user_service import AdminUserService
 from app.services.analytics_service import AnalyticsService
 from app.services.attendance_service import AttendanceService
 from app.services.auth_service import AuthService
@@ -182,6 +183,10 @@ def get_presence_service(db: DbDep, user: CurrentUserDep) -> PresenceService:
     return PresenceService(db, user)
 
 
+def get_admin_user_service(db: DbDep, user: CurrentUserDep) -> AdminUserService:
+    return AdminUserService(db, user)
+
+
 @dataclass
 class PaginationParams:
     page: int
@@ -211,6 +216,7 @@ NotificationServiceDep = Annotated[NotificationService, Depends(get_notification
 RoomServiceDep = Annotated[RoomService, Depends(get_room_service)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 PresenceServiceDep = Annotated[PresenceService, Depends(get_presence_service)]
+AdminUserServiceDep = Annotated[AdminUserService, Depends(get_admin_user_service)]
 
 AttendanceServiceDep = Annotated[AttendanceService, Depends(get_attendance_service)]
 

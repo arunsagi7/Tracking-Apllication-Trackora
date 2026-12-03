@@ -181,6 +181,82 @@
                     </StackPanel>
                 </Border>
 
+                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource LinkButton}"
+                                    Command="{Binding Tasks.RefreshCommand}" />
+                            <TextBlock Text="My tasks" FontWeight="SemiBold" FontSize="16" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                   Text="Tasks assigned to you by your manager or admin. This list updates automatically." />
+
+                        <ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0"
+                                     Visibility="{Binding Tasks.IsLoading, Converter={StaticResource BoolToVis}}" />
+
+                        <Border Background="{StaticResource DangerBgBrush}" BorderBrush="#FECACA" BorderThickness="1"
+                                CornerRadius="8" Padding="12,8" Margin="0,10,0,0"
+                                Visibility="{Binding Tasks.HasError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding Tasks.Error}" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" />
+                        </Border>
+
+                        <TextBlock Margin="0,12,0,0" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                   Text="No tasks are assigned to you right now."
+                                   Visibility="{Binding Tasks.IsEmpty, Converter={StaticResource BoolToVis}}" />
+
+                        <ItemsControl ItemsSource="{Binding Tasks.Items}" Margin="0,4,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,10">
+                                        <StackPanel>
+                                            <DockPanel LastChildFill="True">
+                                                <Border DockPanel.Dock="Right" CornerRadius="6" Padding="8,2" Margin="10,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="{StaticResource InfoBgBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding PriorityKind}" Value="high">
+                                                                    <Setter Property="Background" Value="{StaticResource DangerBgBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding PriorityKind}" Value="medium">
+                                                                    <Setter Property="Background" Value="{StaticResource SuccessBgBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding PriorityText}" FontSize="11" FontWeight="SemiBold" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Muted}"
+                                                       TextWrapping="Wrap" Margin="0,2,0,0" />
+                                            <WrapPanel Margin="0,6,0,0">
+                                                <TextBlock Text="{Binding DueText}" Style="{StaticResource Muted}" Margin="0,0,24,0" />
+                                                <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource BlueBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding StatusKind}" Value="done">
+                                                                    <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusKind}" Value="attention">
+                                                                    <Setter Property="Foreground" Value="{StaticResource OrangeBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
                 <Border Style="{StaticResource CardStyle}">
                     <StackPanel>
                         <CheckBox Content="Start Trackora in the tray when I sign in to Windows"

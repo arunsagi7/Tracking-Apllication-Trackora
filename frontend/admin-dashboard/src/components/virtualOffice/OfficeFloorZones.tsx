@@ -12,8 +12,8 @@ export function OfficeZoneItem({
   if (zone.type === 'cabin') {
     const isWarRoom = zone.id === 'war-room'
     const numChairs = isWarRoom ? 5 : zone.width > 360 ? 4 : 3
-    const tableHeight = isWarRoom ? 130 : Math.min(zone.height - 110, 68)
-    const tableWidth = isWarRoom ? 250 : Math.min(zone.width - 100, 240)
+    const tableHeight = isWarRoom ? 124 : Math.min(zone.height - 118, 62)
+    const tableWidth = isWarRoom ? 250 : Math.min(zone.width - 104, 236)
     return (
       <div
         onClick={(e) => {
@@ -50,7 +50,7 @@ export function OfficeZoneItem({
             width: Math.min(140, zone.width - 120),
             height: 22,
             border: '1.5px solid #93c5fd',
-            borderRadius: 4,
+            borderRadius: 6,
             backgroundColor: '#ffffff',
             display: 'flex',
             alignItems: 'center',
@@ -63,64 +63,66 @@ export function OfficeZoneItem({
         >
           🖥️ {zone.name}
         </div>
-        <div style={{ position: 'absolute', top: isWarRoom ? 70 : 30, display: 'flex', gap: 14 }}>
-          {Array.from({ length: numChairs }).map((_, i) => (
-            <div key={i} style={{ width: 22, height: 20, border: '1.5px solid #bfdbfe', borderRadius: '50% 50% 4px 4px', backgroundColor: '#eff6ff' }} />
-          ))}
-        </div>
-        <div
-          style={{
-            width: tableWidth,
-            height: tableHeight,
-            border: '1.5px solid #93c5fd',
-            borderRadius: 14,
-            backgroundColor: '#ffffff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-around',
-            padding: '0 16px',
-            boxShadow: '0 2px 8px rgba(147, 197, 253, 0.3)',
-          }}
-        >
-          {isWarRoom ? (
-            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'center', width: '100%', height: '100%', padding: '12px 4px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-around', width: '100%' }}>
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div key={`t${i}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                    <div style={{ width: 24, height: 15, border: '1px solid #93c5fd', backgroundColor: '#dbeafe', borderRadius: 2 }} />
-                    <div style={{ width: 20, height: 3, backgroundColor: '#bfdbfe', borderRadius: 1 }} />
-                  </div>
-                ))}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginTop: 18, marginBottom: 8 }}>
+          <div style={{ display: 'flex', gap: 14 }}>
+            {Array.from({ length: numChairs }).map((_, i) => (
+              <div key={i} style={{ width: 20, height: 16, border: '1.5px solid #bfdbfe', borderRadius: '50% 50% 4px 4px', backgroundColor: '#eff6ff' }} />
+            ))}
+          </div>
+          <div
+            style={{
+              width: tableWidth,
+              height: tableHeight,
+              border: '1.5px solid #93c5fd',
+              borderRadius: 14,
+              backgroundColor: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-around',
+              padding: '0 16px',
+              boxShadow: '0 2px 8px rgba(147, 197, 253, 0.3)',
+            }}
+          >
+            {isWarRoom ? (
+              <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'center', width: '100%', height: '100%', padding: '12px 4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-around', width: '100%' }}>
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={`t${i}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                      <div style={{ width: 24, height: 15, border: '1px solid #93c5fd', backgroundColor: '#dbeafe', borderRadius: 2 }} />
+                      <div style={{ width: 20, height: 3, backgroundColor: '#bfdbfe', borderRadius: 1 }} />
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  <div style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: '#86efac', border: '1.5px solid #22c55e' }} />
+                  <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: 1, color: '#64748b' }}>CONFERENCE</span>
+                  <div style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: '#86efac', border: '1.5px solid #22c55e' }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-around', width: '100%' }}>
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={`b${i}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                      <div style={{ width: 20, height: 3, backgroundColor: '#bfdbfe', borderRadius: 1 }} />
+                      <div style={{ width: 24, height: 15, border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', borderRadius: 2 }} />
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <div style={{ width: 18, height: 12, border: '1px solid #93c5fd', backgroundColor: '#dbeafe', borderRadius: 2 }} />
+                  <div style={{ width: 22, height: 3, backgroundColor: '#bfdbfe', borderRadius: 1 }} />
+                </div>
                 <div style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: '#86efac', border: '1.5px solid #22c55e' }} />
-                <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: 1, color: '#64748b' }}>CONFERENCE</span>
-                <div style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: '#86efac', border: '1.5px solid #22c55e' }} />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-around', width: '100%' }}>
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div key={`b${i}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                    <div style={{ width: 20, height: 3, backgroundColor: '#bfdbfe', borderRadius: 1 }} />
-                    <div style={{ width: 24, height: 15, border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', borderRadius: 2 }} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <>
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <div style={{ width: 18, height: 12, border: '1px solid #93c5fd', backgroundColor: '#dbeafe', borderRadius: 2 }} />
-                <div style={{ width: 22, height: 3, backgroundColor: '#bfdbfe', borderRadius: 1 }} />
-              </div>
-              <div style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: '#86efac', border: '1.5px solid #22c55e' }} />
-              <div style={{ width: 16, height: 12, border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', borderRadius: 2 }} />
-            </>
-          )}
-        </div>
-        <div style={{ position: 'absolute', bottom: isWarRoom ? 70 : 30, display: 'flex', gap: 14 }}>
-          {Array.from({ length: numChairs }).map((_, i) => (
-            <div key={i} style={{ width: 22, height: 20, border: '1.5px solid #bfdbfe', borderRadius: '4px 4px 50% 50%', backgroundColor: '#eff6ff' }} />
-          ))}
+                <div style={{ width: 16, height: 12, border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', borderRadius: 2 }} />
+              </>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 14 }}>
+            {Array.from({ length: numChairs }).map((_, i) => (
+              <div key={i} style={{ width: 20, height: 16, border: '1.5px solid #bfdbfe', borderRadius: '4px 4px 50% 50%', backgroundColor: '#eff6ff' }} />
+            ))}
+          </div>
         </div>
         <div style={{ position: 'absolute', right: 14, bottom: 12, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
           <div style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: '#86efac', border: '1.5px solid #22c55e' }} />

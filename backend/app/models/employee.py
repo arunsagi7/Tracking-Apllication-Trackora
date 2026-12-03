@@ -15,7 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
-from app.models.enums import EmploymentStatus
+from app.models.enums import EmploymentStatus, UserRole
 from app.models.mixins import TimestampMixin
 
 if TYPE_CHECKING:
@@ -44,14 +44,21 @@ class Employee(TimestampMixin, Base):
             ["departments.id", "departments.organization_id"],
             name="fk_employees_department_org",
         ),
+        ForeignKeyConstraint(
+            ["reports_to_user_id", "organization_id"],
+            ["users.id", "users.organization_id"],
+            name="fk_employees_reports_to_org",
+        ),
         Index("ix_employees_org_department", "organization_id", "department_id"),
         Index("ix_employees_org_status", "organization_id", "employment_status"),
+        Index("ix_employees_org_reports_to", "organization_id", "reports_to_user_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     department_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    reports_to_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     employee_code: Mapped[str] = mapped_column(String(50))
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str | None] = mapped_column(String(100))
@@ -67,3 +74,19 @@ class Employee(TimestampMixin, Base):
     department: Mapped["Department | None"] = relationship(
         back_populates="employees", foreign_keys=[department_id]
     )
+    reports_to_user: Mapped["User | None"] = relationship(foreign_keys=[reports_to_user_id])
+
+    @property
+    def reports_to_name(self) -> str | None:
+        u = self.reports_to_user
+        if u is None:
+            return None
+        if u.employee is not None:
+            full = f"{u.employee.first_name} {u.employee.last_name or ''}".strip()
+            if full:
+                return full
+        return u.full_name or u.email
+
+    @property
+    def reports_to_role(self) -> UserRole | None:
+        return self.reports_to_user.role if self.reports_to_user is not None else None

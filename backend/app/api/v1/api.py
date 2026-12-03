@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     chat,
     presence,
     activity,
+    admins,
     analytics,
     attendance,
     auth,
@@ -28,6 +29,7 @@ api_router.include_router(organizations.router, prefix="/organizations", tags=["
 api_router.include_router(platform_organizations.router, prefix="/platform", tags=["Platform Organizations"])
 api_router.include_router(departments.router, prefix="/departments", tags=["Departments"])
 api_router.include_router(employees.router, prefix="/employees", tags=["Employees"])
+api_router.include_router(admins.router, prefix="/admins", tags=["Admins"])
 api_router.include_router(attendance.router, prefix="/attendance", tags=["Attendance"])
 api_router.include_router(leave_requests.router, prefix="/leave-requests", tags=["Leave requests"])
 api_router.include_router(tasks.router, prefix="/tasks", tags=["Tasks"])

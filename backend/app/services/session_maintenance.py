@@ -75,5 +75,19 @@ def close_stale_sessions(
             if attendance.last_clock_out is None or boundary > attendance.last_clock_out:
                 attendance.last_clock_out = boundary
             attendance.status = rules_lib.classify(attendance.first_clock_in, work, False, rules)
+
+        emp = repo.get_employee(organization_id, session.employee_id)
+        if emp is not None and emp.user_id is not None:
+            from app.models.presence import Presence, PresenceStatus
+
+            pres = db.scalar(
+                select(Presence).where(
+                    Presence.organization_id == organization_id, Presence.user_id == emp.user_id
+                )
+            )
+            if pres is not None:
+                pres.status = PresenceStatus.OFFLINE
+                pres.is_camera_on = False
+                pres.is_muted = True
     db.commit()
     return len(sessions)

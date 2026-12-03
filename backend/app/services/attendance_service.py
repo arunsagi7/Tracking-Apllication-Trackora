@@ -97,6 +97,13 @@ class AttendanceService:
         attendance.total_work_seconds = work
         attendance.total_break_seconds = breaks
 
+    def _sync_office_presence(self, status_name: str) -> None:
+        """Keep Virtual Office live presence aligned with clock-in, break, and clock-out."""
+        from app.models.presence import PresenceStatus
+        from app.services.presence_service import PresenceService
+
+        PresenceService(self.db, self.user).sync_work_state(PresenceStatus(status_name))
+
     # ---- employee actions -----------------------------------------------------------
     def clock_in(self) -> MyStatus:
         employee = self._my_employee()
@@ -123,6 +130,7 @@ class AttendanceService:
         if attendance.first_clock_in is None:
             attendance.first_clock_in = now
         attendance.status = rules_lib.classify(attendance.first_clock_in, attendance.total_work_seconds, True, rules)
+        self._sync_office_presence("ONLINE")
         self.db.commit()
         return self.my_status()
 
@@ -156,6 +164,7 @@ class AttendanceService:
             attendance.first_clock_in, attendance.total_work_seconds, False, rules
         )
         self._end_screen_share(employee, "CLOCK_OUT")
+        self._sync_office_presence("OFFLINE")
         self.db.commit()
         return self.my_status()
 
@@ -180,6 +189,7 @@ class AttendanceService:
             self.db.rollback()
             raise ConflictError("You are already on a break") from None
         self._end_screen_share(employee, "BREAK_STARTED")
+        self._sync_office_presence("BUSY")
         self.db.commit()
         return self.my_status()
 
@@ -198,6 +208,7 @@ class AttendanceService:
         attendance = self.repo.get_attendance(self.organization_id, session.attendance_id)
         assert attendance is not None
         self._refresh_totals(attendance)
+        self._sync_office_presence("ONLINE")
         self.db.commit()
         return self.my_status()
 
