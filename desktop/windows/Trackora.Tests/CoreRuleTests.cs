@@ -42,6 +42,17 @@ public class CoreRuleTests
     [Fact]
     public void Tracking_NullStatus_IsInactive() => Assert.False(ActionGuard.IsTrackingActive(null));
 
+    [Theory]
+    [InlineData(WorkState.NotClockedIn, false)]
+    [InlineData(WorkState.Working, true)]
+    [InlineData(WorkState.OnBreak, true)]
+    [InlineData(WorkState.ClockedOut, true)]
+    public void AttendanceEntry_UnlocksMinimizeAndCloseOnlyAfterClockIn(WorkState state, bool expected) =>
+        Assert.Equal(expected, ActionGuard.HasEnteredAttendance(Status(state, true, false, false, false)));
+
+    [Fact]
+    public void AttendanceEntry_NullStatus_RemainsLocked() => Assert.False(ActionGuard.HasEnteredAttendance(null));
+
     [Fact]
     public void LiveDurations_Working_AddsElapsedToWorkAndSession()
     {

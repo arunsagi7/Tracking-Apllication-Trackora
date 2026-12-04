@@ -4,9 +4,9 @@ using Trackora.Core.Abstractions;
 namespace Trackora.Infrastructure.Services;
 
 /// <summary>
-/// Launch at Windows sign-in through the per-user Run key (HKCU, no admin rights). The app starts
-/// hidden in the tray with --tray; it does not clock in by itself unless the organization has
-/// enabled automatic clock-in (a server-controlled setting).
+/// Launch at Windows sign-in through the per-user Run key (HKCU, no admin rights). Opens Trackora on
+/// startup so the employee can enter attendance immediately; it does not clock in by itself unless the
+/// organization has enabled automatic clock-in (a server-controlled setting).
 /// </summary>
 public sealed class WindowsStartupRegistration : IStartupRegistration
 {
@@ -14,7 +14,7 @@ public sealed class WindowsStartupRegistration : IStartupRegistration
     private const string ValueName = "Trackora";
     private readonly string _command;
 
-    public WindowsStartupRegistration(string executablePath) => _command = $"\"{executablePath}\" --tray";
+    public WindowsStartupRegistration(string executablePath) => _command = $"\"{executablePath}\"";
 
     public bool IsEnabled
     {

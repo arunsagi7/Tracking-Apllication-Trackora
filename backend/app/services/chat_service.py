@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
 from app.models.chat_message import ChatMessage
+from app.models.notification import Notification, NotificationEventType
 from app.models.room import Room
 from app.models.user import User
 from app.repositories.chat_repository import ChatRepository
+from app.repositories.notification_repository import NotificationRepository
 from app.schemas.chat import ContactResponse, MessageResponse
 
 
@@ -24,6 +26,7 @@ class ChatService:
         self.user = user
         self.organization_id = user.organization_id
         self.repo = ChatRepository(db)
+        self.notify_repo = NotificationRepository(db)
 
     def _row_to_response(self, row) -> MessageResponse:
         msg, first, last, full_name, email = row
@@ -69,12 +72,32 @@ class ChatService:
         self._resolve_contact(user_id)
         return [self._row_to_response(r) for r in self.repo.direct_messages(self.organization_id, self.user.id, user_id)]
 
+    def _own_display_name(self) -> str:
+        return _sender_name(
+            self.user.employee.first_name if self.user.employee else None,
+            self.user.employee.last_name if self.user.employee else None,
+            self.user.full_name,
+            self.user.email,
+        )
+
     def send_direct_message(self, user_id: uuid.UUID, text: str) -> MessageResponse:
         self._resolve_contact(user_id)
         msg = self.repo.add(ChatMessage(
             organization_id=self.organization_id, sender_user_id=self.user.id,
             recipient_user_id=user_id, text=text, is_direct=True,
         ))
+        # Notify the recipient so a new message surfaces even when their chat is closed.
+        if user_id != self.user.id:
+            preview = text if len(text) <= 80 else text[:77] + "..."
+            self.notify_repo.create(Notification(
+                organization_id=self.organization_id,
+                recipient_user_id=user_id,
+                sender_name=self._own_display_name(),
+                title="New message",
+                message=preview,
+                event_type=NotificationEventType.COMMENT,
+                action_url="/me/rooms",
+            ))
         return self._row_to_response((
             msg,
             self.user.employee.first_name if self.user.employee else None,

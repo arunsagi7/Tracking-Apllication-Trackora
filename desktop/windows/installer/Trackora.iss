@@ -27,18 +27,34 @@ AppName=Trackora
 AppVerName=Trackora {#AppVersion}
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
+VersionInfoProductName=Trackora Desktop
+VersionInfoDescription=Trackora Workforce & Virtual Office Installer
 AppPublisher=Trackora
+#if WebAppUrl != ""
+AppPublisherURL={#WebAppUrl}
+AppSupportURL={#WebAppUrl}
+#endif
 DefaultDirName={autopf}\Trackora
 DefaultGroupName=Trackora
 DisableProgramGroupPage=yes
+DisableWelcomePage=no
 ; Per-user install: no administrator rights, matches the app's asInvoker manifest and DPAPI CurrentUser storage.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=dist
 OutputBaseFilename=Trackora-Setup-{#AppVersion}
+SetupIconFile=..\Trackora.Desktop\Resources\trackora.ico
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic windows11 hidebevels
+WizardSizePercent=110
+WizardImageFile=assets\wizard-banner.png
+WizardImageStretch=yes
+WizardSmallImageFile=assets\wizard-small.png
+WizardImageBackColor=#000000
+WizardSmallImageBackColor=#ffffff
+WizardBackColor=#ffffff
+WizardBackColorDynamicDark=#0a0704
 ; Close a running Trackora before upgrading, then reopen it afterwards.
 CloseApplications=yes
 RestartApplications=yes
@@ -50,9 +66,17 @@ ChangesEnvironment=yes
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+SetupAppTitle=Trackora Setup
+SetupWindowTitle=Install Trackora
+WelcomeLabel1=Welcome to Trackora
+WelcomeLabel2=Install Trackora Desktop (v{#AppVersion}) on your Windows PC.%n%nTrackora connects your attendance, activity insights, and Virtual Office presence with your team workspace.%n%nClick Next to continue.
+FinishedHeadingLabel=Trackora is ready
+FinishedLabel=Trackora has been installed on your computer. You can launch it anytime from the Start Menu or system tray.
+
 [Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
-Name: "autostart"; Description: "Start Trackora automatically when I sign in to Windows"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "autostart"; Description: "Start Trackora automatically when I sign in to Windows"; GroupDescription: "Startup:"
 
 [Files]
 ; The entire self-contained publish output. Exclude anything that must never ship.
@@ -62,8 +86,8 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubd
 [Icons]
 Name: "{group}\Trackora"; Filename: "{app}\Trackora.exe"
 Name: "{userdesktop}\Trackora"; Filename: "{app}\Trackora.exe"; Tasks: desktopicon
-; Optional auto-start (opt-in): launch minimized to the tray.
-Name: "{userstartup}\Trackora"; Filename: "{app}\Trackora.exe"; Parameters: "--tray"; Tasks: autostart
+; Auto-start at Windows sign-in so the attendance window opens immediately on laptop login.
+Name: "{userstartup}\Trackora"; Filename: "{app}\Trackora.exe"; Tasks: autostart
 
 [Registry]
 ; Backend configuration as per-user environment variables (read by ApiOptions.FromEnvironment).

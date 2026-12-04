@@ -33,6 +33,9 @@ namespace Trackora.Desktop.ViewModels
         private string _work = "00:00:00", _break = "00:00:00", _session1 = "00:00:00";
         private string _clockInText = "—";
         private string _organization = "—", _today = "—", _stateKind = "idle";
+        private string _shortToday = "—", _cardDate = "—", _clockInTime = "--", _clockOutTime = "--";
+        private string _employeeInitials = "T", _employeeSubtitle = "—", _timerHeading = "Ready to Start";
+        private string _attendanceBadgeKind = "idle", _activeTab = "attendance";
         private bool _isTracking, _isBusy;
         private string? _error, _info;
         private bool _startWithWindows;
@@ -55,7 +58,16 @@ namespace Trackora.Desktop.ViewModels
             RefreshCommand = new AsyncCommand(() => SyncAsync(showErrors: true), () => !_isBusy, OnError);
             LogoutCommand = new AsyncCommand(() => _logout(), null, OnError);
             OpenPolicyCommand = new RelayCommand(OpenPolicy);
-            OpenDashboardCommand = new AsyncCommand(OpenDashboardAsync, null, OnError);
+            OpenDashboardCommand = new AsyncCommand(() => OpenWebRouteAsync(), null, OnError);
+            OpenAttendanceHistoryCommand = new AsyncCommand(() => OpenWebRouteAsync("/me/attendance"), null, OnError);
+            OpenLogsWebCommand = new AsyncCommand(() => OpenWebRouteAsync("/me/history"), null, OnError);
+            OpenReportsWebCommand = new AsyncCommand(() => OpenWebRouteAsync("/me/reports"), null, OnError);
+            AttendanceEntryCommand = new AsyncCommand(EnterAttendanceAsync, () => !_isBusy, OnError);
+            SelectAttendanceCommand = new RelayCommand(() => SetActiveTab("attendance"));
+            SelectTasksCommand = new RelayCommand(() => SetActiveTab("tasks"));
+            SelectActivityCommand = new RelayCommand(() => SetActiveTab("activity"));
+            SelectLogsCommand = new RelayCommand(() => SetActiveTab("logs"));
+            SelectReportsCommand = new RelayCommand(() => SetActiveTab("reports"));
 
             _tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _tick.Tick += (_, _) => OnTick();
@@ -69,6 +81,15 @@ namespace Trackora.Desktop.ViewModels
         public AsyncCommand LogoutCommand { get; }
         public RelayCommand OpenPolicyCommand { get; }
         public AsyncCommand OpenDashboardCommand { get; }
+        public AsyncCommand OpenAttendanceHistoryCommand { get; }
+        public AsyncCommand OpenLogsWebCommand { get; }
+        public AsyncCommand OpenReportsWebCommand { get; }
+        public AsyncCommand AttendanceEntryCommand { get; }
+        public RelayCommand SelectAttendanceCommand { get; }
+        public RelayCommand SelectTasksCommand { get; }
+        public RelayCommand SelectActivityCommand { get; }
+        public RelayCommand SelectLogsCommand { get; }
+        public RelayCommand SelectReportsCommand { get; }
 
         /// <summary>True when a web dashboard URL is configured, so the "Open my dashboard" button is shown.</summary>
         public bool HasWebApp => _webAppUri is not null;
@@ -86,23 +107,49 @@ namespace Trackora.Desktop.ViewModels
         public string EmployeeCode { get => _employeeCode; private set => Set(ref _employeeCode, value); }
         public string Department { get => _department; private set => Set(ref _department, value); }
         public string Designation { get => _designation; private set => Set(ref _designation, value); }
+        public string EmployeeInitials { get => _employeeInitials; private set => Set(ref _employeeInitials, value); }
+        public string EmployeeSubtitle { get => _employeeSubtitle; private set => Set(ref _employeeSubtitle, value); }
         public string AttendanceText { get => _attendanceText; private set => Set(ref _attendanceText, value); }
         public string StateText { get => _stateText; private set => Set(ref _stateText, value); }
         public string WorkDuration { get => _work; private set => Set(ref _work, value); }
         public string BreakDuration { get => _break; private set => Set(ref _break, value); }
         public string SessionDuration { get => _session1; private set => Set(ref _session1, value); }
+        public string BreakAndSessionSummary => $"Break: {BreakDuration}  |  Session: {SessionDuration}";
+        public string TimerHeading { get => _timerHeading; private set => Set(ref _timerHeading, value); }
+        public string AttendanceBadgeKind { get => _attendanceBadgeKind; private set => Set(ref _attendanceBadgeKind, value); }
         public string Organization { get => _organization; private set => Set(ref _organization, value); }
         public string TodayText { get => _today; private set => Set(ref _today, value); }
+        public string ShortTodayText { get => _shortToday; private set => Set(ref _shortToday, value); }
+        public string CardDateText { get => _cardDate; private set => Set(ref _cardDate, value); }
         /// <summary>working / break / idle: drives the status colour (green / orange / blue).</summary>
         public string StateKind { get => _stateKind; private set => Set(ref _stateKind, value); }
         public string ClockInText { get => _clockInText; private set => Set(ref _clockInText, value); }
+        public string ClockInTimeText { get => _clockInTime; private set => Set(ref _clockInTime, value); }
+        public string ClockOutTimeText { get => _clockOutTime; private set => Set(ref _clockOutTime, value); }
+
+        public bool IsAttendanceTab => _activeTab == "attendance";
+        public bool IsTasksTab => _activeTab == "tasks";
+        public bool IsActivityTab => _activeTab == "activity";
+        public bool IsLogsTab => _activeTab == "logs";
+        public bool IsReportsTab => _activeTab == "reports";
 
         public bool IsTracking
         {
             get => _isTracking;
-            private set { if (Set(ref _isTracking, value)) OnPropertyChanged(nameof(NotTracking)); }
+            private set
+            {
+                if (Set(ref _isTracking, value))
+                {
+                    OnPropertyChanged(nameof(NotTracking));
+                    OnPropertyChanged(nameof(ShortBannerText));
+                }
+            }
         }
         public bool NotTracking => !_isTracking;
+        public bool HasEnteredAttendance => ActionGuard.HasEnteredAttendance(_session.Status);
+        public string ShortBannerText => IsTracking
+            ? "Work session active. Trackora records active/idle time and app usage. Nothing is recorded after you clock out."
+            : "Attendance not entered yet. Click Clock In to start tracking — Minimize and Close unlock once you clock in.";
         public bool IsBusy { get => _isBusy; private set => Set(ref _isBusy, value); }
 
         public string? Error { get => _error; private set { if (Set(ref _error, value)) OnPropertyChanged(nameof(HasError)); } }
@@ -122,8 +169,8 @@ namespace Trackora.Desktop.ViewModels
                     _startWithWindows = value;
                     Info = value
                         ? (_session.Status?.AutoClockIn == true
-                            ? "Trackora will start in the tray when you sign in to Windows. Your organization has turned on automatic clock-in, so Trackora clocks you in automatically once it starts and you have accepted the monitoring policy. You can still clock out at any time."
-                            : "Trackora will start in the tray when you sign in to Windows. It does not clock you in by itself.")
+                            ? "Trackora will open automatically when you sign in to Windows. Your organization has turned on automatic clock-in, so Trackora clocks you in automatically once it starts and you have accepted the monitoring policy. You can still clock out at any time."
+                            : "Trackora will open automatically when you sign in to Windows so you can enter attendance. It does not clock you in by itself.")
                         : "Trackora will no longer start with Windows.";
                 }
                 catch (Exception)
@@ -298,6 +345,29 @@ namespace Trackora.Desktop.ViewModels
             WorkDuration = LiveDurations.Format(work);
             BreakDuration = LiveDurations.Format(brk);
             SessionDuration = LiveDurations.Format(session);
+            OnPropertyChanged(nameof(BreakAndSessionSummary));
+        }
+
+        private void SetActiveTab(string tab)
+        {
+            if (_activeTab == tab) return;
+            _activeTab = tab;
+            OnPropertyChanged(nameof(IsAttendanceTab));
+            OnPropertyChanged(nameof(IsTasksTab));
+            OnPropertyChanged(nameof(IsActivityTab));
+            OnPropertyChanged(nameof(IsLogsTab));
+            OnPropertyChanged(nameof(IsReportsTab));
+        }
+
+        private async Task EnterAttendanceAsync()
+        {
+            if (Can(AttendanceAction.ClockIn))
+            {
+                await RunAsync(AttendanceAction.ClockIn);
+                return;
+            }
+            SetActiveTab("attendance");
+            if (_webAppUri is not null) await OpenWebRouteAsync("/me/attendance");
         }
 
         private void Render()
@@ -309,42 +379,72 @@ namespace Trackora.Desktop.ViewModels
                 EmployeeCode = p.EmployeeCode;
                 Department = p.Department?.Name ?? "No department";
                 Designation = p.Designation ?? string.Empty;
+                EmployeeInitials = ComputeInitials(p.FullName);
+                EmployeeSubtitle = string.IsNullOrWhiteSpace(p.Designation)
+                    ? p.EmployeeCode
+                    : $"{p.Designation} · {p.EmployeeCode}";
             }
             Organization = _session.User?.Organization.Name ?? "—";
             var s = _session.Status;
             if (s is not null)
             {
-                TodayText = FormatDate(s.ServerTime, s.Timezone);
+                TodayText = FormatDate(s.ServerTime, s.Timezone, "dddd, dd MMM yyyy");
+                ShortTodayText = FormatDate(s.ServerTime, s.Timezone, "ddd, dd MMM yyyy");
+                CardDateText = FormatDate(s.ServerTime, s.Timezone, "dd MMM yyyy");
                 StateKind = s.State == WorkState.Working ? "working" : s.State == WorkState.OnBreak ? "break" : "idle";
+                TimerHeading = s.State switch
+                {
+                    WorkState.Working => "Working Today",
+                    WorkState.OnBreak => "On Break",
+                    WorkState.ClockedOut => "Clocked Out",
+                    _ => "Ready to Start",
+                };
                 StateText = StatusText.StateLabel(s.State);
                 AttendanceText = StatusText.AttendanceLabel(s.AttendanceStatus);
-                ClockInText = s.FirstClockIn is { } t ? FormatLocal(t, s.Timezone) : "—";
+                AttendanceBadgeKind = s.AttendanceStatus?.ToUpperInvariant() switch
+                {
+                    "PRESENT" => "present",
+                    "LATE" or "HALF_DAY" => "late",
+                    _ => "idle",
+                };
+                ClockInText = s.FirstClockIn is { } t ? FormatLocal(t, s.Timezone, "dd MMM yyyy, hh:mm tt") : "—";
+                ClockInTimeText = s.FirstClockIn is { } ci ? FormatLocal(ci, s.Timezone, "hh:mm tt") : "--";
+                ClockOutTimeText = s.LastClockOut is { } co ? FormatLocal(co, s.Timezone, "hh:mm tt") : "--";
                 IsTracking = ActionGuard.IsTrackingActive(s);
                 UpdateDurations();
             }
             OnPropertyChanged(nameof(TrayText));
             OnPropertyChanged(nameof(IsWorkSessionActive));
+            OnPropertyChanged(nameof(HasEnteredAttendance));
             RaiseCommands();
             StatusChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        private static string FormatLocal(DateTimeOffset t, string ianaZone)
+        private static string ComputeInitials(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "T";
+            var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 1) return parts[0][..1].ToUpperInvariant();
+            return $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[^1][0])}";
+        }
+
+        private static string FormatLocal(DateTimeOffset t, string ianaZone, string format)
         {
             try
             {
                 var zone = TimeZoneInfo.FindSystemTimeZoneById(ianaZone);
-                return TimeZoneInfo.ConvertTime(t, zone).ToString("dd MMM yyyy, hh:mm tt");
+                return TimeZoneInfo.ConvertTime(t, zone).ToString(format);
             }
             catch (Exception) // unknown zone name on this machine: show in the computer's zone
             {
-                return t.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt");
+                return t.ToLocalTime().ToString(format);
             }
         }
 
-        private static string FormatDate(DateTimeOffset t, string ianaZone)
+        private static string FormatDate(DateTimeOffset t, string ianaZone, string format)
         {
-            try { return TimeZoneInfo.ConvertTime(t, TimeZoneInfo.FindSystemTimeZoneById(ianaZone)).ToString("dddd, dd MMM yyyy"); }
-            catch (Exception) { return t.ToLocalTime().ToString("dddd, dd MMM yyyy"); }
+            try { return TimeZoneInfo.ConvertTime(t, TimeZoneInfo.FindSystemTimeZoneById(ianaZone)).ToString(format); }
+            catch (Exception) { return t.ToLocalTime().ToString(format); }
         }
 
         private void RaiseCommands()
@@ -354,6 +454,7 @@ namespace Trackora.Desktop.ViewModels
             BreakStartCommand.RaiseCanExecuteChanged();
             BreakEndCommand.RaiseCanExecuteChanged();
             RefreshCommand.RaiseCanExecuteChanged();
+            AttendanceEntryCommand.RaiseCanExecuteChanged();
         }
 
         private void OnError(Exception ex)
@@ -375,7 +476,7 @@ namespace Trackora.Desktop.ViewModels
             catch (Exception) { Error = "Could not open the monitoring policy."; }
         }
 
-        private async Task OpenDashboardAsync()
+        private async Task OpenWebRouteAsync(string? subPath = null)
         {
             if (_webAppUri is null)
             {
@@ -385,20 +486,24 @@ namespace Trackora.Desktop.ViewModels
             }
 
             // Try a one-time SSO handoff so the browser opens already signed in. On any failure, fall
-            // back to the plain dashboard URL (the employee simply signs in there as usual).
-            Uri target = _webAppUri;
+            // back to the plain target URL (the employee simply signs in there as usual).
+            var baseUrl = _webAppUri.ToString().TrimEnd('/');
+            var destination = string.IsNullOrWhiteSpace(subPath) ? baseUrl : $"{baseUrl}{subPath}";
+            Uri target = new(destination);
             try
             {
                 var code = await _auth.GetDashboardSsoCodeAsync();
                 if (!string.IsNullOrWhiteSpace(code))
                 {
-                    var baseUrl = _webAppUri.ToString().TrimEnd('/');
-                    target = new Uri($"{baseUrl}/sso?code={Uri.EscapeDataString(code)}");
+                    var nextParam = string.IsNullOrWhiteSpace(subPath)
+                        ? string.Empty
+                        : $"&next={Uri.EscapeDataString(subPath)}";
+                    target = new Uri($"{baseUrl}/sso?code={Uri.EscapeDataString(code)}{nextParam}");
                 }
             }
             catch (Exception)
             {
-                // keep the plain dashboard URL
+                // keep the plain web URL
             }
 
             try { Process.Start(new ProcessStartInfo(target.ToString()) { UseShellExecute = true }); }

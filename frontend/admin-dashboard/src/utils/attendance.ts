@@ -38,11 +38,12 @@ export function formatClock(seconds: number): string {
 /** "09:05" in the organization's time zone (falls back to the browser's zone if the name is unknown). */
 export function formatTime(iso: string | null, timeZone: string): string {
   if (!iso) return '—'
-  const options: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: false }
+  // 12-hour clock with AM/PM (e.g. 1:49 PM), rendered in the organization's time zone.
+  const options: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', hour12: true }
   try {
-    return new Date(iso).toLocaleTimeString('en-GB', { ...options, timeZone })
+    return new Date(iso).toLocaleTimeString('en-US', { ...options, timeZone })
   } catch {
-    return new Date(iso).toLocaleTimeString('en-GB', options)
+    return new Date(iso).toLocaleTimeString('en-US', options)
   }
 }
 

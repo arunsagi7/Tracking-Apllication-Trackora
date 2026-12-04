@@ -8,6 +8,7 @@
     <RootNamespace>Trackora.Desktop</RootNamespace>
     <AssemblyName>Trackora</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\trackora.ico</ApplicationIcon>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup>
@@ -19,6 +20,9 @@
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
     <!-- Live screen sharing: Chromium WebRTC + screen picker, used only after the employee approves a request. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Resources\app-bg.png" />
   </ItemGroup>
   <ItemGroup>
     <None Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -112,10 +112,16 @@ namespace Trackora.Desktop
 
         private async Task InitializeAsync()
         {
-            try { await _main!.InitializeAsync(); }
+            try
+            {
+                await _main!.InitializeAsync();
+                if (_window is not null && !_main.CanMinimizeOrClose)
+                    Dispatcher.Invoke(ShowMainWindow);
+            }
             catch (Exception ex)
             {
                 _log?.LogError(ex, "Startup initialization failed");
+                Dispatcher.Invoke(ShowMainWindow);
             }
         }
 

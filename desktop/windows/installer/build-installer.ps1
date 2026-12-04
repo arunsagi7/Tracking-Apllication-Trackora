@@ -26,6 +26,13 @@ $here       = Split-Path -Parent $MyInvocation.MyCommand.Path          # ...\des
 $projectDir = Split-Path -Parent $here                                 # ...\desktop\windows
 $csproj     = Join-Path $projectDir "Trackora.Desktop\Trackora.Desktop.csproj"
 $publishDir = Join-Path $here "publish"
+$icoFile    = Join-Path $projectDir "Trackora.Desktop\Resources\trackora.ico"
+$bannerFile = Join-Path $here "assets\wizard-banner.png"
+
+if (-not (Test-Path $icoFile) -or -not (Test-Path $bannerFile)) {
+  Write-Host "==> Generating Trackora installer branding assets" -ForegroundColor Cyan
+  & (Join-Path $here "generate-branding.ps1")
+}
 
 Write-Host "==> Cleaning previous publish output" -ForegroundColor Cyan
 if (Test-Path $publishDir) { Remove-Item -Recurse -Force $publishDir }

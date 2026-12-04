@@ -1,68 +1,63 @@
 <UserControl x:Class="Trackora.Desktop.Views.LoginView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid MinHeight="560">
-            <Border Style="{StaticResource CardStyle}" Width="Auto" MaxWidth="440" MinWidth="300"
-                    Margin="24" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="32">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,6">
-                        <Border Width="40" Height="40" CornerRadius="20" Background="{StaticResource NavyBrush}">
-                            <TextBlock Text="T" Foreground="White" FontSize="22" FontWeight="Bold"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <TextBlock Text="Trackora" FontSize="26" FontWeight="Bold" Margin="10,0,0,0"
-                                   Foreground="{StaticResource NavyBrush}" VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBlock Text="Sign in to your workspace" HorizontalAlignment="Center"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,0,0,22" />
+    <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Border Style="{StaticResource GoldGlassCard}" Width="430" Padding="28,24" CornerRadius="22">
+            <StackPanel>
+                <TextBlock Text="Sign in to your workspace" FontSize="18" FontWeight="Bold"
+                           Foreground="{StaticResource GoldBrightBrush}" HorizontalAlignment="Center" Margin="0,0,0,4" />
+                <TextBlock Text="Enter your organization credentials to clock in and start tracking."
+                           Foreground="{StaticResource WarmMutedBrush}" FontSize="12" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,16" />
 
-                    <Border Background="{StaticResource DangerBgBrush}" BorderBrush="#FECACA" BorderThickness="1"
-                            CornerRadius="8" Padding="12,10" Margin="0,0,0,14"
-                            Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding Error}" Foreground="{StaticResource DangerBrush}"
-                                   TextWrapping="Wrap" FontSize="13" />
-                    </Border>
+                <Border Background="#CC7F1D1D" BorderBrush="#EF4444" BorderThickness="1"
+                        CornerRadius="8" Padding="10,8" Margin="0,0,0,12"
+                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Error}" Foreground="#FEE2E2" TextWrapping="Wrap" FontSize="12.5" FontWeight="SemiBold" />
+                </Border>
 
-                    <TextBlock Text="Organization slug" FontWeight="SemiBold" Margin="0,0,0,4" />
-                    <TextBox x:Name="SlugBox" Style="{StaticResource InputText}"
-                             Text="{Binding OrganizationSlug, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBlock Text="{Binding SlugError}" Style="{StaticResource FieldError}" />
+                <TextBlock Text="Organization slug" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,4" />
+                <TextBox x:Name="SlugBox" Style="{StaticResource DarkInputText}"
+                         Text="{Binding OrganizationSlug, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Text="{Binding SlugError}" Foreground="#FECACA" FontSize="11.5" FontWeight="SemiBold" Margin="0,3,0,0" TextWrapping="Wrap" />
 
-                    <TextBlock Text="Email" FontWeight="SemiBold" Margin="0,14,0,4" />
-                    <TextBox Style="{StaticResource InputText}"
-                             Text="{Binding Email, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBlock Text="{Binding EmailError}" Style="{StaticResource FieldError}" />
+                <TextBlock Text="Email" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12.5" Margin="0,10,0,4" />
+                <TextBox Style="{StaticResource DarkInputText}"
+                         Text="{Binding Email, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Text="{Binding EmailError}" Foreground="#FECACA" FontSize="11.5" FontWeight="SemiBold" Margin="0,3,0,0" TextWrapping="Wrap" />
 
-                    <TextBlock Text="Password" FontWeight="SemiBold" Margin="0,14,0,4" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="PasswordInput" Style="{StaticResource InputPassword}"
-                                     Visibility="{Binding IsPasswordHidden, Converter={StaticResource BoolToVis}}" />
-                        <TextBox x:Name="PasswordText" Style="{StaticResource InputText}"
-                                 Visibility="{Binding ShowPassword, Converter={StaticResource BoolToVis}}"
-                                 Text="{Binding Password, UpdateSourceTrigger=PropertyChanged}" />
-                        <ToggleButton Grid.Column="1" Margin="8,0,0,0" Padding="12,0" Cursor="Hand"
-                                      IsChecked="{Binding ShowPassword}" Content="Show / hide"
-                                      ToolTip="Show or hide the password" />
-                    </Grid>
-                    <TextBlock Text="{Binding PasswordError}" Style="{StaticResource FieldError}" />
+                <TextBlock Text="Password" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12.5" Margin="0,10,0,4" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <PasswordBox x:Name="PasswordInput" Style="{StaticResource DarkInputPassword}"
+                                 Visibility="{Binding IsPasswordHidden, Converter={StaticResource BoolToVis}}" />
+                    <TextBox x:Name="PasswordText" Style="{StaticResource DarkInputText}"
+                             Visibility="{Binding ShowPassword, Converter={StaticResource BoolToVis}}"
+                             Text="{Binding Password, UpdateSourceTrigger=PropertyChanged}" />
+                    <ToggleButton Grid.Column="1" Margin="8,0,0,0" Padding="11,0" Cursor="Hand"
+                                  Background="#CC22150A" Foreground="{StaticResource GoldBrightBrush}"
+                                  BorderBrush="#88F59E0B" BorderThickness="1" FontSize="12" FontWeight="SemiBold"
+                                  IsChecked="{Binding ShowPassword}" Content="Show / hide"
+                                  ToolTip="Show or hide the password" />
+                </Grid>
+                <TextBlock Text="{Binding PasswordError}" Foreground="#FECACA" FontSize="11.5" FontWeight="SemiBold" Margin="0,3,0,0" TextWrapping="Wrap" />
 
-                    <CheckBox Content="Remember organization" IsChecked="{Binding RememberOrganization}" Margin="0,16,0,0" />
-                    <CheckBox Content="Keep me signed in on this computer" IsChecked="{Binding KeepSignedIn}"
-                              Margin="0,8,0,0" />
-                    <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="22,2,0,0"
-                               Text="Only an encrypted session key is stored, never your password." />
+                <CheckBox Content="Remember organization" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold"
+                          IsChecked="{Binding RememberOrganization}" Margin="0,12,0,0" />
+                <CheckBox Content="Keep me signed in on this computer" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold"
+                          IsChecked="{Binding KeepSignedIn}" Margin="0,6,0,0" />
+                <TextBlock Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="22,2,0,0"
+                           Text="Only an encrypted session key is stored, never your password." />
 
-                    <Button Style="{StaticResource PrimaryButton}" IsDefault="True" Margin="0,22,0,0"
-                            Content="{Binding ButtonText}" Command="{Binding LoginCommand}" />
-                    <ProgressBar IsIndeterminate="True" Height="3" Margin="0,10,0,0"
-                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
-                </StackPanel>
-            </Border>
-        </Grid>
-    </ScrollViewer>
+                <Button Style="{StaticResource GoldActionPillButton}" IsDefault="True" Margin="0,16,0,0"
+                        Padding="18,10" FontSize="14"
+                        Content="{Binding ButtonText}" Command="{Binding LoginCommand}" />
+                <ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0" Foreground="#F59E0B" Background="#22FFFFFF"
+                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </UserControl>

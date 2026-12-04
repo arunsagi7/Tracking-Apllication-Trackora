@@ -98,4 +98,143 @@
         <Setter Property="BorderBrush" Value="#CBD5E1" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+
+    <!-- Warm Golden-Amber Dark Glassmorphic Theme -->
+    <SolidColorBrush x:Key="GoldAccentBrush" Color="#FBBF24" />
+    <SolidColorBrush x:Key="GoldBrightBrush" Color="#FEF08A" />
+    <SolidColorBrush x:Key="WarmTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="WarmMutedBrush" Color="#EDE0CC" />
+    <SolidColorBrush x:Key="GlassCardBg" Color="#CC1A1008" />
+    <SolidColorBrush x:Key="GlassCardLightBg" Color="#44FFFFFF" />
+    <SolidColorBrush x:Key="GlassBorderBrush" Color="#88F59E0B" />
+    <SolidColorBrush x:Key="GlassBorderSoftBrush" Color="#66FDE68A" />
+
+    <!-- Note: avoid DropShadowEffect directly on text containers so WPF renders crisp unblurred glyphs -->
+    <Style x:Key="GoldGlassCard" TargetType="Border">
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#DF27190D" Offset="0" />
+                    <GradientStop Color="#D9150D06" Offset="1" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#7AFCD34D" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="12,10" />
+    </Style>
+
+    <Style x:Key="DarkPillButtonBase" TargetType="Button">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="14,7" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="18" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.92" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="ClockInPillButton" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#65A30D" Offset="0" />
+                    <GradientStop Color="#3F6212" Offset="1" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#BEF264" />
+    </Style>
+
+    <Style x:Key="BreakPillButton" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#5C3D1E" Offset="0" />
+                    <GradientStop Color="#362210" Offset="1" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#AAF59E0B" />
+    </Style>
+
+    <Style x:Key="EndBreakPillButton" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#473728" Offset="0" />
+                    <GradientStop Color="#2B1F16" Offset="1" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#99E7E5E4" />
+    </Style>
+
+    <Style x:Key="ClockOutPillButton" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#EA580C" Offset="0" />
+                    <GradientStop Color="#B45309" Offset="1" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#FDE047" />
+    </Style>
+
+    <Style x:Key="GoldActionPillButton" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
+        <Setter Property="Foreground" Value="#140C04" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#FEF08A" Offset="0" />
+                    <GradientStop Color="#F59E0B" Offset="1" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush" Value="#FEF9C3" />
+    </Style>
+
+    <Style x:Key="DarkInputText" TargetType="TextBox">
+        <Setter Property="Background" Value="#B0120B05" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="CaretBrush" Value="#FBBF24" />
+        <Setter Property="BorderBrush" Value="#88F59E0B" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="DarkInputPassword" TargetType="PasswordBox">
+        <Setter Property="Background" Value="#B0120B05" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="CaretBrush" Value="#FBBF24" />
+        <Setter Property="BorderBrush" Value="#88F59E0B" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
 </ResourceDictionary>

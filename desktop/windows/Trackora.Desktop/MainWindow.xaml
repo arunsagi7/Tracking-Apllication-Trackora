@@ -3,8 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:Trackora.Desktop.ViewModels"
         xmlns:views="clr-namespace:Trackora.Desktop.Views"
-        Title="Trackora" Width="1000" Height="700" MinWidth="560" MinHeight="600"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource BgBrush}"
+        Title="Trackora" Width="760" Height="760" MinWidth="560" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="CanMinimize"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.ClearTypeHint="Enabled"
+        RenderOptions.BitmapScalingMode="HighQuality"
         FontFamily="Segoe UI">
     <Window.Resources>
         <DataTemplate DataType="{x:Type vm:LoginViewModel}">
@@ -13,6 +19,144 @@
         <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
             <views:DashboardView />
         </DataTemplate>
+
+        <Style x:Key="ChromeIconBtn" TargetType="Button">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Foreground" Value="#FEF08A" />
+            <Setter Property="Background" Value="#8826190B" />
+            <Setter Property="BorderBrush" Value="#99F59E0B" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="14">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#CC5C3812" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.42" />
+                                <Setter Property="Cursor" Value="No" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
-    <ContentControl Content="{Binding Current}" />
+
+    <Viewbox Stretch="Uniform">
+        <Grid Width="844" Height="844" Margin="12">
+            <!-- Separate glow/background layer so DropShadowEffect never rasterizes foreground text -->
+            <Border CornerRadius="422" BorderThickness="5" IsHitTestVisible="False">
+                <Border.BorderBrush>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#FEF08A" Offset="0" />
+                        <GradientStop Color="#F59E0B" Offset="0.45" />
+                        <GradientStop Color="#EA580C" Offset="0.8" />
+                        <GradientStop Color="#FDE047" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.BorderBrush>
+                <Border.Effect>
+                    <DropShadowEffect Color="#F59E0B" BlurRadius="38" ShadowDepth="0" Opacity="0.9" />
+                </Border.Effect>
+                <Border.Background>
+                    <RadialGradientBrush Center="0.5,0.38" GradientOrigin="0.5,0.34" RadiusX="0.65" RadiusY="0.65">
+                        <GradientStop Color="#4A2E12" Offset="0" />
+                        <GradientStop Color="#21140A" Offset="0.55" />
+                        <GradientStop Color="#0D0906" Offset="1" />
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Crisp un-effected foreground container inside circular clip (834x834 inner) -->
+            <Grid Margin="5" MouseLeftButtonDown="OnWindowDrag" Background="Transparent">
+                <Grid.Clip>
+                    <EllipseGeometry Center="417,417" RadiusX="416" RadiusY="416" />
+                </Grid.Clip>
+
+                <!-- Warm ambient backdrop + light contrast scrim so letters pop clearly -->
+                <Image Stretch="UniformToFill" IsHitTestVisible="False" Opacity="0.86" Source="pack://application:,,,/Resources/app-bg.png" />
+                <Rectangle IsHitTestVisible="False">
+                    <Rectangle.Fill>
+                        <RadialGradientBrush Center="0.5,0.48" GradientOrigin="0.5,0.48" RadiusX="0.6" RadiusY="0.6">
+                            <GradientStop Color="#66120B05" Offset="0" />
+                            <GradientStop Color="#44140C06" Offset="0.72" />
+                            <GradientStop Color="#280D0804" Offset="1" />
+                        </RadialGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+
+                <!-- Subtle warm ambient golden sheen inside the circular frame -->
+                <Ellipse Width="360" Height="360" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-40,-70,0" IsHitTestVisible="False">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#28F59E0B" Offset="0" />
+                            <GradientStop Color="#00F59E0B" Offset="1" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse Width="320" Height="320" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-60,0,0,-40" IsHitTestVisible="False">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#24EA580C" Offset="0" />
+                            <GradientStop Color="#00EA580C" Offset="1" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Circular Top Brand Header + Attendance-Gated Window Controls -->
+                    <Grid Grid.Row="0" Margin="110,20,110,4" MouseLeftButtonDown="OnWindowDrag" Background="Transparent">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <!-- Geometric Golden 'T' Mark -->
+                                <Border Width="40" Height="40" CornerRadius="11" Margin="0,0,11,0" VerticalAlignment="Center">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#FDE047" Offset="0" />
+                                            <GradientStop Color="#D97706" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <Viewbox Margin="9"><Path Data="M 6,8 H 22 V 12 H 16.2 V 22 H 11.8 V 12 H 6 Z" Fill="#1A1006" Stretch="Uniform" /></Viewbox>
+                                </Border>
+                                <TextBlock Text="Trackora" Foreground="#FFFFFF" FontSize="31" FontWeight="Bold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Text="Work  ·  Track  ·  Analyse" Foreground="#FEF08A" FontSize="12" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" Margin="0,1,0,0" />
+                        </StackPanel>
+
+                        <!-- Minimize & Close (enabled ONLY once employee enters attendance) -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,42,0">
+                            <Button Style="{StaticResource ChromeIconBtn}" Content="—" Margin="0,0,7,0"
+                                    IsEnabled="{Binding CanMinimizeOrClose}"
+                                    Click="OnMinimizeClick"
+                                    ToolTip="Minimize (unlocked after entering attendance)" />
+                            <Button Style="{StaticResource ChromeIconBtn}" Content="✕"
+                                    IsEnabled="{Binding CanMinimizeOrClose}"
+                                    Click="OnCloseClick"
+                                    ToolTip="Hide to tray (unlocked after entering attendance)" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ContentControl Grid.Row="1" Content="{Binding Current}" Margin="16,0,16,12" />
+                </Grid>
+            </Grid>
+        </Grid>
+    </Viewbox>
 </Window>

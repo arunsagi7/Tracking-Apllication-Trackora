@@ -17,6 +17,14 @@ public static class ActionGuard
     /// <summary>Tracking is "active" only while the server reports an open work session.</summary>
     public static bool IsTrackingActive(MyStatus? status) =>
         status is { State: WorkState.Working or WorkState.OnBreak };
+
+    /// <summary>
+    /// Window minimize/close is enabled once the employee has entered attendance for today
+    /// (clocked in, on break, or completed a session today).
+    /// </summary>
+    public static bool HasEnteredAttendance(MyStatus? status) =>
+        status is { State: WorkState.Working or WorkState.OnBreak or WorkState.ClockedOut }
+        || status?.FirstClockIn is not null;
 }
 
 /// <summary>

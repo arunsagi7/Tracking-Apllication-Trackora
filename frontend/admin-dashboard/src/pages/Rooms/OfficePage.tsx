@@ -36,6 +36,7 @@ import { RoomChatSidebar } from '@/components/virtualOffice/RoomChatSidebar'
 import { createVirtualCameraStream } from '@/components/virtualOffice/VirtualCamera'
 import { useOfficeBase } from '@/hooks/useOfficeBase'
 import { presenceService } from '@/services/presenceService'
+import { notificationService } from '@/services/notificationService'
 import { roomService } from '@/services/roomService'
 import { useAuthStore } from '@/stores/authStore'
 import type { ChatMessage, Contact, Presence, PresenceStatus, Room } from '@/types/room'
@@ -791,16 +792,49 @@ export default function OfficePage() {
 
   // Proximity alert: toast once when a teammate newly comes near you. Camera stays manual —
   // this only lets you know a video call is available; each person turns on their own camera.
+  // Auto-start YOUR camera when someone comes near (each browser still needs its own one-time permission).
+  const toggleCameraRef = useRef<() => void>(() => {})
+  useEffect(() => { toggleCameraRef.current = () => { void toggleCamera() } })
   const prevNearbyIdsRef = useRef<Set<string>>(new Set())
   useEffect(() => {
     const currentIds = new Set(nearbyPresences.map((p) => p.user_id))
     const newcomers = nearbyPresences.filter((p) => !prevNearbyIdsRef.current.has(p.user_id))
     prevNearbyIdsRef.current = currentIds
     if (newcomers.length === 0) return
+    if (isCameraOffRef.current) toggleCameraRef.current()
     const names = newcomers.map((p) => p.user_name || 'Teammate')
     const label = names.length === 1 ? names[0] : `${names[0]} +${names.length - 1} more`
     notify(`\ud83d\udcf9 ${label} ${names.length === 1 ? 'is' : 'are'} near you \u2014 turn on your camera to start a video call.`)
   }, [nearbyPresences, notify])
+
+  // Surface new in-app notifications (incl. new chat messages) as a toast while in the office.
+  const seenNotifIdsRef = useRef<Set<string>>(new Set())
+  const notifPrimedRef = useRef(false)
+  useEffect(() => {
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const items = await notificationService.list(true)
+        if (cancelled) return
+        if (!notifPrimedRef.current) {
+          items.forEach((n) => seenNotifIdsRef.current.add(n.id))
+          notifPrimedRef.current = true
+          return
+        }
+        const fresh = items.filter((n) => !seenNotifIdsRef.current.has(n.id))
+        fresh.forEach((n) => seenNotifIdsRef.current.add(n.id))
+        if (fresh.length > 0) {
+          const n = fresh[0]
+          notify(`${n.sender_name || 'Trackora'}: ${n.title}${n.message ? ' - ' + n.message : ''}`)
+        }
+      } catch {
+        /* ignore polling errors */
+      }
+    }
+    void poll()
+    const iv = window.setInterval(() => { void poll() }, 8000)
+    return () => { cancelled = true; clearInterval(iv) }
+  }, [notify])
 
   const isProximityCallActive = nearbyPresences.length > 0
   const isLocalAway = profile.status_mode === 'Away'

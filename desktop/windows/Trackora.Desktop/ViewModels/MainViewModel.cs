@@ -32,10 +32,10 @@ namespace Trackora.Desktop.ViewModels
             ISessionEvents events, ApiOptions options, ActivityMonitorViewModel monitor, ScreenShareViewModel share)
         {
             _share = share;
-            _share.StateChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
+            _share.StateChanged += (_, _) => RaiseStateChanged();
             _share.Notice += (_, message) => Notice?.Invoke(this, message);
             _monitor = monitor;
-            _monitor.StateChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
+            _monitor.StateChanged += (_, _) => RaiseStateChanged();
             _auth = auth; _profiles = profiles; _status = status; _attendance = attendance;
             _myTasks = myTasks;
             _startup = startup; _session = session; _options = options;
@@ -52,9 +52,17 @@ namespace Trackora.Desktop.ViewModels
         /// <summary>True while the server reports an open work session (used by the tray and the exit prompt).</summary>
         public bool IsWorkSessionActive => _dashboard?.IsWorkSessionActive ?? false;
         public bool IsSignedIn => _session.IsAuthenticated;
+        /// <summary>Window Minimize and Close are unlocked only after the employee enters attendance.</summary>
+        public bool CanMinimizeOrClose => _dashboard?.HasEnteredAttendance ?? false;
 
         /// <summary>Raised whenever sign-in state or the tracking state changes.</summary>
         public event EventHandler? StateChanged;
+
+        private void RaiseStateChanged()
+        {
+            OnPropertyChanged(nameof(CanMinimizeOrClose));
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
 
         /// <summary>A message for the employee (shown as a tray notification).</summary>
         public event EventHandler<string>? Notice;
@@ -74,7 +82,7 @@ namespace Trackora.Desktop.ViewModels
             _share.Stop();
             _ = _share.StopAllAsync("Screen sharing stopped because you signed out.");
             Current = new LoginViewModel(_auth, ShowDashboardAsync, message, Services.OrgPreference.Load(), null, Services.OrgPreference.Save);
-            StateChanged?.Invoke(this, EventArgs.Empty);
+            RaiseStateChanged();
         }
 
         private async Task ShowDashboardAsync()
@@ -82,12 +90,12 @@ namespace Trackora.Desktop.ViewModels
             _dashboard?.Dispose();
             _dashboard = new DashboardViewModel(_profiles, _status, _attendance, _startup, _session, _myTasks, _auth,
                 _options.MonitoringPolicyUri, _options.WebAppUri, LogoutAsync);
-            _dashboard.StatusChanged += (_, _) => StateChanged?.Invoke(this, EventArgs.Empty);
+            _dashboard.StatusChanged += (_, _) => RaiseStateChanged();
             _dashboard.Monitor = _monitor;
             Current = _dashboard;
             _monitor.Start();
             _share.Start();
-            StateChanged?.Invoke(this, EventArgs.Empty);
+            RaiseStateChanged();
             try { await _dashboard.StartAsync(); }
             catch (ApiException) { /* SessionExpired is routed through ISessionEvents */ }
         }

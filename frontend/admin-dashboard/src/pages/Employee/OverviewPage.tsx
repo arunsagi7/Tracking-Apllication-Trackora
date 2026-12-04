@@ -1,6 +1,7 @@
 import { Activity, Clock, Coffee, MoonStar, AlertCircle, RefreshCw } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { AttendanceStatusBadge } from '@/components/attendance/AttendanceStatusBadge'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
@@ -8,12 +9,15 @@ import { PageHeader } from '@/components/common/PageHeader'
 import { StatCard } from '@/components/common/StatCard'
 import { attendanceService } from '@/services/attendanceService'
 import { meService } from '@/services/meService'
-import type { MyStatus } from '@/types/attendance'
+import type { AttendanceRecord, MyStatus } from '@/types/attendance'
 import type { MyActivitySummary } from '@/types/me'
 import { toUserMessage } from '@/utils/apiError'
+import { formatDate } from '@/utils/employee'
 import { formatDuration, formatTime, WORK_STATE_LABELS } from '@/utils/attendance'
 
-interface Data { status: MyStatus; activity: MyActivitySummary }
+interface Data { status: MyStatus; activity: MyActivitySummary; recent: AttendanceRecord[] }
+
+const AUTO_REFRESH_MS = 60_000
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -32,16 +36,25 @@ export default function EmployeeOverviewPage() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([attendanceService.myStatus(), meService.activitySummary({})])
-      .then(([status, activity]) => { if (!cancelled) { setData({ status, activity }); setError(null) } })
+    Promise.all([
+      attendanceService.myStatus(),
+      meService.activitySummary({}),
+      attendanceService.myAttendance({ page: 1, page_size: 5 }),
+    ])
+      .then(([status, activity, history]) => { if (!cancelled) { setData({ status, activity, recent: history.items }); setError(null) } })
       .catch((e: unknown) => { if (!cancelled) setError(toUserMessage(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [tick])
 
-  // Refetch is triggered from an event handler (not synchronously inside the effect):
-  // flipping loading on here keeps the skeleton behaviour while satisfying
-  // react-hooks/set-state-in-effect.
+  // Silent background refresh every minute so the dashboard keeps up with the desktop app
+  // (today's worked/active time and the latest session) without the user clicking Refresh.
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), AUTO_REFRESH_MS)
+    return () => clearInterval(id)
+  }, [])
+
+  // Manual refresh shows the skeleton; the interval above refreshes silently.
   const refresh = () => {
     setLoading(true)
     setTick((t) => t + 1)
@@ -55,6 +68,8 @@ export default function EmployeeOverviewPage() {
         { label: 'Break time', value: formatDuration(data.status.today_break_seconds), icon: Coffee, hint: 'Today' },
       ]
     : []
+
+  const zone = data?.status.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
   return (
     <>
@@ -92,9 +107,40 @@ export default function EmployeeOverviewPage() {
                 {data.status.attendance_status ? <AttendanceStatusBadge status={data.status.attendance_status} /> : <span className="text-ink-muted">Not recorded yet</span>}
               </Field>
               <Field label="Current state">{WORK_STATE_LABELS[data.status.state]}</Field>
-              <Field label="First clock-in">{formatTime(data.status.first_clock_in, data.status.timezone)}</Field>
-              <Field label="Last clock-out">{formatTime(data.status.last_clock_out, data.status.timezone)}</Field>
+              <Field label="First clock-in">{formatTime(data.status.first_clock_in, zone)}</Field>
+              <Field label="Last clock-out">{formatTime(data.status.last_clock_out, zone)}</Field>
             </dl>
+          </Card>
+
+          <Card className="p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-ink">Recent work history</h2>
+              <Link to="/me/history" className="text-sm font-medium text-brand-700 hover:underline">View all</Link>
+            </div>
+            {data.recent.length === 0 ? (
+              <p className="mt-4 text-sm text-ink-muted">No work sessions recorded yet.</p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-line text-xs uppercase tracking-wide text-ink-faint">
+                    <tr>{['Date', 'Status', 'Clock in', 'Clock out', 'Worked'].map((h) => <th key={h} scope="col" className="py-2 pr-4 font-medium">{h}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {data.recent.map((r) => (
+                      <tr key={`${r.attendance_date}-${r.id ?? 'derived'}`}>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-medium text-ink">{formatDate(r.attendance_date)}</td>
+                        <td className="py-2.5 pr-4"><AttendanceStatusBadge status={r.status} /></td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 text-ink-muted">{formatTime(r.first_clock_in, zone)}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 text-ink-muted">
+                          {r.live_state ? <span className="inline-flex items-center gap-1 text-emerald-600"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> In progress</span> : formatTime(r.last_clock_out, zone)}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 text-ink">{formatDuration(r.live_state ? r.live_work_seconds : r.total_work_seconds)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Card>
         </div>
       )}
