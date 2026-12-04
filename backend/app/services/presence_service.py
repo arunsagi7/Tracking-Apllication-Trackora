@@ -211,5 +211,6 @@ class PresenceService:
             pres.is_muted = bool(data.is_muted)
         pres.updated_at = now
         self.db.flush()
+        self.db.commit()
         row = self.repo.row_for_user(self.organization_id, self.user.id)
         return self._to_response(row, now=now)

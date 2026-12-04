@@ -54,6 +54,7 @@ class ChatService:
             organization_id=self.organization_id, sender_user_id=self.user.id,
             room_id=room_id, text=text, is_direct=False,
         ))
+        self.db.commit()
         rows = self.repo.room_messages(self.organization_id, room_id)
         for r in rows:
             if r[0].id == msg.id:
@@ -98,6 +99,7 @@ class ChatService:
                 event_type=NotificationEventType.COMMENT,
                 action_url="/me/rooms",
             ))
+        self.db.commit()
         return self._row_to_response((
             msg,
             self.user.employee.first_name if self.user.employee else None,
