@@ -413,13 +413,14 @@ export default function OfficePage() {
   // LiveKit connection to org's primary virtual office room (if any backend room exists & LiveKit is configured)
   const primaryRoomId = backendRooms[0]?.id ?? null
   useEffect(() => {
-    if (!primaryRoomId) return
+    if (!primaryRoomId) { console.warn('[Trackora LiveKit] no office room available - video disabled'); return }
     let alive = true
     let connectedRoom: LiveKitRoom | null = null
 
     const connectOffice = async () => {
       try {
         const tokenRes = await roomService.token(primaryRoomId)
+        if (!tokenRes?.token || !tokenRes?.server_url) console.warn('[Trackora LiveKit] missing token/server_url', tokenRes)
         if (!alive || !tokenRes.token || !tokenRes.server_url) return
 
         const room = new LiveKitRoom({
@@ -447,6 +448,7 @@ export default function OfficePage() {
             setRemoteScreenSharer({ id: participant.identity, name: participant.name || 'Teammate' })
             setIsScreenSharing(true)
           } else if (pub.source === Track.Source.Camera) {
+            console.info('[Trackora LiveKit] remote CAMERA subscribed from', participant.identity)
             setTrackForParticipant(participant, 'video', track as VideoTrack)
           } else if (pub.source === Track.Source.Microphone) {
             setTrackForParticipant(participant, 'audio', track as AudioTrack)
@@ -469,8 +471,10 @@ export default function OfficePage() {
           room.connect(tokenRes.server_url, tokenRes.token),
           new Promise((_, reject) => window.setTimeout(() => reject(new Error('LiveKit timeout')), 6000)),
         ])
-      } catch {
-        /* LiveKit optional: fall back cleanly to local avatar/WebRTC mode */
+        console.info('[Trackora LiveKit] CONNECTED to room', primaryRoomId, '- existing remotes:', Array.from(room.remoteParticipants.values()).map((rp) => rp.identity))
+        room.on(RoomEvent.ParticipantConnected, (rp: RemoteParticipant) => console.info('[Trackora LiveKit] participant JOINED:', rp.identity, rp.name))
+      } catch (e) {
+        console.error('[Trackora LiveKit] office connect FAILED - falling back to avatars', e)
       }
     }
 
@@ -617,9 +621,12 @@ export default function OfficePage() {
           if (roomRef.current?.state === 'connected' && track) {
             try {
               await roomRef.current.localParticipant.publishTrack(track, { name: 'camera', source: Track.Source.Camera })
-            } catch {
-              /* ignore */
+              console.info('[Trackora LiveKit] camera PUBLISHED to room')
+            } catch (e) {
+              console.error('[Trackora LiveKit] camera publish FAILED', e)
             }
+          } else {
+            console.warn('[Trackora LiveKit] camera NOT published - LiveKit room state:', roomRef.current?.state ?? 'not connected')
           }
         }
       } catch {
