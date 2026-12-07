@@ -41,12 +41,17 @@ class TrackingStatus(ORMModel):
     policy_accepted: bool
     work_session_id: uuid.UUID | None
     server_time: datetime
+    # True only when the employee accepted a policy version that discloses website-domain recording.
+    # The desktop app reads browser addresses only while this is true.
+    website_tracking: bool = False
 
 
 class AppUsageIn(InputModel):
     client_event_id: uuid.UUID
     app_name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     process_id: Annotated[int, Field(ge=0, le=4294967295)]
+    # Website domain when the application is a browser. Reduced to the bare host on the server.
+    domain: Annotated[str, StringConstraints(max_length=2048)] | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime
 
@@ -85,6 +90,7 @@ class TimelineItem(ORMModel):
     duration_seconds: int
     app_name: str | None = None
     process_id: int | None = None
+    domain: str | None = None
     state: ActivityState | None = None
 
 
@@ -107,6 +113,19 @@ class AppUsageSummary(ORMModel):
     date_to: date
     total_seconds: int
     apps: list[AppUsageRow]
+
+
+class WebsiteUsageRow(ORMModel):
+    domain: str
+    total_seconds: int
+    employees: int
+
+
+class WebsiteUsageSummary(ORMModel):
+    date_from: date
+    date_to: date
+    total_seconds: int
+    websites: list[WebsiteUsageRow]
 
 
 class IdleRow(ORMModel):
@@ -162,6 +181,11 @@ class MyAppUsage(ORMModel):
     total_seconds: int
 
 
+class MyWebsiteUsage(ORMModel):
+    domain: str
+    total_seconds: int
+
+
 class ReclassifyIdleRequest(InputModel):
     client_event_id: uuid.UUID
     reason: Annotated[str, StringConstraints(max_length=200)] | None = None
@@ -184,6 +208,7 @@ class MyActivitySummary(ORMModel):
     total_idle_seconds: int
     daily: list[MyDailyActivity]
     apps: list[MyAppUsage]
+    websites: list[MyWebsiteUsage] = []
 
 
 # ---- Application icons (sent once per application by the desktop app) ---------------------------

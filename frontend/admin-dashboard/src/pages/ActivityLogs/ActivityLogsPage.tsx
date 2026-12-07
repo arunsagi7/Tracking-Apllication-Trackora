@@ -1,5 +1,6 @@
-import { ScrollText } from 'lucide-react'
+import { Globe, ScrollText } from 'lucide-react'
 import { useState } from 'react'
+import { UsageBars } from '@/components/activity/UsageBars'
 import { DataState } from '@/components/analytics/DataState'
 import { Card } from '@/components/common/Card'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -18,6 +19,7 @@ const MAX_ROWS = 200
 export default function ActivityLogsPage() {
   const [range, setRange] = useState<Preset>('7d')
   const report = useRemote(`activity-log:${range}`, () => activityService.report(presetRange(range, '', '')))
+  const websites = useRemote(`activity-websites:${range}`, () => activityService.websites(presetRange(range, '', '')))
   const rows = report.data?.rows ?? []
   const shown = rows.slice(0, MAX_ROWS)
 
@@ -25,7 +27,7 @@ export default function ActivityLogsPage() {
     <>
       <PageHeader
         title="Activity Logs"
-        description="Application and idle time per employee and day, recorded only while an employee is clocked in."
+        description="Application, website and idle time per employee and day, recorded only while an employee is clocked in."
         actions={
           <label className="flex items-center gap-2 text-sm text-ink-muted">
             Period
@@ -36,6 +38,21 @@ export default function ActivityLogsPage() {
           </label>
         }
       />
+      <div className="mb-6">
+        {websites.error ? (
+          <p role="alert" className="rounded-lg border border-line bg-white px-5 py-4 text-sm text-ink-muted">Websites could not be loaded: {websites.error}</p>
+        ) : (
+          <UsageBars
+            title="Websites"
+            description="Time on each website in Chrome, Edge, Firefox, Brave and Opera. Only the domain is recorded, never the full address or page."
+            icon={Globe}
+            items={(websites.data?.websites ?? []).map((w) => ({
+              label: w.domain, seconds: w.total_seconds, detail: `${w.employees} ${w.employees === 1 ? 'employee' : 'employees'}`,
+            }))}
+            emptyText={websites.loading ? 'Loading websites…' : 'No website time recorded for this period.'}
+          />
+        )}
+      </div>
       <DataState loading={report.loading} error={report.error} hasData={report.data !== null} onRetry={report.reload}
         empty={report.data !== null && rows.length === 0} emptyIcon={ScrollText} emptyTitle="No activity recorded"
         emptyDescription="No employee uploaded activity for this period. Activity appears after an employee clocks in and accepts the monitoring policy.">

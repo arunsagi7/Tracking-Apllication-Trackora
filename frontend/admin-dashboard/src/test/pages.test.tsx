@@ -11,12 +11,17 @@ import { analyticsService } from '@/services/analyticsService'
 import * as fx from '@/test/fixtures'
 
 vi.mock('@/services/analyticsService', () => ({ analyticsService: { overview: vi.fn(), trends: vi.fn(), apps: vi.fn(), departments: vi.fn() } }))
-vi.mock('@/services/activityService', () => ({ activityService: { report: vi.fn() } }))
+vi.mock('@/services/activityService', () => ({ activityService: { report: vi.fn(), websites: vi.fn() } }))
 
 const analytics = vi.mocked(analyticsService)
 const activity = vi.mocked(activityService)
 
-beforeEach(() => vi.resetAllMocks())
+const noWebsites = { date_from: '2026-11-03', date_to: '2026-11-04', total_seconds: 0, websites: [] }
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  activity.websites.mockResolvedValue(noWebsites)
+})
 
 describe('Dashboard', () => {
   it('shows the real overview numbers and no demo banner or sample data', async () => {
@@ -50,6 +55,26 @@ describe('Activity logs', () => {
       total_usage_seconds: 7200, idle_seconds: 600, active_seconds: 6600, apps: [{ app_name: 'chrome', seconds: 3600 }],
     }],
   }
+
+  it('shows time per website domain, from the server', async () => {
+    activity.report.mockResolvedValue(report)
+    activity.websites.mockResolvedValue({
+      ...noWebsites, total_seconds: 5400,
+      websites: [{ domain: 'github.com', total_seconds: 3600, employees: 2 }, { domain: 'mail.google.com', total_seconds: 1800, employees: 1 }],
+    })
+    render(<ActivityLogsPage />)
+    expect(await screen.findByText('github.com')).toBeInTheDocument()
+    expect(screen.getByText('mail.google.com')).toBeInTheDocument()
+    expect(screen.getByText(/1h 0m · 2 employees/)).toBeInTheDocument()
+    expect(screen.getByText(/30m · 1 employee$/)).toBeInTheDocument()
+    expect(screen.getByText(/Only the domain is recorded/)).toBeInTheDocument()
+  })
+
+  it('says so when no website time was recorded', async () => {
+    activity.report.mockResolvedValue(report)
+    render(<ActivityLogsPage />)
+    expect(await screen.findByText('No website time recorded for this period.')).toBeInTheDocument()
+  })
 
   it('lists real rows from the activity report', async () => {
     activity.report.mockResolvedValue(report)

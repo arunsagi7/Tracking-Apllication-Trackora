@@ -164,7 +164,13 @@ namespace Trackora.Desktop
             sc.AddSingleton<IAppIconProvider, WindowsAppIconProvider>();
             sc.AddSingleton<AppIconSync>();
             sc.AddSingleton(_ => ActivityTrackerOptions.FromEnvironment());
-            sc.AddSingleton<ActivityTracker>();
+            // Website DOMAIN of the browser's active tab (disclosed in the policy; only while the server allows it).
+            sc.AddSingleton<BrowserDomainReader>();
+            sc.AddSingleton<IBrowserDomainProvider>(sp => sp.GetRequiredService<BrowserDomainReader>());
+            sc.AddSingleton(sp => new ActivityTracker(
+                sp.GetRequiredService<IForegroundAppProvider>(), sp.GetRequiredService<IIdleTimeProvider>(),
+                sp.GetRequiredService<ITimeSource>(), sp.GetRequiredService<IActivityQueue>(),
+                sp.GetRequiredService<ActivityTrackerOptions>(), sp.GetRequiredService<IBrowserDomainProvider>()));
             sc.AddSingleton<ActivityUploader>();
             sc.AddSingleton(sp => new TrackingCoordinator(
                 sp.GetRequiredService<ISessionState>(), sp.GetRequiredService<IActivityApi>(),

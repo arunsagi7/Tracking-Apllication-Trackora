@@ -21,7 +21,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.core import clock
+from app.core import clock, monitoring_policy
+from app.core.web_domain import normalize_domain
 from app.core.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
 from app.models.activity import MonitoringPolicyAcceptance
 from app.models.analytics import ApplicationIcon
@@ -44,6 +45,7 @@ from app.schemas.activity import (
     IdleSummary,
     MyActivitySummary,
     MyAppUsage,
+    MyWebsiteUsage,
     MyDailyActivity,
     ReclassifyIdleRequest,
     ReclassifyResult,
@@ -53,6 +55,8 @@ from app.schemas.activity import (
     ReportRow,
     Timeline,
     TimelineItem,
+    WebsiteUsageRow,
+    WebsiteUsageSummary,
     TrackingStatus,
     UploadRequest,
     UploadResult,
@@ -122,6 +126,10 @@ class ActivityService:
         """Acceptance of the policy that applies to this organization now (v3, or v4 after a live-monitoring notice)."""
         return live_monitoring.valid_acceptance(self.db, self.organization_id, employee_id)
 
+    def _website_tracking(self, acceptance: MonitoringPolicyAcceptance | None) -> bool:
+        """Websites are recorded only under a policy version whose wording discloses it (fail closed)."""
+        return acceptance is not None and acceptance.policy_version in monitoring_policy.WEBSITE_TRACKING_VERSIONS
+
     def policy(self) -> PolicyResponse:
         employee = self._my_employee()
         version = live_monitoring.current_policy_version(self.db, self.organization_id)
@@ -158,7 +166,9 @@ class ActivityService:
         if employee.employment_status == EmploymentStatus.INACTIVE:
             return TrackingStatus(allowed=False, reason="EMPLOYEE_INACTIVE", policy_accepted=False,
                                   work_session_id=None, **base)
-        accepted = self._accepted(employee.id) is not None
+        acceptance = self._accepted(employee.id)
+        accepted = acceptance is not None
+        base["website_tracking"] = self._website_tracking(acceptance)
         rules = rules_lib.rules_from_settings(self.attendance.get_settings(self.organization_id))
         close_stale_sessions(self.db, self.organization_id, rules, now, employee_id=employee.id)
         session = self.attendance.active_session(employee.id)
@@ -178,8 +188,11 @@ class ActivityService:
         employee = self._my_employee()
         if len(data.app_events) + len(data.state_events) > MAX_BATCH:
             raise BusinessRuleError(f"Send at most {MAX_BATCH} events per request")
-        if self._accepted(employee.id) is None:
+        acceptance = self._accepted(employee.id)
+        if acceptance is None:
             raise ForbiddenError("Accept the monitoring policy before activity is recorded")
+        # A domain is kept only if the accepted policy discloses it; otherwise it is dropped, never stored.
+        keep_domains = self._website_tracking(acceptance)
         # Organization AND employee are part of the lookup: another person's session is simply "not found".
         session = self.repo.get_session(self.organization_id, employee.id, data.work_session_id)
         if session is None:
@@ -214,6 +227,7 @@ class ActivityService:
                 continue
             app_rows.append(dict(common, client_event_id=e.client_event_id, event_type="FOREGROUND_APP",
                                  app_name=name, process_id=e.process_id,
+                                 domain=normalize_domain(e.domain) if keep_domains else None,
                                  started_at=e.started_at.astimezone(UTC), ended_at=e.ended_at.astimezone(UTC),
                                  duration_seconds=int((e.ended_at - e.started_at).total_seconds())))
         state_rows = []
@@ -324,7 +338,7 @@ class ActivityService:
         end = datetime.combine(local_day + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
         items = [
             TimelineItem(kind="APP", started_at=a.started_at, ended_at=a.ended_at, duration_seconds=a.duration_seconds,
-                         app_name=a.app_name, process_id=a.process_id)
+                         app_name=a.app_name, process_id=a.process_id, domain=a.domain)
             for a in self.repo.timeline_apps(self.organization_id, employee.id, start, end)
         ] + [
             TimelineItem(kind="STATE", started_at=s.started_at, ended_at=s.ended_at, duration_seconds=s.duration_seconds,
@@ -343,6 +357,14 @@ class ActivityService:
             self.organization_id, start, end, self._tz_name(), department_id, employee_id)
         return AppUsageSummary(date_from=start, date_to=end, total_seconds=sum(r[1] for r in rows),
                                apps=[AppUsageRow(app_name=n, total_seconds=s, employees=c) for n, s, c in rows])
+
+    def website_summary(self, d_from, d_to, department_id, employee_id) -> WebsiteUsageSummary:
+        start, end = self._range(d_from, d_to)
+        department_id, employee_id, nothing = self._scope(department_id, employee_id)
+        rows = [] if nothing else self.repo.website_totals(
+            self.organization_id, start, end, self._tz_name(), department_id, employee_id)
+        return WebsiteUsageSummary(date_from=start, date_to=end, total_seconds=sum(r[1] for r in rows),
+                                   websites=[WebsiteUsageRow(domain=d, total_seconds=s, employees=c) for d, s, c in rows])
 
     def idle_summary(self, d_from, d_to, department_id, employee_id) -> IdleSummary:
         start, end = self._range(d_from, d_to)
@@ -412,11 +434,14 @@ class ActivityService:
         apps = [MyAppUsage(app_name=name, total_seconds=secs)
                 for name, secs, _count in self.repo.app_totals(
                     self.organization_id, start, end, tz_name, None, employee.id)]
+        websites = [MyWebsiteUsage(domain=d, total_seconds=secs)
+                    for d, secs, _count in self.repo.website_totals(
+                        self.organization_id, start, end, tz_name, None, employee.id)]
         return MyActivitySummary(
             date_from=start, date_to=end, timezone=tz_name,
             total_active_seconds=sum(x.active_seconds for x in series),
             total_idle_seconds=sum(x.idle_seconds for x in series),
-            daily=series, apps=apps)
+            daily=series, apps=apps, websites=websites)
 
     def reclassify_idle(self, client_event_id, reason) -> ReclassifyResult:
         """The employee marks one of their OWN idle segments as work. Idle stays the ground truth;

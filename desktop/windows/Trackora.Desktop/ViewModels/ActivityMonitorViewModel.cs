@@ -99,7 +99,7 @@ namespace Trackora.Desktop.ViewModels
         public string Reason => _coordinator.Decision.Reason;
 
         public string AppText => _tracker.Mode == TrackingMode.Active
-            ? (_tracker.IsIdle ? "No application recorded while idle" : _tracker.CurrentApp ?? "No application in the foreground")
+            ? (_tracker.IsIdle ? "No application recorded while idle" : (_tracker.CurrentApp is { } app ? (_tracker.CurrentDomain is { } site ? $"{app} · {site}" : app) : "No application in the foreground"))
             : "Not recording";
         public string StateText => _tracker.Mode == TrackingMode.Active ? (_tracker.IsIdle ? "Idle" : "Active") : "—";
         public string IdleRuleText =>

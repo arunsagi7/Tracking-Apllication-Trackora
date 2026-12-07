@@ -44,7 +44,7 @@ public sealed class ActivityUploader
                 var batch = pending.Where(e => e.WorkSessionId == session).ToList();   // one session per request
                 var request = new UploadRequestDto(session,
                     batch.Where(e => e.Kind == ActivityKind.App)
-                         .Select(e => new AppEventDto(e.EventId, e.AppName!, e.ProcessId ?? 0, e.StartedAt, e.EndedAt)).ToList(),
+                         .Select(e => new AppEventDto(e.EventId, e.AppName!, e.ProcessId ?? 0, e.StartedAt, e.EndedAt, e.Domain)).ToList(),
                     batch.Where(e => e.Kind == ActivityKind.State)
                          .Select(e => new StateEventDto(e.EventId, e.State!, e.StartedAt, e.EndedAt)).ToList());
                 try

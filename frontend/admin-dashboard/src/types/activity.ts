@@ -23,3 +23,17 @@ export interface ActivityReport {
   timezone: string
   rows: ReportRow[]
 }
+
+/** GET /activity/websites: time on each website DOMAIN in browsers (never full addresses). */
+export interface WebsiteUsageRow {
+  domain: string
+  total_seconds: number
+  employees: number
+}
+
+export interface WebsiteUsageSummary {
+  date_from: string
+  date_to: string
+  total_seconds: number
+  websites: WebsiteUsageRow[]
+}

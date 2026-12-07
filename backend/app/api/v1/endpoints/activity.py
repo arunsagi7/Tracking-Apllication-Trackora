@@ -22,6 +22,7 @@ from app.schemas.activity import (
     TrackingStatus,
     UploadRequest,
     UploadResult,
+    WebsiteUsageSummary,
 )
 
 router = APIRouter()
@@ -91,6 +92,13 @@ def reclassify_idle(data: ReclassifyIdleRequest, service: ActivityServiceDep, _:
 def apps(service: ActivityServiceDep, _: ManagerDep, date_from: DateFrom = None, date_to: DateTo = None,
          department_id: uuid.UUID | None = None, employee_id: uuid.UUID | None = None):
     return service.app_summary(date_from, date_to, department_id, employee_id)
+
+
+@router.get("/websites", response_model=WebsiteUsageSummary,
+            summary="Time on each website domain in browsers (ADMIN, MANAGER)")
+def websites(service: ActivityServiceDep, _: ManagerDep, date_from: DateFrom = None, date_to: DateTo = None,
+             department_id: uuid.UUID | None = None, employee_id: uuid.UUID | None = None):
+    return service.website_summary(date_from, date_to, department_id, employee_id)
 
 
 @router.get("/idle", response_model=IdleSummary, summary="Idle and active time per employee (ADMIN, MANAGER)")

@@ -18,14 +18,19 @@ productivity analytics for organizations.
 - A hosted HTTPS deployment. The pieces to deploy now exist — backend and frontend `Dockerfile`s,
   GitHub Actions CI (`.github/workflows/ci.yml`), a manual staging-deploy workflow, and Railway
   Infrastructure-as-Code (`.railway/railway.ts`) — but no environment has been stood up yet
-- Screenshots, screen recording and live screen viewing are **deliberately not collected**; the monitoring policy
-  employees accept says so.
+- Screenshots and screen recording are **deliberately not collected**; the monitoring policy employees accept says so.
 
 ## What is monitored
 
-While an employee is clocked in, the desktop app records the name of the foreground application and whether the
-employee is active or idle. It does not record keystrokes, screenshots, window titles, web addresses, clipboard
-contents, or anything on breaks or after clock-out. The wording is in `backend/app/core/monitoring_policy.py`.
+While an employee is clocked in, the desktop app records the name of the foreground application, whether the
+employee is active or idle, and, when the foreground application is a web browser (Chrome, Edge, Firefox, Brave or
+Opera), the **domain** of the active tab (for example `mail.google.com`). Only the domain is kept: never the rest of the
+address, the page title or page content. Website domains are recorded only for employees who accepted policy
+version `2026-12-v7` (or `2026-12-v7d`) or later; the server drops domains otherwise. It does not record keystrokes,
+screenshots, window titles, clipboard contents, or anything on breaks or after clock-out. Administrators and their
+department managers can view an employee's screen live during a work session; the employee always sees a red notice
+and can stop it, and the live view is not recorded. The wording employees accept is in
+`backend/app/core/monitoring_policy.py`.
 
 ## Attendance rules worth knowing
 

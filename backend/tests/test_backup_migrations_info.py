@@ -9,7 +9,7 @@ VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 
 def test_discovers_single_head_from_real_tree():
     head = discover_head(VERSIONS)
-    assert head == "a2c4e6f8b1d3"
+    assert head == "d6f8b0c2e4a7"
 
 
 def test_revision_chain_is_complete_and_connected():

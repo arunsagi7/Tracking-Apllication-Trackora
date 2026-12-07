@@ -5,13 +5,14 @@ namespace Trackora.Core.Activity;
 public enum TrackingMode { Stopped, Paused, Active }
 public enum ActivityKind { App, State }
 
-/// <summary>The application in the foreground. Only the process name and number: never a window title.</summary>
+/// <summary>The application in the foreground. Only the process name and number: never a window title.
+/// For a browser, the tracker may add the active tab's DOMAIN (see <see cref="IBrowserDomainProvider"/>).</summary>
 public sealed record ForegroundApp(long ProcessId, string Name);
 
 /// <summary>One recorded segment, queued locally until it is uploaded. Ids make uploads idempotent.</summary>
 public sealed record ActivityEvent(
     Guid EventId, Guid EmployeeId, Guid WorkSessionId, ActivityKind Kind, string? AppName, long? ProcessId,
-    string? State, DateTimeOffset StartedAt, DateTimeOffset EndedAt)
+    string? State, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string? Domain = null)
 {
     public long DurationSeconds => (long)Math.Floor((EndedAt - StartedAt).TotalSeconds);
 }
@@ -30,9 +31,10 @@ public sealed record AcceptPolicyRequest(string Version);
 /// <summary>GET /activity/tracking-status: the server decides whether recording is allowed right now.</summary>
 public sealed record TrackingStatusDto(
     bool Allowed, string Reason, string PolicyVersion, bool PolicyAccepted, Guid? WorkSessionId,
-    DateTimeOffset ServerTime);
+    DateTimeOffset ServerTime, bool WebsiteTracking = false);
 
-public sealed record AppEventDto(Guid ClientEventId, string AppName, long ProcessId, DateTimeOffset StartedAt, DateTimeOffset EndedAt);
+public sealed record AppEventDto(Guid ClientEventId, string AppName, long ProcessId, DateTimeOffset StartedAt, DateTimeOffset EndedAt,
+    string? Domain = null);
 public sealed record StateEventDto(Guid ClientEventId, string State, DateTimeOffset StartedAt, DateTimeOffset EndedAt);
 
 /// <summary>Only the work session id is sent. The server takes employee and organization from the token.</summary>

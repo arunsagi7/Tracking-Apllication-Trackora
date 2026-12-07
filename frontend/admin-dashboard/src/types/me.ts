@@ -19,6 +19,13 @@ export interface MyActivitySummary {
   total_idle_seconds: number
   daily: MyDailyActivity[]
   apps: MyAppUsage[]
+  /** Website domains in browsers (absent from older servers). */
+  websites?: MyWebsiteUsage[]
+}
+
+export interface MyWebsiteUsage {
+  domain: string
+  total_seconds: number
 }
 
 export interface BreakRecord {

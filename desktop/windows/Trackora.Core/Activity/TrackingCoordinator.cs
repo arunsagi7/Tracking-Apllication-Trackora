@@ -82,6 +82,8 @@ public sealed class TrackingCoordinator
                 if (_workSession != ws && _tracker.Mode == TrackingMode.Active) _tracker.Stop(); // new session: start clean
                 _workSession = ws;
                 _tracker.Start(employee, ws); // no-op when already running this session
+                // Websites only when the policy the employee accepted discloses it (the server decides).
+                _tracker.WebsiteTracking = status.WebsiteTracking;
                 Decision = decision;
                 Changed?.Invoke(this, EventArgs.Empty);
             }
@@ -109,6 +111,7 @@ public sealed class TrackingCoordinator
 
     private void Apply(TrackingMode mode, string reason)
     {
+        _tracker.WebsiteTracking = false;
         switch (mode)
         {
             case TrackingMode.Stopped: _tracker.Stop(); break;

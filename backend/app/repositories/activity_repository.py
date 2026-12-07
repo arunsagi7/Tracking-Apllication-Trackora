@@ -104,6 +104,15 @@ class ActivityRepository:
              .where(*cond).group_by(m.app_name).order_by(func.sum(m.duration_seconds).desc(), m.app_name))
         return [(n, int(s), int(c)) for n, s, c in self.db.execute(q)]
 
+    def website_totals(self, organization_id, d_from, d_to, tz, department_id, employee_id):
+        m = ApplicationUsageEvent
+        _, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)
+        q = (select(m.domain, func.sum(m.duration_seconds), func.count(func.distinct(m.employee_id)))
+             .join(Employee, (Employee.id == m.employee_id) & (Employee.organization_id == m.organization_id))
+             .where(*cond, m.domain.is_not(None))
+             .group_by(m.domain).order_by(func.sum(m.duration_seconds).desc(), m.domain))
+        return [(d, int(s), int(c)) for d, s, c in self.db.execute(q)]
+
     def state_totals_by_employee(self, organization_id, d_from, d_to, tz, department_id, employee_id):
         m = ActivityStateEvent
         _, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)

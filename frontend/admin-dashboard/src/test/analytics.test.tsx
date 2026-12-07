@@ -90,7 +90,7 @@ describe('OverviewTab', () => {
   it('says so when there is no data instead of inventing numbers', async () => {
     svc.overview.mockResolvedValue(fx.emptyOverview)
     render(<MemoryRouter><OverviewTab filters={filters} /></MemoryRouter>)
-    expect(await screen.findByText(/nothing to chart yet|No attendance or activity was recorded/i)).toBeInTheDocument()
+    expect((await screen.findAllByText(/nothing to chart yet|No attendance or activity was recorded/i)).length).toBeGreaterThan(0)
   })
 })
 

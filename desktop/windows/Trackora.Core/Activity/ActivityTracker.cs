@@ -3,7 +3,9 @@ namespace Trackora.Core.Activity;
 /// <summary>
 /// Records which application is in the foreground and whether the employee is active or idle, but ONLY
 /// while <see cref="Mode"/> is Active (an authorized, confirmed work session). Call <see cref="Tick"/>
-/// every couple of seconds. It never reads window titles, keystrokes, clipboard or screen contents.
+/// every couple of seconds. It never reads window titles, keystrokes, clipboard or screen contents. For a web
+/// browser it records the active tab's DOMAIN only, and only while <see cref="WebsiteTracking"/> is true (the server
+/// sets it when the employee accepted a policy that discloses website recording).
 ///
 /// Idle uses a grace model: after <see cref="ActivityTrackerOptions.IdleWarningThreshold"/> of no input a
 /// countdown warning is raised; if input resumes it is canceled; only once the countdown has also elapsed
@@ -17,22 +19,47 @@ public sealed class ActivityTracker
     private readonly ITimeSource _time;
     private readonly IActivityQueue _queue;
     private readonly ActivityTrackerOptions _options;
+    private readonly IBrowserDomainProvider? _domains;
     private readonly object _gate = new();
+    private bool _websiteTracking;
+
+    /// <summary>A browser segment that opened before its domain was read may take the domain within this window
+    /// instead of being split into a tiny "unknown site" piece.</summary>
+    internal static readonly TimeSpan DomainSettle = TimeSpan.FromSeconds(5);
 
     private Guid _employee, _session;
     private DateTimeOffset _trackingStart;
-    private (long Pid, string Name, DateTimeOffset Start)? _app;
+    private (long Pid, string Name, string? Domain, DateTimeOffset Start)? _app;
     private (bool Idle, DateTimeOffset Start)? _state;
     private bool _warning;   // the countdown warning is currently showing (inactivity past the warning threshold)
     private TimeSpan? _lastSpan;          // diagnostics
     private DateTimeOffset? _lastInputAt; // diagnostics
 
     public ActivityTracker(IForegroundAppProvider foreground, IIdleTimeProvider idle, ITimeSource time,
-        IActivityQueue queue, ActivityTrackerOptions? options = null)
+        IActivityQueue queue, ActivityTrackerOptions? options = null, IBrowserDomainProvider? domains = null)
     {
         _foreground = foreground; _idle = idle; _time = time; _queue = queue;
         _options = options ?? new ActivityTrackerOptions();
+        _domains = domains;
     }
+
+    /// <summary>Record the website domain of browsers. Off by default; turning it off closes the current
+    /// browser segment so no later time is attributed to a website.</summary>
+    public bool WebsiteTracking
+    {
+        get { lock (_gate) return _websiteTracking; }
+        set
+        {
+            lock (_gate)
+            {
+                if (_websiteTracking == value) return;
+                _websiteTracking = value;
+                if (!value && _app?.Domain is not null && Mode == TrackingMode.Active) CloseApp(_time.UtcNow);
+            }
+        }
+    }
+
+    public string? CurrentDomain { get { lock (_gate) return _app?.Domain; } }
 
     public TrackingMode Mode { get; private set; } = TrackingMode.Stopped;
     public string? CurrentApp { get { lock (_gate) return _app?.Name; } }
@@ -97,7 +124,7 @@ public sealed class ActivityTracker
         lock (_gate)
         {
             if (Mode != TrackingMode.Active) return;
-            var before = (_app?.Name, _state?.Idle);
+            var before = (_app?.Name, _app?.Domain, _state?.Idle);
             var now = _time.UtcNow;
             var span = _idle.GetIdleTime();
             if (span < TimeSpan.Zero) span = TimeSpan.Zero;
@@ -163,7 +190,7 @@ public sealed class ActivityTracker
             }
 
             if (!_state.Value.Idle) UpdateApp(now, resumedAt ?? now);
-            changed = before != (_app?.Name, _state?.Idle);
+            changed = before != (_app?.Name, _app?.Domain, _state?.Idle);
         }
         if (warnUntilIdle is { } u) IdleWarningStarted?.Invoke(u);
         if (warnCanceled) IdleWarningCanceled?.Invoke(this, EventArgs.Empty);
@@ -176,18 +203,36 @@ public sealed class ActivityTracker
     {
         var fg = _foreground.GetForegroundApp();
         if (fg is null || string.IsNullOrWhiteSpace(fg.Name)) { CloseApp(now); return; }
-        if (_app is null) { _app = (fg.ProcessId, fg.Name, openAt); AppOpened?.Invoke(fg); return; }
-        if (_app.Value.Pid != fg.ProcessId || _app.Value.Name != fg.Name)
+        var domain = ReadDomain(fg);
+        if (_app is null) { _app = (fg.ProcessId, fg.Name, domain, openAt); AppOpened?.Invoke(fg); return; }
+        var a = _app.Value;
+        if (a.Pid != fg.ProcessId || a.Name != fg.Name)
         {
             CloseApp(now);                              // foreground changed
-            _app = (fg.ProcessId, fg.Name, now);
+            _app = (fg.ProcessId, fg.Name, domain, now);
             AppOpened?.Invoke(fg);
         }
-        else if (now - _app.Value.Start >= _options.MaxSegment)
+        else if (a.Domain is null && domain is not null && now - a.Start <= DomainSettle)
+        {
+            _app = (a.Pid, a.Name, domain, a.Start);    // the domain arrived just after the browser came forward
+        }
+        else if (!string.Equals(a.Domain, domain, StringComparison.Ordinal))
+        {
+            CloseApp(now);                              // same browser, another website (or none)
+            _app = (fg.ProcessId, fg.Name, domain, now);
+        }
+        else if (now - a.Start >= _options.MaxSegment)
         {
             CloseApp(now);                              // same app, saved in pieces
-            _app = (fg.ProcessId, fg.Name, now);
+            _app = (fg.ProcessId, fg.Name, domain, now);
         }
+    }
+
+    private string? ReadDomain(ForegroundApp fg)
+    {
+        if (!_websiteTracking || _domains is null || !BrowserApps.IsBrowser(fg.Name)) return null;
+        try { return WebDomain.Normalize(_domains.GetDomain(fg)); }   // normalized again: never more than a host
+        catch (Exception) { return null; }                              // a reader problem never stops tracking
     }
 
     private void CloseAll(DateTimeOffset at)
@@ -201,7 +246,8 @@ public sealed class ActivityTracker
     private void CloseApp(DateTimeOffset at)
     {
         if (_app is { } a)
-            Emit(new ActivityEvent(Guid.NewGuid(), _employee, _session, ActivityKind.App, a.Name, a.Pid, null, a.Start, at));
+            Emit(new ActivityEvent(Guid.NewGuid(), _employee, _session, ActivityKind.App, a.Name, a.Pid, null, a.Start, at,
+                a.Domain));
         _app = null;
     }
 

@@ -74,6 +74,9 @@ class ApplicationUsageEvent(CreatedAtMixin, Base):
     event_type: Mapped[str] = mapped_column(String(24), default="FOREGROUND_APP", server_default="FOREGROUND_APP")
     app_name: Mapped[str] = mapped_column(String(255))
     process_id: Mapped[int] = mapped_column(BigInteger)
+    # Website DOMAIN in the browser's active tab (e.g. "mail.google.com"); NULL for non-browser applications.
+    # Never a full address: app/core/web_domain.py reduces whatever arrives to the host before it is stored.
+    domain: Mapped[str | None] = mapped_column(String(253), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     duration_seconds: Mapped[int] = mapped_column(Integer)

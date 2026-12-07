@@ -4,10 +4,11 @@ Bump ``POLICY_VERSION`` whenever the text changes: every employee then has to ac
 The wording is deliberately specific about what is and is NOT collected.
 """
 
-POLICY_VERSION = "2026-11-v6"
+POLICY_VERSION = "2026-12-v7"  # v7: website domains in browsers; live-view wording made consistent
 POLICY_TITLE = "Trackora work-activity monitoring policy"
 POLICY_SUMMARY = (
-    "While you are clocked in, the Trackora desktop app records which application is in the foreground "
+    "While you are clocked in, the Trackora desktop app records which application is in the foreground, "
+    "the website domain (for example 'mail.google.com') when that application is a web browser, "
     "and whether you are active or idle. This information is shown to your administrators and managers "
     "to understand work time. If your organization has turned on automatic clock-in, the app clocks you "
     "in automatically when you open it, once you are signed in and have accepted this policy, and "
@@ -20,20 +21,22 @@ POLICY_COLLECTED = [
     "The name of the application in the foreground (for example 'chrome' or 'excel') and its process number.",
     "Once per application: the icon and product name built into its program file (for example 'Google Chrome'), so the dashboard can show it. This describes the application, not you.",
     "When you switched to and away from each application, and how long you used it.",
+    "When the foreground application is a web browser (Chrome, Edge, Firefox, Brave or Opera): the domain of the website in the active tab, for example 'mail.google.com' or 'github.com'. Only the domain is kept, never the rest of the address, the page title or what is on the page.",
     "Whether you were active or idle, and when that changed. You are counted as idle only after about 4 minutes without a key press, mouse click or scroll — moving the mouse pointer alone does not count as activity — and only after a 30-second on-screen countdown that a key press, click or scroll cancels.",
     "When you return from idle, Trackora shows how long you were away and lets you keep that time as idle (the default) or mark it as work. Idle time is never counted as work automatically, and your choice is recorded.",
 ]
 POLICY_NOT_COLLECTED = [
     "Keystrokes, passwords or anything you type.",
     "Screenshots or screen recordings. Trackora never records or stores your screen.",
-    "Your screen at any time you have not approved. A live view starts only after you approve a specific request.",
-    "Window titles, web addresses, document names or document contents.",
+    "Your screen outside a work session, during a break, or after clock-out or sign-out. A live view is always shown to you with a red notice that you can stop.",
+    "Window titles, page titles, full web addresses (the page path, search terms or anything after the domain), document names or document contents.",
     "Clipboard contents, messages or emails.",
     "Anything while you are not clocked in or while you are on a break.",
 ]
 POLICY_PURPOSES = [
     "Show how work time is spent across applications.",
     "Show idle and active time within a work session.",
+    "Show which websites work time in a browser is spent on, by domain.",
 ]
 POLICY_SCREEN_SHARING = [
     "While you are clocked in and not on a break, an administrator of your organization, or your own department's "
@@ -52,11 +55,11 @@ POLICY_SCREEN_SHARING = [
 # (see app/services/live_monitoring.py). Every other organization keeps version 3 above, with per-request consent.
 # DRAFT WORDING: it must be approved by the organization's legal review before an authorization is recorded.
 
-DIRECT_POLICY_VERSION = "2026-12-v6"
+DIRECT_POLICY_VERSION = "2026-12-v7d"  # v7: website domains in browsers
 DIRECT_POLICY_TITLE = "Trackora work-activity and live screen monitoring policy"
 DIRECT_POLICY_SUMMARY = (
-    "While you are clocked in, the Trackora desktop app records which application is in the foreground and whether "
-    "you are active or idle. Your organization has also authorized live screen viewing: during your work session, an "
+    "While you are clocked in, the Trackora desktop app records which application is in the foreground, the website "
+    "domain when that application is a web browser, and whether you are active or idle. Your organization has also authorized live screen viewing: during your work session, an "
     "authorized administrator, or your own department's manager, can view your screen live without asking you first "
     "each time. You always see when this happens and you can always stop it. Nothing is recorded outside a work "
     "session, during a break, or before you sign in and accept this policy."
@@ -71,7 +74,7 @@ DIRECT_POLICY_NOT_COLLECTED = [
     "Your screen outside a work session, during a break, after clock-out or sign-out.",
     "Your screen without the red indicator showing on your screen.",
     "Sound from your computer or microphone, or your camera.",
-    "Window titles, web addresses, document names or document contents (except what is visible during a live view).",
+    "Window titles, page titles, full web addresses (the page path, search terms or anything after the domain), document names or document contents (except what is visible during a live view).",
     "Clipboard contents, messages or emails (except what is visible during a live view).",
 ]
 DIRECT_POLICY_PURPOSES = [
@@ -120,3 +123,8 @@ DIRECT_POLICY_SENSITIVE = [
     "Viewers must not copy, photograph or share what they see, and must only use it for the reason they gave.",
     "Information seen during a live view is handled under your organization's confidentiality and data-protection rules.",
 ]
+
+
+# Policy versions whose wording discloses website-domain recording. The server stores a domain only for an employee
+# whose accepted policy is one of these, and tells the desktop app not to read browsers otherwise (fail closed).
+WEBSITE_TRACKING_VERSIONS = frozenset({POLICY_VERSION, DIRECT_POLICY_VERSION})
