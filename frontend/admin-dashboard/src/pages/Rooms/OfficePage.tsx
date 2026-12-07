@@ -113,16 +113,27 @@ function CallViewVideoTile({
   )
 }
 
-function CallViewAudioPlayer({ track }: { track?: AudioTrack | MediaStreamTrack | Track | null }) {
+/** Plays one colleague's voice. If the browser blocks autoplay, it plays again on the next click or key press. */
+function CallViewAudioPlayer({ track, onBlocked }: { track?: AudioTrack | MediaStreamTrack | Track | null; onBlocked?: () => void }) {
   const audioRef = useRef<HTMLAudioElement>(null)
+  const onBlockedRef = useRef(onBlocked)
+  useEffect(() => {
+    onBlockedRef.current = onBlocked
+  })
 
   useEffect(() => {
     const el = audioRef.current
     if (!el || !track) return
+    const retryOnGesture = () => {
+      onBlockedRef.current?.()
+      const retry = () => { void el.play().catch(() => {}) }
+      document.addEventListener('pointerdown', retry, { once: true })
+      document.addEventListener('keydown', retry, { once: true })
+    }
     if ('attach' in track && typeof track.attach === 'function') {
       try {
         track.attach(el)
-        void el.play().catch(() => {})
+        void el.play().catch(retryOnGesture)
       } catch {
         /* ignore */
       }
@@ -137,7 +148,7 @@ function CallViewAudioPlayer({ track }: { track?: AudioTrack | MediaStreamTrack 
     }
     if (track instanceof MediaStreamTrack) {
       el.srcObject = new MediaStream([track])
-      void el.play().catch(() => {})
+      void el.play().catch(retryOnGesture)
       return () => {
         el.srcObject = null
       }
@@ -614,8 +625,15 @@ export default function OfficePage() {
       presenceService.update({ is_muted: false }).catch(() => {})
     } else {
       if (roomRef.current?.state === 'connected') {
+        const lp = roomRef.current.localParticipant
         try {
-          await roomRef.current.localParticipant.setMicrophoneEnabled(false)
+          const ownMic = localAudioStreamRef.current?.getAudioTracks()[0]
+          const pub = lp.getTrackPublication(Track.Source.Microphone)
+          if (ownMic && pub?.track && pub.track.mediaStreamTrack === ownMic) {
+            await lp.unpublishTrack(pub.track)   // a raw mic we published: remove it, so unmuting creates a new one
+          } else {
+            await lp.setMicrophoneEnabled(false)
+          }
         } catch {
           /* ignore */
         }
@@ -913,6 +931,13 @@ export default function OfficePage() {
     void poll()
     const iv = window.setInterval(() => { void poll() }, 8000)
     return () => { cancelled = true; clearInterval(iv) }
+  }, [notify])
+
+  const audioBlockedToldRef = useRef(false)
+  const announceAudioBlocked = useCallback(() => {
+    if (audioBlockedToldRef.current) return
+    audioBlockedToldRef.current = true
+    notify('Click anywhere to hear your colleagues (your browser paused the sound).')
   }, [notify])
 
   const isProximityCallActive = nearbyPresences.length > 0
@@ -1726,7 +1751,6 @@ export default function OfficePage() {
                         <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{p.name}</span>
                       </div>
                       <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: p.isAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
-                      <CallViewAudioPlayer track={p.audioTrack} />
                     </div>
                   ))}
                 </div>
@@ -2013,6 +2037,13 @@ export default function OfficePage() {
         </div>
       )}
 
+      {/* Colleagues' voices. Mounted once, whatever is on screen: hiding the mini video card, switching between
+          Space and Call view or opening picture-in-picture must never silence the call. */}
+      <div aria-hidden style={{ display: 'none' }}>
+        {remoteCallParticipants.filter((p) => !p.isAway && p.audioTrack).map((p) => (
+          <CallViewAudioPlayer key={p.id} track={p.audioTrack} onBlocked={announceAudioBlocked} />
+        ))}
+      </div>
       {toastText && (
         <div style={{ position: 'fixed', top: 76, left: '50%', transform: 'translateX(-50%)', zIndex: 1100, backgroundColor: '#0f172a', color: '#ffffff', padding: '8px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: '0 8px 24px rgba(0,0,0,0.28)' }}>
           {toastText}

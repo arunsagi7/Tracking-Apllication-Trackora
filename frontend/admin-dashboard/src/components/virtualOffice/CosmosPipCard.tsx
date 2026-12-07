@@ -37,7 +37,6 @@ function CornerParticipantTile({
   isFullScreen: boolean
 }) {
   const vidRef = useRef<HTMLVideoElement>(null)
-  const audioRef = useRef<HTMLAudioElement>(null)
 
   useEffect(() => {
     const el = vidRef.current
@@ -72,34 +71,7 @@ function CornerParticipantTile({
     }
   }, [participant.isCameraOn, participant.isLocal, participant.videoStream, participant.videoTrack, localCameraStream, localCameraTrack])
 
-  useEffect(() => {
-    const audioEl = audioRef.current
-    const aTrack = participant.audioTrack
-    if (!audioEl || participant.isLocal || !aTrack) return
-    if (isAttachable(aTrack)) {
-      try {
-        aTrack.attach(audioEl)
-      } catch {
-        /* ignore */
-      }
-      return () => {
-        try {
-          aTrack.detach(audioEl)
-        } catch {
-          /* ignore */
-        }
-        audioEl.srcObject = null
-      }
-    }
-    if (aTrack instanceof MediaStreamTrack) {
-      audioEl.srcObject = new MediaStream([aTrack])
-      void audioEl.play().catch(() => {})
-      return () => {
-        audioEl.srcObject = null
-      }
-    }
-  }, [participant.audioTrack, participant.isLocal])
-
+  // Voices are played once by the office page (always mounted), not by each tile: no silence, no echo.
   const showVideo =
     participant.isCameraOn &&
     !participant.isAway &&
@@ -121,7 +93,6 @@ function CornerParticipantTile({
         justifyContent: 'center',
       }}
     >
-      {!participant.isLocal && <audio ref={audioRef} autoPlay playsInline />}
       {showVideo ? (
         <video ref={vidRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       ) : (

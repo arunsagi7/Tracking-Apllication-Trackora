@@ -96,38 +96,8 @@ function ParticipantCard({
   onToggleCam?: () => void
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
-  const audioRef = useRef<HTMLAudioElement>(null)
 
-  useEffect(() => {
-    if (participant.isLocal) return
-    const audioEl = audioRef.current
-    const track = participant.audioTrack
-    if (!audioEl || !track) return
-
-    if (isAttachable(track)) {
-      try {
-        track.attach(audioEl)
-        void audioEl.play().catch(() => {})
-      } catch {
-        /* ignore attach error */
-      }
-      return () => {
-        try {
-          track.detach(audioEl)
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-    if (track instanceof MediaStreamTrack) {
-      audioEl.srcObject = new MediaStream([track])
-      void audioEl.play().catch(() => {})
-      return () => {
-        audioEl.srcObject = null
-      }
-    }
-  }, [participant.audioTrack, participant.isLocal])
-
+  // Voices are played once by the office page (always mounted), not by each tile: no silence, no echo.
   useEffect(() => {
     const videoEl = videoRef.current
     if (!videoEl || !participant.isCameraOn) {
@@ -197,7 +167,6 @@ function ParticipantCard({
         border: participant.isLocal ? '2px solid rgba(255, 255, 255, 0.15)' : '2px solid transparent',
       }}
     >
-      {!participant.isLocal && !participant.isAway && <audio ref={audioRef} autoPlay playsInline />}
       {participant.customStatus && (
         <div
           style={{
