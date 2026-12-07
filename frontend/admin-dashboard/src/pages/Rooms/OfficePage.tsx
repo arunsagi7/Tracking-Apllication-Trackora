@@ -434,6 +434,8 @@ export default function OfficePage() {
   const primaryRoomId = useMemo(() => pickOfficeRoomId(backendRooms), [backendRooms])
   // "Coming to you" alerts: who announced themselves recently (so the saved notification is not shown twice).
   const recentVisitorsRef = useRef<Map<string, number>>(new Map())
+  const republishRef = useRef<() => void>(() => {})
+  const videoErrorRef = useRef<(message: string) => void>(() => {})
   const visitAlertRef = useRef<(from: string) => void>(() => {})
   useEffect(() => {
     if (!primaryRoomId) { console.warn('[Trackora LiveKit] no office room available - video disabled'); return }
@@ -500,26 +502,43 @@ export default function OfficePage() {
           }
         })
 
-        await Promise.race([
-          room.connect(tokenRes.server_url, tokenRes.token),
-          new Promise((_, reject) => window.setTimeout(() => reject(new Error('LiveKit timeout')), 6000)),
-        ])
+        // Publish whatever camera / microphone is already on, every time the room (re)connects. A camera or mic
+        // turned on while the room was still connecting was otherwise never sent, so colleagues saw and heard
+        // nothing while you saw yourself. Runs one at a time, so a track is never published twice.
+        const publishLocalMedia = async () => {
+          if (!alive || room.state !== 'connected') return
+          const lp = room.localParticipant
+          const cam = localVideoStreamRef.current?.getVideoTracks()[0]
+          if (cam && cam.readyState === 'live' && !lp.getTrackPublication(Track.Source.Camera)) {
+            await lp.publishTrack(cam, { name: 'camera', source: Track.Source.Camera })
+              .then(() => console.info('[Trackora LiveKit] camera PUBLISHED to room'))
+              .catch((e) => console.error('[Trackora LiveKit] camera publish FAILED', e))
+          }
+          const mic = localAudioStreamRef.current?.getAudioTracks()[0]
+          if (mic && mic.readyState === 'live' && !lp.getTrackPublication(Track.Source.Microphone)) {
+            await lp.publishTrack(mic, { name: 'microphone', source: Track.Source.Microphone }).catch(() => {})
+          }
+        }
+        let publishing: Promise<void> = Promise.resolve()
+        const queuePublish = () => { publishing = publishing.then(publishLocalMedia).catch(() => {}) }
+        republishRef.current = queuePublish
+        room.on(RoomEvent.Connected, queuePublish)
+        room.on(RoomEvent.Reconnected, queuePublish)
+        room.on(RoomEvent.Disconnected, (reason) => console.warn('[Trackora LiveKit] DISCONNECTED', reason))
+
+        // No artificial time limit: LiveKit has its own. The old 6-second race gave up on slower networks while
+        // the room still connected in the background, and then nothing was ever published.
+        await room.connect(tokenRes.server_url, tokenRes.token)
         if (!alive) return
-        // A camera or microphone turned on before the room finished connecting (for example the automatic camera
-        // when a colleague comes near) was never published, so nobody saw it. Publish it now.
-        const lp = room.localParticipant
-        const cam = localVideoStreamRef.current?.getVideoTracks()[0]
-        if (cam && cam.readyState === 'live' && !lp.getTrackPublication(Track.Source.Camera)) {
-          await lp.publishTrack(cam, { name: 'camera', source: Track.Source.Camera }).catch((e) => console.error('[Trackora LiveKit] camera publish FAILED', e))
-        }
-        const mic = localAudioStreamRef.current?.getAudioTracks()[0]
-        if (mic && mic.readyState === 'live' && !lp.getTrackPublication(Track.Source.Microphone)) {
-          await lp.publishTrack(mic, { name: 'microphone', source: Track.Source.Microphone }).catch(() => {})
-        }
+        queuePublish()
         console.info('[Trackora LiveKit] CONNECTED to room', primaryRoomId, '- existing remotes:', Array.from(room.remoteParticipants.values()).map((rp) => rp.identity))
         room.on(RoomEvent.ParticipantConnected, (rp: RemoteParticipant) => console.info('[Trackora LiveKit] participant JOINED:', rp.identity, rp.name))
       } catch (e) {
         console.error('[Trackora LiveKit] office connect FAILED - falling back to avatars', e)
+        if (alive) {
+          const reason = e instanceof Error ? e.message : String(e)
+          videoErrorRef.current(`Video and audio could not connect, so colleagues cannot see or hear you (${reason.slice(0, 120)}). Reload the page to try again.`)
+        }
       }
     }
 
@@ -670,16 +689,9 @@ export default function OfficePage() {
           setLocalVideoTrack(track)
           setIsCameraOff(false)
           presenceService.update({ is_camera_on: true }).catch(() => {})
-          if (roomRef.current?.state === 'connected' && track && !roomRef.current.localParticipant.getTrackPublication(Track.Source.Camera)) {
-            try {
-              await roomRef.current.localParticipant.publishTrack(track, { name: 'camera', source: Track.Source.Camera })
-              console.info('[Trackora LiveKit] camera PUBLISHED to room')
-            } catch (e) {
-              console.error('[Trackora LiveKit] camera publish FAILED', e)
-            }
-          } else {
-            console.warn('[Trackora LiveKit] camera NOT published - LiveKit room state:', roomRef.current?.state ?? 'not connected')
-          }
+          // Published now if the room is connected, otherwise as soon as it connects.
+          if (roomRef.current?.state === 'connected') republishRef.current()
+          else console.warn('[Trackora LiveKit] camera will be published when the room connects - state:', roomRef.current?.state ?? 'not connected')
         }
       } catch {
         setIsCameraOff(true)
@@ -853,22 +865,30 @@ export default function OfficePage() {
     })
   }, [activeFloorPresences, myPos.x, myPos.y, activeZone])
 
-  // Proximity alert: toast once when a teammate newly comes near you. Camera stays manual —
-  // this only lets you know a video call is available; each person turns on their own camera.
-  // Auto-start YOUR camera when someone comes near (each browser still needs its own one-time permission).
-  const toggleCameraRef = useRef<() => void>(() => {})
-  useEffect(() => { toggleCameraRef.current = () => { void toggleCamera() } })
+  // Proximity: when a teammate newly comes near you, ASK before the camera goes on. The camera never switches on by
+  // itself; you choose "Turn on camera" (the browser also asks for camera permission the first time).
+  const [cameraPrompt, setCameraPrompt] = useState<string | null>(null)
   const prevNearbyIdsRef = useRef<Set<string>>(new Set())
   useEffect(() => {
     const currentIds = new Set(nearbyPresences.map((p) => p.user_id))
     const newcomers = nearbyPresences.filter((p) => !prevNearbyIdsRef.current.has(p.user_id))
     prevNearbyIdsRef.current = currentIds
     if (newcomers.length === 0) return
-    if (isCameraOffRef.current) toggleCameraRef.current()
     const names = newcomers.map((p) => p.user_name || 'Teammate')
     const label = names.length === 1 ? names[0] : `${names[0]} +${names.length - 1} more`
-    notify(`\ud83d\udcf9 ${label} ${names.length === 1 ? 'is' : 'are'} near you \u2014 turn on your camera to start a video call.`)
-  }, [nearbyPresences, notify])
+    if (isCameraOffRef.current) {
+      setCameraPrompt(`${label} ${names.length === 1 ? 'is' : 'are'} near you. Turn on your camera to start a video call?`)
+      triggerDesktopNotification('Colleague nearby', `${label} ${names.length === 1 ? 'is' : 'are'} near you in the virtual office`)
+    } else {
+      notify(`\ud83d\udcf9 ${label} joined your call`)
+    }
+  }, [nearbyPresences, notify, triggerDesktopNotification])
+  // Shown only while it still applies: someone is near and your camera is still off.
+  const showCameraPrompt = Boolean(cameraPrompt) && isCameraOff && nearbyPresences.length > 0
+  const [videoError, setVideoError] = useState<string | null>(null)
+  useEffect(() => {
+    videoErrorRef.current = (message) => setVideoError(message)
+  })
 
   // "Coming to you": when you click to walk somewhere, tell the colleagues at that spot. Instantly through the
   // office LiveKit room, and as a saved notification (bell + fallback when their video connection is down).
@@ -2044,6 +2064,25 @@ export default function OfficePage() {
           <CallViewAudioPlayer key={p.id} track={p.audioTrack} onBlocked={announceAudioBlocked} />
         ))}
       </div>
+      {showCameraPrompt && (
+        <div role="dialog" aria-label="Turn on camera?" style={{ position: 'fixed', bottom: 96, left: '50%', transform: 'translateX(-50%)', zIndex: 60, backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 14, boxShadow: '0 12px 30px rgba(15, 23, 42, 0.18)', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, maxWidth: 520 }}>
+          <span style={{ fontSize: 13, color: '#0f172a' }}>{'\ud83d\udcf9'} {cameraPrompt}</span>
+          <button type="button" onClick={() => { setCameraPrompt(null); void toggleCamera() }}
+            style={{ border: 'none', borderRadius: 8, backgroundColor: '#2563eb', color: '#ffffff', fontSize: 12, fontWeight: 700, padding: '7px 12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+            Turn on camera
+          </button>
+          <button type="button" onClick={() => setCameraPrompt(null)}
+            style={{ border: 'none', background: 'transparent', color: '#64748b', fontSize: 12, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+            Not now
+          </button>
+        </div>
+      )}
+      {videoError && (
+        <div role="alert" style={{ position: 'fixed', top: 72, left: '50%', transform: 'translateX(-50%)', zIndex: 60, backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: 12, padding: '10px 14px', fontSize: 13, maxWidth: 620, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <span>{videoError}</span>
+          <button type="button" onClick={() => setVideoError(null)} style={{ border: 'none', background: 'transparent', color: '#991b1b', fontWeight: 700, cursor: 'pointer' }}>Dismiss</button>
+        </div>
+      )}
       {toastText && (
         <div style={{ position: 'fixed', top: 76, left: '50%', transform: 'translateX(-50%)', zIndex: 1100, backgroundColor: '#0f172a', color: '#ffffff', padding: '8px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: '0 8px 24px rgba(0,0,0,0.28)' }}>
           {toastText}

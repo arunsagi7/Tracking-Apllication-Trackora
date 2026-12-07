@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -117,6 +117,20 @@ describe('Coming to you', () => {
     await waitFor(() => expect(screen.getByText('Charu Latha')).toBeInTheDocument())
     clickFloorAt(container, 280, 450)   // next to Charu (270, 440)
     await waitFor(() => expect(presenceMock.visit).toHaveBeenCalledWith(['u-2']))
+  })
+
+  it('asks before turning the camera on when a colleague comes near (never switches it on by itself)', async () => {
+    const getUserMedia = vi.fn().mockRejectedValue(new Error('not in tests'))
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+    presenceMock.visit.mockResolvedValue({ notified: 1 })
+    const { container } = render(<MemoryRouter><OfficePage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText('Charu Latha')).toBeInTheDocument())
+    clickFloorAt(container, 280, 450)
+    const prompt = await screen.findByRole('dialog', { name: 'Turn on camera?' })
+    expect(prompt).toHaveTextContent(/Charu Latha is near you/)
+    expect(getUserMedia).not.toHaveBeenCalled()
+    await userEvent.click(within(prompt).getByRole('button', { name: 'Turn on camera' }))
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled())
   })
 
   it('tells nobody when you walk to an empty spot', async () => {
