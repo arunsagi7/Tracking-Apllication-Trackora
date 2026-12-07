@@ -29,6 +29,7 @@ vi.mock('@/services/presenceService', () => ({
   presenceService: {
     list: vi.fn(),
     update: vi.fn(),
+    visit: vi.fn(),
   },
 }))
 
@@ -98,6 +99,32 @@ beforeEach(() => {
     is_camera_on: false,
     is_muted: true,
     updated_at: '2026-12-02T12:00:00Z',
+  })
+})
+
+/** Clicks the office floor at floor coordinates (jsdom has no layout, so the floor's size is supplied). */
+function clickFloorAt(container: HTMLElement, x: number, y: number) {
+  const floor = container.querySelector<HTMLDivElement>('div[style*="width: 1360px"]')
+  if (!floor) throw new Error('office floor not found')
+  floor.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1360, height: 880, right: 1360, bottom: 880, x: 0, y: 0, toJSON: () => ({}) })
+  fireEvent.click(floor, { clientX: x, clientY: y })
+}
+
+describe('Coming to you', () => {
+  it('tells the colleague at the spot you click that you are coming', async () => {
+    presenceMock.visit.mockResolvedValue({ notified: 1 })
+    const { container } = render(<MemoryRouter><OfficePage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText('Charu Latha')).toBeInTheDocument())
+    clickFloorAt(container, 280, 450)   // next to Charu (270, 440)
+    await waitFor(() => expect(presenceMock.visit).toHaveBeenCalledWith(['u-2']))
+  })
+
+  it('tells nobody when you walk to an empty spot', async () => {
+    const { container } = render(<MemoryRouter><OfficePage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText('Charu Latha')).toBeInTheDocument())
+    clickFloorAt(container, 1200, 150)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(presenceMock.visit).not.toHaveBeenCalled()
   })
 })
 

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -7,13 +8,17 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.models.attendance import BreakSession, WorkSession
 from app.models.employee import Employee
-from app.models.enums import SessionStatus
+from app.models.enums import SessionStatus, UserRole
+from app.models.notification import Notification, NotificationEventType
 from app.models.presence import Presence, PresenceStatus
 from app.models.user import User
+from app.repositories.notification_repository import NotificationRepository
 from app.repositories.presence_repository import PresenceRepository
-from app.schemas.presence import PresenceResponse, PresenceUpdate
+from app.schemas.presence import PresenceResponse, PresenceUpdate, VisitResult
 
 _STALE_SECONDS = 90
+VISIT_TITLE = "Coming to you"
+VISIT_REPEAT_SECONDS = 60  # one "coming to you" per sender and colleague per minute, against spam
 _DESK_XS = (462, 554, 646, 738, 830)
 _DESK_YS = (294, 386, 478, 570, 662, 754)
 _DESK_SLOTS = [
@@ -214,3 +219,44 @@ class PresenceService:
         self.db.commit()
         row = self.repo.row_for_user(self.organization_id, self.user.id)
         return self._to_response(row, now=now)
+
+    # ---- "coming to you" -------------------------------------------------------------------
+    def _own_name(self) -> str:
+        emp = self.user.employee
+        return (_name(emp.first_name if emp else None, emp.last_name if emp else None, "")
+                or (self.user.full_name or "").strip() or self.user.email)
+
+    def visit(self, user_ids: Sequence[uuid.UUID]) -> VisitResult:
+        """Notify colleagues (same organization, active, not the caller) that the caller is walking over.
+
+        Saved as a normal in-app notification, so it also shows in the bell and reaches someone whose live
+        video connection is down. A sender alerts the same colleague at most once per VISIT_REPEAT_SECONDS.
+        """
+        wanted = {uid for uid in user_ids if uid != self.user.id}
+        if not wanted:
+            return VisitResult(notified=0)
+        recipients = self.db.scalars(select(User).where(
+            User.organization_id == self.organization_id, User.id.in_(wanted), User.is_active.is_(True))).all()
+        now = clock.utcnow()
+        sender = self._own_name()
+        since = now - timedelta(seconds=VISIT_REPEAT_SECONDS)
+        recent = set(self.db.scalars(select(Notification.recipient_user_id).where(
+            Notification.organization_id == self.organization_id,
+            Notification.recipient_user_id.in_([r.id for r in recipients]),
+            Notification.title == VISIT_TITLE, Notification.sender_name == sender,
+            Notification.created_at >= since)))
+        notifications = NotificationRepository(self.db)
+        sent = 0
+        for r in recipients:
+            if r.id in recent:
+                continue
+            notifications.create(Notification(
+                organization_id=self.organization_id, recipient_user_id=r.id, sender_name=sender,
+                title=VISIT_TITLE, message=f"{sender} is coming to you in the virtual office",
+                event_type=NotificationEventType.GENERAL,
+                action_url="/me/rooms" if r.role == UserRole.EMPLOYEE else "/rooms",
+                created_at=now,
+            ))
+            sent += 1
+        self.db.commit()
+        return VisitResult(notified=sent)

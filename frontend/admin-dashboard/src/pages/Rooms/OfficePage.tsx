@@ -24,6 +24,7 @@ import {
   saveVoProfile,
   type VoProfilePrefs,
 } from '@/components/virtualOffice/avatarUtils'
+import { pickOfficeRoomId } from '@/components/virtualOffice/officeRoom'
 import { CosmosCallSection, EmptyOfficeChairView, type CallParticipant } from '@/components/virtualOffice/CosmosCallSection'
 import { CamActiveIcon, CamSlashIcon, HandSvgIcon, MicActiveIcon, MicSlashIcon, ScreenIcon } from '@/components/virtualOffice/CosmosIcons'
 import { CosmosModals } from '@/components/virtualOffice/CosmosModals'
@@ -40,6 +41,11 @@ import { notificationService } from '@/services/notificationService'
 import { roomService } from '@/services/roomService'
 import { useAuthStore } from '@/stores/authStore'
 import type { ChatMessage, Contact, Presence, PresenceStatus, Room } from '@/types/room'
+
+const VISIT_TOPIC = 'office-visit'
+const VISIT_TITLE = 'Coming to you'
+/** Colleagues within this distance of where you click (or in the zone you walk to) are told you're coming. */
+const VISIT_RADIUS = 80
 
 interface RemoteMediaEntry {
   videoTrack?: VideoTrack | null
@@ -410,8 +416,14 @@ export default function OfficePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id])
 
-  // LiveKit connection to org's primary virtual office room (if any backend room exists & LiveKit is configured)
-  const primaryRoomId = backendRooms[0]?.id ?? null
+  // LiveKit connection to the organization's shared office room. EVERYONE must join the same LiveKit room or
+  // colleagues cannot see each other's camera. The rooms list is newest-first and grows when someone opens a
+  // zone's chat, so "the first room" differed between people. Pick it deterministically instead: the room named
+  // "Main Office", else the oldest room (ties broken by id). Adding rooms never changes this choice.
+  const primaryRoomId = useMemo(() => pickOfficeRoomId(backendRooms), [backendRooms])
+  // "Coming to you" alerts: who announced themselves recently (so the saved notification is not shown twice).
+  const recentVisitorsRef = useRef<Map<string, number>>(new Map())
+  const visitAlertRef = useRef<(from: string) => void>(() => {})
   useEffect(() => {
     if (!primaryRoomId) { console.warn('[Trackora LiveKit] no office room available - video disabled'); return }
     let alive = true
@@ -467,10 +479,32 @@ export default function OfficePage() {
           }
         })
 
+        room.on(RoomEvent.DataReceived, (payload: Uint8Array, _participant?: RemoteParticipant, _kind?: unknown, topic?: string) => {
+          if (topic !== VISIT_TOPIC) return
+          try {
+            const msg = JSON.parse(new TextDecoder().decode(payload)) as { type?: string; from?: string }
+            if (msg.type === 'visit' && msg.from) visitAlertRef.current(String(msg.from).slice(0, 120))
+          } catch {
+            /* ignore malformed data */
+          }
+        })
+
         await Promise.race([
           room.connect(tokenRes.server_url, tokenRes.token),
           new Promise((_, reject) => window.setTimeout(() => reject(new Error('LiveKit timeout')), 6000)),
         ])
+        if (!alive) return
+        // A camera or microphone turned on before the room finished connecting (for example the automatic camera
+        // when a colleague comes near) was never published, so nobody saw it. Publish it now.
+        const lp = room.localParticipant
+        const cam = localVideoStreamRef.current?.getVideoTracks()[0]
+        if (cam && cam.readyState === 'live' && !lp.getTrackPublication(Track.Source.Camera)) {
+          await lp.publishTrack(cam, { name: 'camera', source: Track.Source.Camera }).catch((e) => console.error('[Trackora LiveKit] camera publish FAILED', e))
+        }
+        const mic = localAudioStreamRef.current?.getAudioTracks()[0]
+        if (mic && mic.readyState === 'live' && !lp.getTrackPublication(Track.Source.Microphone)) {
+          await lp.publishTrack(mic, { name: 'microphone', source: Track.Source.Microphone }).catch(() => {})
+        }
         console.info('[Trackora LiveKit] CONNECTED to room', primaryRoomId, '- existing remotes:', Array.from(room.remoteParticipants.values()).map((rp) => rp.identity))
         room.on(RoomEvent.ParticipantConnected, (rp: RemoteParticipant) => console.info('[Trackora LiveKit] participant JOINED:', rp.identity, rp.name))
       } catch (e) {
@@ -618,7 +652,7 @@ export default function OfficePage() {
           setLocalVideoTrack(track)
           setIsCameraOff(false)
           presenceService.update({ is_camera_on: true }).catch(() => {})
-          if (roomRef.current?.state === 'connected' && track) {
+          if (roomRef.current?.state === 'connected' && track && !roomRef.current.localParticipant.getTrackPublication(Track.Source.Camera)) {
             try {
               await roomRef.current.localParticipant.publishTrack(track, { name: 'camera', source: Track.Source.Camera })
               console.info('[Trackora LiveKit] camera PUBLISHED to room')
@@ -751,6 +785,8 @@ export default function OfficePage() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [syncPresence])
 
+  const announceVisitRef = useRef<(x: number, y: number, zone?: string | null) => void>(() => {})
+
   const moveToZone = useCallback(
     (zone: OfficeZone) => {
       const seatX = Math.round(zone.x + zone.width / 2)
@@ -761,6 +797,7 @@ export default function OfficePage() {
       setActiveZone(zone.name)
       setActiveChannelName(null)
       syncPresence(seatX, seatY, zone.name)
+      announceVisitRef.current(seatX, seatY, zone.name)
     },
     [myPos.x, syncPresence],
   )
@@ -781,6 +818,7 @@ export default function OfficePage() {
     const hitZone = OFFICE_ZONES.find((z) => tx >= z.x - 10 && tx <= z.x + z.width + 10 && ty >= z.y - 10 && ty <= z.y + z.height + 10)
     setActiveZone(hitZone?.name ?? null)
     syncPresence(tx, ty, hitZone?.name)
+    announceVisitRef.current(tx, ty, hitZone?.name ?? null)
   }
 
   const activeFloorPresences = useMemo(
@@ -814,6 +852,32 @@ export default function OfficePage() {
     notify(`\ud83d\udcf9 ${label} ${names.length === 1 ? 'is' : 'are'} near you \u2014 turn on your camera to start a video call.`)
   }, [nearbyPresences, notify])
 
+  // "Coming to you": when you click to walk somewhere, tell the colleagues at that spot. Instantly through the
+  // office LiveKit room, and as a saved notification (bell + fallback when their video connection is down).
+  useEffect(() => {
+    announceVisitRef.current = (x, y, zone) => {
+      const already = new Set(nearbyPresences.map((p) => p.user_id))
+      const targets = activeFloorPresences.filter((p) =>
+        !already.has(p.user_id) &&
+        (Math.hypot((p.x || 0) - x, (p.y || 0) - y) <= VISIT_RADIUS || Boolean(zone && p.current_desk === zone)))
+      if (targets.length === 0) return
+      const ids = targets.map((p) => p.user_id).slice(0, 10)
+      const room = roomRef.current
+      if (room?.state === 'connected') {
+        const payload = new TextEncoder().encode(JSON.stringify({ type: 'visit', from: myDisplayName }))
+        void room.localParticipant.publishData(payload, { reliable: true, topic: VISIT_TOPIC, destinationIdentities: ids }).catch(() => {})
+      }
+      void presenceService.visit(ids).catch(() => {})
+      const names = targets.map((p) => p.user_name || 'your colleague')
+      notify(`Letting ${names.length === 1 ? names[0] : `${names[0]} +${names.length - 1} more`} know you're coming`)
+    }
+    visitAlertRef.current = (from) => {
+      recentVisitorsRef.current.set(from, Date.now())
+      notify(`\ud83d\udc4b ${from} is coming to you`)
+      triggerDesktopNotification('Coming to you', `${from} is coming to you in the virtual office`)
+    }
+  })
+
   // Surface new in-app notifications (incl. new chat messages) as a toast while in the office.
   const seenNotifIdsRef = useRef<Set<string>>(new Set())
   const notifPrimedRef = useRef(false)
@@ -830,9 +894,17 @@ export default function OfficePage() {
         }
         const fresh = items.filter((n) => !seenNotifIdsRef.current.has(n.id))
         fresh.forEach((n) => seenNotifIdsRef.current.add(n.id))
-        if (fresh.length > 0) {
-          const n = fresh[0]
-          notify(`${n.sender_name || 'Trackora'}: ${n.title}${n.message ? ' - ' + n.message : ''}`)
+        // A "coming to you" already shown instantly over LiveKit is not shown again from the saved notification.
+        const now = Date.now()
+        const visible = fresh.filter((n) => {
+          if (n.title !== VISIT_TITLE) return true
+          const shownAt = recentVisitorsRef.current.get(n.sender_name)
+          return !(shownAt && now - shownAt < 90_000)
+        })
+        if (visible.length > 0) {
+          const n = visible[0]
+          if (n.title === VISIT_TITLE) visitAlertRef.current(n.sender_name || 'A colleague')
+          else notify(`${n.sender_name || 'Trackora'}: ${n.title}${n.message ? ' - ' + n.message : ''}`)
         }
       } catch {
         /* ignore polling errors */
@@ -866,7 +938,9 @@ export default function OfficePage() {
     return nearbyPresences.map((p, idx) => {
       const away = p.status === 'OFFLINE'
       const media = remoteTracks[p.user_id] || remoteTracks[p.user_name] || remoteTracks[p.user_email]
-      const videoTrack = !away && p.is_camera_on ? media?.videoTrack ?? null : null
+      // The LiveKit track itself is the truth: it is removed when they turn the camera off. Waiting for the presence
+      // flag (polled every few seconds) left the tile blank after the camera was already on.
+      const videoTrack = !away ? media?.videoTrack ?? null : null
       return {
         id: p.user_id,
         name: p.user_name || 'Teammate',

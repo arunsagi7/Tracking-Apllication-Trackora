@@ -32,3 +32,13 @@ class PresenceUpdate(InputModel):
     desk: Annotated[str, Field(max_length=100)] | None = None
     is_camera_on: bool | None = None
     is_muted: bool | None = None
+
+
+class VisitRequest(InputModel):
+    """Tell colleagues that the caller is walking over to them in the virtual office."""
+
+    user_ids: list[uuid.UUID] = Field(min_length=1, max_length=10)
+
+
+class VisitResult(InputModel):
+    notified: int
