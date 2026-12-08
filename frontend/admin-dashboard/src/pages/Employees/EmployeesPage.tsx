@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/authStore'
 import type { EmployeeRecord, EmploymentStatus, Page } from '@/types/employee'
 import { toUserMessage } from '@/utils/apiError'
 import { employeePermissions, fullName, STATUS_LABELS, STATUS_OPTIONS } from '@/utils/employee'
+import { useLiveTick } from '@/hooks/useLive'
 
 const PAGE_SIZE = 10
 
@@ -42,6 +43,7 @@ function EmployeeDirectory() {
 
   const [result, setResult] = useState<{ key: string; data: Page<EmployeeRecord> | null; error: string | null } | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const liveTick = useLiveTick()
   const [counts, setCounts] = useState<Counts | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -80,7 +82,7 @@ function EmployeeDirectory() {
         if (!cancelled) setResult({ key: requestKey, data: null, error: toUserMessage(e) })
       })
     return () => { cancelled = true }
-  }, [pageNumber, debouncedSearch, departmentId, status, requestKey])
+  }, [pageNumber, debouncedSearch, departmentId, status, requestKey, liveTick])
 
   useEffect(() => {
     let cancelled = false
@@ -93,7 +95,7 @@ function EmployeeDirectory() {
       .then(([total, active, inactive, onLeave]) => { if (!cancelled) setCounts({ total, active, inactive, onLeave }) })
       .catch(() => { if (!cancelled) setCounts(null) })
     return () => { cancelled = true }
-  }, [reloadTick])
+  }, [reloadTick, liveTick])
 
   useEffect(() => {
     if (!notice) return

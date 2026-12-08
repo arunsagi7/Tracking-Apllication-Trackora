@@ -1,4 +1,5 @@
 import { Activity, Clock, Coffee, MoonStar, AlertCircle, RefreshCw } from 'lucide-react'
+import { useLiveRefresh } from '@/hooks/useLive'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -17,7 +18,6 @@ import { formatDuration, formatTime, WORK_STATE_LABELS } from '@/utils/attendanc
 
 interface Data { status: MyStatus; activity: MyActivitySummary; recent: AttendanceRecord[] }
 
-const AUTO_REFRESH_MS = 60_000
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -47,12 +47,9 @@ export default function EmployeeOverviewPage() {
     return () => { cancelled = true }
   }, [tick])
 
-  // Silent background refresh every minute so the dashboard keeps up with the desktop app
+  // Quiet live refresh (shared interval) so the dashboard keeps up with the desktop app
   // (today's worked/active time and the latest session) without the user clicking Refresh.
-  useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), AUTO_REFRESH_MS)
-    return () => clearInterval(id)
-  }, [])
+  useLiveRefresh(() => setTick((t) => t + 1))
 
   // Manual refresh shows the skeleton; the interval above refreshes silently.
   const refresh = () => {

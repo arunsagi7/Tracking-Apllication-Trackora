@@ -1,5 +1,5 @@
 import { AlertCircle, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { AttendanceStatusBadge } from '@/components/attendance/AttendanceStatusBadge'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
@@ -10,18 +10,12 @@ import { formatDuration, formatTime } from '@/utils/attendance'
 import { formatDate } from '@/utils/employee'
 
 const PAGE_SIZE = 15
-const AUTO_REFRESH_MS = 60_000
 
 export default function MyHistoryPage() {
   const [page, setPage] = useState(1)
   const status = useRemote('mh-status', () => attendanceService.myStatus())
   const history = useRemote(`mh-${page}`, () => attendanceService.myAttendance({ page, page_size: PAGE_SIZE }))
 
-  // Keep the page (especially today's in-progress row) fresh without a manual reload.
-  useEffect(() => {
-    const id = setInterval(() => { status.reload(); history.reload() }, AUTO_REFRESH_MS)
-    return () => clearInterval(id)
-  }, [status, history])
 
   const zone = status.data?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   const rows = history.data?.items ?? []

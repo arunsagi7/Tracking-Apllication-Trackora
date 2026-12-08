@@ -62,7 +62,7 @@ export function AppTree({ items, zone, filters, selectedId, onSelect, onOpen }: 
   const detail = useRemote(`tree:${selected?.employee_id}:${filters.key}`,
     () => analyticsService.employee(selected!.employee_id, filters.params), selected !== null && !filters.customIncomplete)
   // icons rarely change: one request for the whole organization
-  const icons = useRemote('app-icons', () => analyticsService.appIcons(), true)
+  const icons = useRemote('app-icons', () => analyticsService.appIcons(), true, { live: false })
   const iconFor = useMemo(() => new Map((icons.data?.items ?? []).map((i) => [i.app_name.toLowerCase(), i])), [icons.data])
   const live = useRemote(`tree-live:${selected?.employee_id}`, async () => {
     const page = await attendanceService.list({ page: 1, page_size: 20, search: selected!.employee_code })

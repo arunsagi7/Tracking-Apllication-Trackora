@@ -24,6 +24,8 @@ export function TaskFormModal({ task, defaults, onClose, onSaved }: Props) {
   const editing = Boolean(task)
   const employees = useRemote('task-assignees', () =>
     employeeService.list({ page: 1, page_size: 100 }),
+    true,
+    { live: false },
   )
   const [form, setForm] = useState({
     task_name: task?.task_name ?? '',

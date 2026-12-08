@@ -63,7 +63,7 @@ export default function LiveMonitoringPage() {
   const user = useAuthStore((s) => s.user)
   const allowed = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN' || user?.role === 'MANAGER'
   const [tick, setTick] = useState(0)
-  const list = useRemote(`ss-list:${tick}`, () => screenShareService.employees(), allowed)
+  const list = useRemote(`ss-list:${tick}`, () => screenShareService.employees(), allowed, { live: false })
   const [session, setSession] = useState<Session | null>(null)
   const [viewer, setViewer] = useState<ViewerToken | null>(null)
   const [connection, setConnection] = useState<ViewerConnection | null>(null)

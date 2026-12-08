@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useLiveTick } from '@/hooks/useLive'
 import {
   AlertCircle,
   Building2,
@@ -38,6 +39,7 @@ export default function OrganizationsPage() {
 
   const [suspendingOrg, setSuspendingOrg] = useState<PlatformOrganizationItem | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
+  const liveTick = useLiveTick()
   const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   const runList = useCallback(
@@ -85,7 +87,7 @@ export default function OrganizationsPage() {
     return () => {
       cancelled = true
     }
-  }, [runList])
+  }, [runList, liveTick])
 
   const handleActivate = async (org: PlatformOrganizationItem) => {
     setActionBusy(true)

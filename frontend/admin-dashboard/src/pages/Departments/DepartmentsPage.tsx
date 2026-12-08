@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/authStore'
 import type { Department, Page } from '@/types/employee'
 import { toUserMessage } from '@/utils/apiError'
 import { departmentPermissions, formatDate } from '@/utils/employee'
+import { useLiveTick } from '@/hooks/useLive'
 
 const PAGE_SIZE = 10
 const HEADERS = ['Department', 'Description', 'Employees', 'Created', 'Actions']
@@ -26,6 +27,7 @@ function Directory() {
   const debouncedSearch = useDebouncedValue(search.trim())
   const [pageNumber, setPageNumber] = useState(1)
   const [reloadTick, setReloadTick] = useState(0)
+  const liveTick = useLiveTick()
   const [result, setResult] = useState<{ key: string; data: Page<Department> | null; error: string | null } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [formTarget, setFormTarget] = useState<Department | 'new' | null>(null)
@@ -47,7 +49,7 @@ function Directory() {
       })
       .catch((e: unknown) => { if (!cancelled) setResult({ key, data: null, error: toUserMessage(e) }) })
     return () => { cancelled = true }
-  }, [pageNumber, debouncedSearch, key])
+  }, [pageNumber, debouncedSearch, key, liveTick])
 
   useEffect(() => {
     if (!notice) return
