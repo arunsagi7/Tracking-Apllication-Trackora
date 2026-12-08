@@ -1,6 +1,7 @@
-import { Bell, ChevronDown, LogOut, Menu, Search, Settings, User } from 'lucide-react'
+import { ChevronDown, LogOut, Menu, Search, Settings, User } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { NotificationBell } from '@/components/common/NotificationBell'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -8,9 +9,7 @@ import { initialsFromEmail, ROLE_LABELS } from '@/utils/roles'
 
 export function Header() {
   const openSidebar = useUiStore((s) => s.openSidebar)
-  const [bellOpen, setBellOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
-  const closeBell = useCallback(() => setBellOpen(false), [])
   const closeProfile = useCallback(() => setProfileOpen(false), [])
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
@@ -20,7 +19,6 @@ export function Header() {
     await logout()
     navigate('/login', { replace: true })
   }
-  const bellRef = useClickOutside<HTMLDivElement>(closeBell)
   const profileRef = useClickOutside<HTMLDivElement>(closeProfile)
 
   return (
@@ -40,23 +38,7 @@ export function Header() {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        <div className="relative" ref={bellRef}>
-          <button
-            type="button"
-            onClick={() => setBellOpen((v) => !v)}
-            className="relative rounded-lg p-2 text-ink-muted hover:bg-slate-100"
-            aria-label="Notifications"
-            aria-expanded={bellOpen}
-          >
-            <Bell size={20} />
-          </button>
-          {bellOpen && (
-            <div className="absolute right-0 mt-2 w-72 rounded-xl border border-line bg-white p-2 shadow-pop">
-              <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-ink-faint">Notifications</p>
-              <p className="px-2 py-2 text-sm text-ink-muted">No notifications yet.</p>
-            </div>
-          )}
-        </div>
+        <NotificationBell />
 
         <div className="relative" ref={profileRef}>
           <button

@@ -1,6 +1,7 @@
 import { ChevronDown, LogOut, Menu, UserRound } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { NotificationBell } from '@/components/common/NotificationBell'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -28,6 +29,7 @@ export function EmployeeHeader() {
       <p className="text-sm font-semibold text-ink">My Dashboard</p>
 
       <div className="ml-auto flex items-center gap-2">
+        <NotificationBell />
         <div className="relative" ref={profileRef}>
           <button
             type="button"
