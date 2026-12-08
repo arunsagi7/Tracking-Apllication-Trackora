@@ -270,6 +270,13 @@ def cancel_task(task_id: uuid.UUID, data: TaskCancel, _: ManagerDep, service: Ta
     return service.cancel(task_id, data)
 
 
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Delete a task that has no logged time (ADMIN, MANAGER)")
+def delete_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep):
+    service.delete(task_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/{task_id}/attachments", response_model=TaskAttachmentResponse, status_code=status.HTTP_201_CREATED,
              summary="Attach a file (base64) to a task")
 def add_attachment(task_id: uuid.UUID, data: TaskAttachmentCreate, _: CurrentUserDep, service: TaskServiceDep):

@@ -59,6 +59,10 @@ export const taskService = {
   releaseHold(id: string): Promise<Task> {
     return apiClient.post<Task>(`/tasks/${id}/release-hold`).then((r) => r.data)
   },
+  /** Permanently deletes a task. The server refuses once time has been logged (cancel it instead). */
+  remove(id: string): Promise<void> {
+    return apiClient.delete(`/tasks/${id}`).then(() => undefined)
+  },
   cancel(id: string, input: TaskCancelInput): Promise<Task> {
     return apiClient.post<Task>(`/tasks/${id}/cancel`, input).then((r) => r.data)
   },

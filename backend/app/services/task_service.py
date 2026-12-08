@@ -617,6 +617,19 @@ class TaskService:
         self.db.refresh(task)
         return self._response_from_task(task)
 
+    def delete(self, task_id: uuid.UUID) -> None:
+        """Permanently remove a task. Only allowed before any time was logged on it, so timesheets and
+        reports never lose history; a task with logged time must be cancelled instead."""
+        task = self._get_or_404(task_id)
+        self._assert_can_manage(task)
+        has_time = self.db.query(TimerSession.id).filter(
+            TimerSession.organization_id == self.organization_id, TimerSession.task_id == task.id
+        ).first()
+        if has_time is not None:
+            raise ConflictError("Time has already been logged on this task. Cancel it instead of deleting it.")
+        self.db.delete(task)
+        self.db.commit()
+
     # ---- attachments (stored as bytes in Postgres) ----------------------------------
     def _attachment_response(self, att: TaskAttachment) -> TaskAttachmentResponse:
         uploader = self.db.get(User, att.uploaded_by_user_id) if att.uploaded_by_user_id else None

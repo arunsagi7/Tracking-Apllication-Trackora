@@ -14,11 +14,13 @@ const PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH']
 
 interface Props {
   task?: Task
+  /** Pre-filled values for a new task (e.g. the project of the Trello column it was added from). */
+  defaults?: { project_name?: string }
   onClose: () => void
   onSaved: (task: Task) => void
 }
 
-export function TaskFormModal({ task, onClose, onSaved }: Props) {
+export function TaskFormModal({ task, defaults, onClose, onSaved }: Props) {
   const editing = Boolean(task)
   const employees = useRemote('task-assignees', () =>
     employeeService.list({ page: 1, page_size: 100 }),
@@ -26,7 +28,7 @@ export function TaskFormModal({ task, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     task_name: task?.task_name ?? '',
     assigned_to_employee_id: task?.assigned_to_employee_id ?? '',
-    project_name: task?.project_name ?? '',
+    project_name: task?.project_name ?? defaults?.project_name ?? '',
     task_details: task?.task_details ?? '',
     priority: task?.priority ?? ('MEDIUM' as TaskPriority),
     start_date: task?.start_date ?? '',
@@ -44,6 +46,7 @@ export function TaskFormModal({ task, onClose, onSaved }: Props) {
     setError(null)
     if (!form.task_name.trim()) return setError('Please enter a task name.')
     if (!form.assigned_to_employee_id) return setError('Please choose an assignee.')
+    if (form.start_date && form.due_date && form.due_date < form.start_date) return setError('The due date cannot be before the start date.')
 
     const payload: TaskCreateInput = {
       task_name: form.task_name,
@@ -99,7 +102,7 @@ export function TaskFormModal({ task, onClose, onSaved }: Props) {
           <label className={LABEL} htmlFor="t-details">Details (optional)</label>
           <textarea id="t-details" rows={3} className={INPUT} value={form.task_details} maxLength={5000} onChange={(e) => set({ task_details: e.target.value })} />
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label className={LABEL} htmlFor="t-priority">Priority</label>
             <select id="t-priority" className={INPUT} value={form.priority} onChange={(e) => set({ priority: e.target.value as TaskPriority })}>
@@ -109,6 +112,10 @@ export function TaskFormModal({ task, onClose, onSaved }: Props) {
           <div>
             <label className={LABEL} htmlFor="t-allotted">Allotted hours</label>
             <input id="t-allotted" type="number" min="0" step="0.25" className={INPUT} value={form.allotted_time} onChange={(e) => set({ allotted_time: e.target.value })} />
+          </div>
+          <div>
+            <label className={LABEL} htmlFor="t-start">Start date</label>
+            <input id="t-start" type="date" className={INPUT} value={form.start_date ?? ''} onChange={(e) => set({ start_date: e.target.value })} />
           </div>
           <div>
             <label className={LABEL} htmlFor="t-due">Due date</label>

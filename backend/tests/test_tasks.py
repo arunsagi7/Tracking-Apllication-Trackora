@@ -214,3 +214,35 @@ def test_status_filter(client, org):
     assert completed["total"] == 1
     not_started = client.get(f"{BASE}/?status=NOT_STARTED", headers=org_headers(org)).json()
     assert not_started["total"] == 1
+
+
+# ---- delete ----------------------------------------------------------------------------
+
+def test_delete_task_without_logged_time(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    tid = create_task(client, org_headers(org), worker["id"]).json()["id"]
+    assert client.delete(f"{BASE}/{tid}", headers=org_headers(org)).status_code == 204
+    assert client.get(f"{BASE}/{tid}", headers=org_headers(org)).status_code == 404
+
+
+def test_delete_refused_once_time_is_logged(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    tid = create_task(client, org_headers(org), worker["id"]).json()["id"]
+    assert client.post(f"{BASE}/{tid}/start", headers=worker["headers"]).status_code == 200
+    r = client.delete(f"{BASE}/{tid}", headers=org_headers(org))
+    assert r.status_code == 409
+    assert client.get(f"{BASE}/{tid}", headers=org_headers(org)).status_code == 200
+
+
+def test_employee_cannot_delete(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    tid = create_task(client, org_headers(org), worker["id"]).json()["id"]
+    assert client.delete(f"{BASE}/{tid}", headers=worker["headers"]).status_code == 403
+
+
+def test_delete_is_tenant_isolated(client):
+    org_a = make_org(client, "a")
+    org_b = make_org(client, "b")
+    worker_a = make_staff(client, org_a, "EMPLOYEE", code="A-1")
+    tid = create_task(client, org_headers(org_a), worker_a["id"]).json()["id"]
+    assert client.delete(f"{BASE}/{tid}", headers=org_headers(org_b)).status_code == 404
