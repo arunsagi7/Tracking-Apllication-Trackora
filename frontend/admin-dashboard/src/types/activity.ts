@@ -57,6 +57,10 @@ export interface TimelineItem {
   process_id: number | null
   domain: string | null
   state: 'ACTIVE' | 'IDLE' | null
+  /** STATE items: the segment id (used to ask for idle time to count as work). Absent from older servers. */
+  client_event_id?: string | null
+  /** Status of the idle-as-work request for this segment, if one was made. */
+  idle_request_status?: IdleRequestStatus | null
 }
 
 export interface ActivityTimeline {
@@ -65,4 +69,25 @@ export interface ActivityTimeline {
   date: string
   timezone: string
   items: TimelineItem[]
+}
+
+/** Idle time -> work: the employee gives a reason; an admin or manager approves (counts as work) or rejects (stays idle). */
+export type IdleRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export interface IdleRequest {
+  id: string
+  employee_id: string
+  employee_code: string
+  employee_name: string
+  department_name: string | null
+  client_event_id: string
+  idle_started_at: string
+  idle_ended_at: string
+  idle_seconds: number
+  reason: string
+  status: IdleRequestStatus
+  requested_at: string
+  decided_by_name: string | null
+  decided_at: string | null
+  admin_note: string
 }

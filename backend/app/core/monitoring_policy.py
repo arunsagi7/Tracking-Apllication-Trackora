@@ -4,7 +4,7 @@ Bump ``POLICY_VERSION`` whenever the text changes: every employee then has to ac
 The wording is deliberately specific about what is and is NOT collected.
 """
 
-POLICY_VERSION = "2026-12-v7"  # v7: website domains in browsers; live-view wording made consistent
+POLICY_VERSION = "2026-12-v8"  # v8: idle after 3 min; idle-as-work needs a reason and admin approval (v7: website domains)
 POLICY_TITLE = "Trackora work-activity monitoring policy"
 POLICY_SUMMARY = (
     "While you are clocked in, the Trackora desktop app records which application is in the foreground, "
@@ -22,8 +22,8 @@ POLICY_COLLECTED = [
     "Once per application: the icon and product name built into its program file (for example 'Google Chrome'), so the dashboard can show it. This describes the application, not you.",
     "When you switched to and away from each application, and how long you used it.",
     "When the foreground application is a web browser (Chrome, Edge, Firefox, Brave or Opera): the domain of the website in the active tab, for example 'mail.google.com' or 'github.com'. Only the domain is kept, never the rest of the address, the page title or what is on the page.",
-    "Whether you were active or idle, and when that changed. You are counted as idle only after about 4 minutes without a key press, mouse click or scroll — moving the mouse pointer alone does not count as activity — and only after a 30-second on-screen countdown that a key press, click or scroll cancels.",
-    "When you return from idle, Trackora shows how long you were away and lets you keep that time as idle (the default) or mark it as work. Idle time is never counted as work automatically, and your choice is recorded.",
+    "Whether you were active or idle, and when that changed. You are counted as idle only after about 3 minutes without a key press, mouse click or scroll — moving the mouse pointer alone does not count as activity — and only after a 30-second on-screen countdown that a key press, click or scroll cancels.",
+    "When you return from idle, Trackora shows how long you were away and asks whether you were working. If you say yes and give a reason (for example a meeting or a phone call), your administrator or your department's manager approves or rejects it: only approved time is counted as work, rejected time stays idle. Idle time is never counted as work automatically, and your request and their decision are recorded.",
 ]
 POLICY_NOT_COLLECTED = [
     "Keystrokes, passwords or anything you type.",
@@ -55,7 +55,7 @@ POLICY_SCREEN_SHARING = [
 # (see app/services/live_monitoring.py). Every other organization keeps version 3 above, with per-request consent.
 # DRAFT WORDING: it must be approved by the organization's legal review before an authorization is recorded.
 
-DIRECT_POLICY_VERSION = "2026-12-v7d"  # v7: website domains in browsers
+DIRECT_POLICY_VERSION = "2026-12-v8d"  # v8: idle after 3 min + approval workflow (v7: website domains in browsers)
 DIRECT_POLICY_TITLE = "Trackora work-activity and live screen monitoring policy"
 DIRECT_POLICY_SUMMARY = (
     "While you are clocked in, the Trackora desktop app records which application is in the foreground, the website "

@@ -92,6 +92,10 @@ class TimelineItem(ORMModel):
     process_id: int | None = None
     domain: str | None = None
     state: ActivityState | None = None
+    # STATE items: the desktop app's id for the segment (used to ask for idle time to count as work),
+    # and the status of that request (PENDING / APPROVED / REJECTED) if one was made.
+    client_event_id: uuid.UUID | None = None
+    idle_request_status: str | None = None
 
 
 class Timeline(ORMModel):
@@ -210,6 +214,37 @@ class ReclassifyResult(ORMModel):
     client_event_id: uuid.UUID
     state: str
     seconds: int
+    # Idle time now needs an admin's approval: the request's status (PENDING until someone decides).
+    request_status: str | None = None
+
+
+# ---- Idle time -> work requests (employee reason, admin approval) ------------------------------
+class IdleRequestCreate(InputModel):
+    client_event_id: uuid.UUID
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+
+
+class IdleRequestDecision(InputModel):
+    decision: Literal["APPROVE", "REJECT"]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
+class IdleRequestResponse(ORMModel):
+    id: uuid.UUID
+    employee_id: uuid.UUID
+    employee_code: str
+    employee_name: str
+    department_name: str | None
+    client_event_id: uuid.UUID
+    idle_started_at: datetime
+    idle_ended_at: datetime
+    idle_seconds: int
+    reason: str
+    status: str
+    requested_at: datetime
+    decided_by_name: str | None
+    decided_at: datetime | None
+    admin_note: str
 
 
 class MyActivitySummary(ORMModel):

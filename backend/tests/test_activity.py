@@ -298,20 +298,23 @@ def test_my_summary_is_isolated_and_available_to_employees(client, org, ready):
     assert theirs["total_active_seconds"] == 0 and theirs["apps"] == [] and theirs["daily"] == []
 
 
-def test_employee_can_reclassify_own_idle_as_work(client, ready):
+def test_legacy_reclassify_now_files_a_pending_request(client, ready):
+    """Older desktop apps still call /idle/reclassify: it no longer counts idle as work by itself,
+    it files a request that an admin must approve."""
     who, sid = ready
     idle_id = str(uuid.uuid4())
     upload(client, who, sid, states=[
         state_event("ACTIVE", "09:05", "09:20"),
         state_event("IDLE", "09:20", "09:30", eid=idle_id),
     ])
-    before = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).json()
-    assert (before["total_active_seconds"], before["total_idle_seconds"]) == (900, 600)
     r = client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id, "reason": "reviewing a document"}, headers=who["headers"])
     assert r.status_code == 200, r.text
-    assert r.json()["reclassified"] is True and r.json()["state"] == "ACTIVE"
+    body = r.json()
+    assert body["reclassified"] is False and body["state"] == "IDLE" and body["request_status"] == "PENDING"
     after = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).json()
-    assert (after["total_active_seconds"], after["total_idle_seconds"]) == (1500, 0)
+    assert (after["total_active_seconds"], after["total_idle_seconds"]) == (900, 600)
+    mine = client.get(f"{ACT}/idle/requests/mine", headers=who["headers"]).json()
+    assert [m["reason"] for m in mine] == ["reviewing a document"]
 
 
 def test_reclassify_is_idempotent_and_isolated(client, org, ready):
@@ -320,9 +323,7 @@ def test_reclassify_is_idempotent_and_isolated(client, org, ready):
     upload(client, who, sid, states=[state_event("IDLE", "09:20", "09:30", eid=idle_id)])
     assert client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id}, headers=who["headers"]).status_code == 200
     assert client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id}, headers=who["headers"]).status_code == 200
-    # still exactly one idle->active reclassification in effect: 600s now active, 0 idle
-    after = client.get(f"{ACT}/my-summary?date_from={DAY}&date_to={DAY}", headers=who["headers"]).json()
-    assert (after["total_active_seconds"], after["total_idle_seconds"]) == (600, 0)
+    assert len(client.get(f"{ACT}/idle/requests/mine", headers=who["headers"]).json()) == 1
     other = make_staff(client, org, "EMPLOYEE", code="W-8")
     assert client.post(f"{ACT}/idle/reclassify", json={"client_event_id": idle_id}, headers=other["headers"]).status_code == 404
 

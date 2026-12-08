@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.models.activity import (
     ActivityReclassificationEvent,
+    IdleRequestStatus,
+    IdleTimeRequest,
     ActivityStateEvent,
     ApplicationUsageEvent,
     MonitoringPolicyAcceptance,
@@ -14,7 +16,8 @@ from app.models.activity import (
 from app.models.attendance import WorkSession
 from app.models.department import Department
 from app.models.employee import Employee
-from app.models.enums import ActivityState
+from app.models.enums import ActivityState, UserRole
+from app.models.user import User
 
 
 class ActivityRepository:
@@ -176,6 +179,62 @@ class ActivityRepository:
         event.reclassified_to = to_state
         event.reclassified_at = now
         self.db.flush()
+
+
+    # ---- idle time -> work requests -------------------------------------------------
+    def add_idle_request(self, request: IdleTimeRequest) -> None:
+        self.db.add(request)
+
+    def idle_request_for_event(self, state_event_id: uuid.UUID) -> IdleTimeRequest | None:
+        return self.db.scalar(select(IdleTimeRequest).where(IdleTimeRequest.state_event_id == state_event_id))
+
+    def idle_request_statuses(self, state_event_ids: list[uuid.UUID]) -> dict[uuid.UUID, IdleRequestStatus]:
+        if not state_event_ids:
+            return {}
+        q = select(IdleTimeRequest.state_event_id, IdleTimeRequest.status).where(
+            IdleTimeRequest.state_event_id.in_(state_event_ids))
+        return {eid: st for eid, st in self.db.execute(q)}
+
+    def get_idle_request(self, organization_id: uuid.UUID, request_id: uuid.UUID) -> IdleTimeRequest | None:
+        return self.db.scalar(select(IdleTimeRequest).where(
+            IdleTimeRequest.organization_id == organization_id, IdleTimeRequest.id == request_id))
+
+    def idle_request_row(self, organization_id, request_id):
+        rows = self.list_idle_requests(organization_id, request_id=request_id, limit=1)
+        return rows[0] if rows else None
+
+    def list_idle_requests(self, organization_id, *, status=None, department_id=None, employee_id=None,
+                           request_id=None, limit=500):
+        """(request, state event, employee, department name, decider email) rows, newest first."""
+        r, e = IdleTimeRequest, ActivityStateEvent
+        q = (select(r, e, Employee, Department.name, User.email)
+             .join(e, e.id == r.state_event_id)
+             .join(Employee, (Employee.id == r.employee_id) & (Employee.organization_id == r.organization_id))
+             .outerjoin(Department, Department.id == Employee.department_id)
+             .outerjoin(User, User.id == r.decided_by_user_id)
+             .where(r.organization_id == organization_id))
+        if status is not None:
+            q = q.where(r.status == status)
+        if department_id is not None:
+            q = q.where(Employee.department_id == department_id)
+        if employee_id is not None:
+            q = q.where(r.employee_id == employee_id)
+        if request_id is not None:
+            q = q.where(r.id == request_id)
+        return list(self.db.execute(q.order_by(r.requested_at.desc()).limit(limit)))
+
+    def idle_reviewers(self, organization_id: uuid.UUID, department_id: uuid.UUID | None) -> list[uuid.UUID]:
+        """Who decides idle requests: the organization's admins, and managers of the employee's department."""
+        admins = select(User.id).where(User.organization_id == organization_id, User.is_active.is_(True),
+                                       User.role == UserRole.ADMIN)
+        ids = list(self.db.scalars(admins))
+        if department_id is not None:
+            managers = (select(User.id)
+                        .join(Employee, (Employee.user_id == User.id) & (Employee.organization_id == User.organization_id))
+                        .where(User.organization_id == organization_id, User.is_active.is_(True),
+                               User.role == UserRole.MANAGER, Employee.department_id == department_id))
+            ids += [u for u in self.db.scalars(managers) if u not in ids]
+        return ids
 
 
 __all__ = ["ActivityRepository", "ActivityState"]

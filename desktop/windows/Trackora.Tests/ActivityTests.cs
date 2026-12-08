@@ -46,6 +46,13 @@ internal sealed class FakeActivityApi : IActivityApi
         Reclassified.Add(clientEventId);
         return Task.FromResult(new ReclassifyResultDto(true, clientEventId, "ACTIVE", 0));
     }
+    public List<(Guid Id, string Reason)> IdleRequests { get; } = new();
+    public Task<IdleRequestResultDto> RequestIdleAsWorkAsync(Guid clientEventId, string reason, CancellationToken ct = default)
+    {
+        if (Fail is not null) throw Fail;
+        IdleRequests.Add((clientEventId, reason));
+        return Task.FromResult(new IdleRequestResultDto(Guid.NewGuid(), clientEventId, "PENDING", 0, reason));
+    }
 }
 
 public class TrackerTests
@@ -141,9 +148,9 @@ public class TrackerTests
     public void IdleThreshold_IsWarningPlusCountdown_WithDefaultsAndEnv()
     {
         var def = new ActivityTrackerOptions();
-        Assert.Equal(TimeSpan.FromMinutes(4), def.IdleWarningThreshold);
+        Assert.Equal(TimeSpan.FromMinutes(3), def.IdleWarningThreshold);   // 3 min idle -> 30 s grace countdown
         Assert.Equal(TimeSpan.FromSeconds(30), def.IdleCountdown);
-        Assert.Equal(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(30), def.IdleThreshold);
+        Assert.Equal(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(30), def.IdleThreshold);
         Assert.Equal(ActivityTrackerOptions.MinIdleWarning, new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromSeconds(1) }.IdleWarningThreshold);
         Assert.Equal(ActivityTrackerOptions.MaxIdleWarning, new ActivityTrackerOptions { IdleWarningThreshold = TimeSpan.FromDays(3) }.IdleWarningThreshold);
         var fromEnv = ActivityTrackerOptions.FromEnvironment(k =>
@@ -153,7 +160,7 @@ public class TrackerTests
         var legacy = ActivityTrackerOptions.FromEnvironment(k => k == ActivityTrackerOptions.LegacyIdleVariable ? "90" : null);
         Assert.Equal(TimeSpan.FromSeconds(90), legacy.IdleWarningThreshold);
         var none = ActivityTrackerOptions.FromEnvironment(k => null);
-        Assert.Equal(TimeSpan.FromMinutes(4), none.IdleWarningThreshold);
+        Assert.Equal(TimeSpan.FromMinutes(3), none.IdleWarningThreshold);
         Assert.Equal(TimeSpan.FromSeconds(30), none.IdleCountdown);
     }
 
@@ -574,5 +581,26 @@ public class MeaningfulInputClockTests
         Assert.Equal(TimeSpan.Zero, c.IdleSince(4000, 4000));                    // last-any-input > mouse => keyboard
         c.OnMouseMove(4500);
         Assert.Equal(TimeSpan.FromMilliseconds(500), c.IdleSince(4500, 4500));   // since the keystroke
+    }
+}
+
+public class IdleReasonTests
+{
+    [Theory]
+    [InlineData("Meeting", "", "Meeting")]
+    [InlineData("Meeting", "Sprint planning with QA", "Meeting: Sprint planning with QA")]
+    [InlineData("Other", "Power cut, worked on paper", "Power cut, worked on paper")]
+    [InlineData("", "Reading the spec", "Reading the spec")]
+    [InlineData("Other", "", null)]
+    [InlineData("", "ok", null)]
+    public void Compose_BuildsTheReason_AndRequiresOne(string preset, string details, string? expected)
+    {
+        Assert.Equal(expected, IdleReasons.Compose(preset, details));
+    }
+
+    [Fact]
+    public void Compose_CapsTheLength()
+    {
+        Assert.Equal(IdleReasons.MaxLength, IdleReasons.Compose("Meeting", new string('x', 900))!.Length);
     }
 }

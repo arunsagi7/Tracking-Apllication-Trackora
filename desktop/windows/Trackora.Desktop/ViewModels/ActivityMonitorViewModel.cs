@@ -301,28 +301,28 @@ namespace Trackora.Desktop.ViewModels
         {
             _idleReturn?.CloseQuietly();
             _idleReturn = new IdleReturnWindow(info.IdleDuration);
-            _idleReturn.Answered += async (_, reclassify) =>
+            _idleReturn.Answered += async (_, reason) =>
             {
                 _idleReturn = null;
-                if (reclassify) await ReclassifyAsync(info.IdleEventId);
+                if (reason is not null) await RequestApprovalAsync(info.IdleEventId, reason);
             };
             _idleReturn.Show();
             _idleReturn.Activate();
         }
 
-        private async Task ReclassifyAsync(Guid idleEventId)
+        private async Task RequestApprovalAsync(Guid idleEventId, string reason)
         {
             try
             {
                 await _coordinator.FlushAsync(force: true);   // make sure the idle segment is on the server first
-                await _api.ReclassifyIdleAsync(idleEventId, "Employee marked idle time as work");
-                _log.LogInformation("Idle event {Id} reclassified as work", idleEventId);
-                OnUi(() => Message = null);
+                await _api.RequestIdleAsWorkAsync(idleEventId, reason);
+                _log.LogInformation("Idle event {Id} sent for approval as work", idleEventId);
+                OnUi(() => Message = "Sent to your admin for approval. The time stays idle until they approve it.");
             }
             catch (Exception ex)
             {
-                _log.LogWarning("Idle event {Id} could not be reclassified: {Error}", idleEventId, ex.GetType().Name + ": " + ex.Message);
-                OnUi(() => Message = "Could not record your choice. That time stays counted as idle.");
+                _log.LogWarning("Idle event {Id} could not be sent for approval: {Error}", idleEventId, ex.GetType().Name + ": " + ex.Message);
+                OnUi(() => Message = "Could not send your request. You can send it later from the Activity page on the web dashboard.");
             }
         }
 

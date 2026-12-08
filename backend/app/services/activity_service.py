@@ -23,11 +23,12 @@ from sqlalchemy.orm import Session
 
 from app.core import clock, monitoring_policy
 from app.core.web_domain import normalize_domain
-from app.core.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
-from app.models.activity import MonitoringPolicyAcceptance
+from app.core.exceptions import BusinessRuleError, ConflictError, ForbiddenError, NotFoundError
+from app.models.activity import ActivityStateEvent, IdleRequestStatus, IdleTimeRequest, MonitoringPolicyAcceptance
 from app.models.analytics import ApplicationIcon
 from app.models.employee import Employee
 from app.models.enums import ActivityState, EmploymentStatus, SessionStatus, UserRole
+from app.models.notification import Notification, NotificationEventType
 from app.models.user import User
 from app.repositories.activity_repository import ActivityRepository
 from app.repositories.attendance_repository import AttendanceRepository
@@ -39,6 +40,9 @@ from app.schemas.activity import (
     KnownAppIcons,
     RejectedIcon,
     ActivityReport,
+    IdleRequestCreate,
+    IdleRequestDecision,
+    IdleRequestResponse,
     AppUsageRow,
     AppUsageSummary,
     IdleRow,
@@ -337,14 +341,17 @@ class ActivityService:
         local_day = day or self._now().astimezone(tz).date()
         start = datetime.combine(local_day, time.min, tzinfo=tz).astimezone(UTC)
         end = datetime.combine(local_day + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
+        states = self.repo.timeline_states(self.organization_id, employee.id, start, end)
+        requests = self.repo.idle_request_statuses([x.id for x in states if x.state == ActivityState.IDLE])
         items = [
             TimelineItem(kind="APP", started_at=a.started_at, ended_at=a.ended_at, duration_seconds=a.duration_seconds,
                          app_name=a.app_name, process_id=a.process_id, domain=a.domain)
             for a in self.repo.timeline_apps(self.organization_id, employee.id, start, end)
         ] + [
             TimelineItem(kind="STATE", started_at=s.started_at, ended_at=s.ended_at, duration_seconds=s.duration_seconds,
-                         state=s.reclassified_to or s.state)
-            for s in self.repo.timeline_states(self.organization_id, employee.id, start, end)
+                         state=s.reclassified_to or s.state, client_event_id=s.client_event_id,
+                         idle_request_status=(requests[s.id].value if s.id in requests else None))
+            for s in states
         ]
         items.sort(key=lambda i: (i.started_at, i.kind))
         name = f"{employee.first_name} {employee.last_name or ''}".strip()
@@ -463,17 +470,101 @@ class ActivityService:
             daily=series, apps=apps, websites=websites)
 
     def reclassify_idle(self, client_event_id, reason) -> ReclassifyResult:
-        """The employee marks one of their OWN idle segments as work. Idle stays the ground truth;
-        the choice is recorded on the row and in an append-only audit. Never done automatically.
-        """
+        """Older desktop apps call this when the employee says idle time was work. It no longer counts the time
+        as work straight away: it files a request that an admin or manager approves or rejects."""
+        req = self._create_idle_request(client_event_id, (reason or "").strip() or "Marked as work from the desktop app")
+        event = self.db.get(ActivityStateEvent, req.state_event_id)
+        effective = (event.reclassified_to or event.state) if event else ActivityState.IDLE
+        return ReclassifyResult(reclassified=effective == ActivityState.ACTIVE, client_event_id=client_event_id,
+                                state=effective.value, seconds=event.duration_seconds if event else 0,
+                                request_status=req.status.value)
+
+    # ---- idle time -> work requests -------------------------------------------------
+    def _create_idle_request(self, client_event_id: uuid.UUID, reason: str) -> IdleTimeRequest:
         employee = self._my_employee()
         event = self.repo.find_state_event(self.organization_id, employee.id, client_event_id)
         if event is None:
             raise NotFoundError("Activity segment not found")
         if event.state != ActivityState.IDLE:
-            raise BusinessRuleError("Only idle time can be reclassified as work")
-        if event.reclassified_to is None:
-            self.repo.reclassify_state_event(event, ActivityState.ACTIVE, reason, self._now())
-            self.db.commit()
-        return ReclassifyResult(reclassified=True, client_event_id=client_event_id,
-                                state=ActivityState.ACTIVE.value, seconds=event.duration_seconds)
+            raise BusinessRuleError("Only idle time can be sent for approval as work")
+        existing = self.repo.idle_request_for_event(event.id)
+        if existing is not None:
+            return existing  # idempotent: one request per idle segment
+        req = IdleTimeRequest(organization_id=self.organization_id, employee_id=employee.id, state_event_id=event.id,
+                              reason=reason[:500], status=IdleRequestStatus.PENDING, requested_at=self._now(),
+                              admin_note="")
+        self.repo.add_idle_request(req)
+        minutes = max(1, round(event.duration_seconds / 60))
+        name = f"{employee.first_name} {employee.last_name or ''}".strip()
+        for user_id in self.repo.idle_reviewers(self.organization_id, employee.department_id):
+            if user_id == self.user.id:
+                continue
+            self.db.add(Notification(
+                organization_id=self.organization_id, recipient_user_id=user_id, sender_name=name,
+                title="Idle time approval requested",
+                message=f"{name} says {minutes} min of idle time was work: {reason[:200]}",
+                event_type=NotificationEventType.GENERAL, action_url="/corrections?tab=idle"))
+        self.db.commit()
+        self.db.refresh(req)
+        return req
+
+    def _idle_response(self, req, event, employee, department_name, decider_email) -> IdleRequestResponse:
+        return IdleRequestResponse(
+            id=req.id, employee_id=employee.id, employee_code=employee.employee_code,
+            employee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
+            department_name=department_name, client_event_id=event.client_event_id,
+            idle_started_at=event.started_at, idle_ended_at=event.ended_at, idle_seconds=event.duration_seconds,
+            reason=req.reason, status=req.status.value, requested_at=req.requested_at,
+            decided_by_name=decider_email, decided_at=req.decided_at, admin_note=req.admin_note or "")
+
+    def _one_idle_response(self, request_id: uuid.UUID) -> IdleRequestResponse:
+        row = self.repo.idle_request_row(self.organization_id, request_id)
+        return self._idle_response(*row)
+
+    def request_idle_work(self, data: IdleRequestCreate) -> IdleRequestResponse:
+        req = self._create_idle_request(data.client_event_id, data.reason)
+        return self._one_idle_response(req.id)
+
+    def my_idle_requests(self, status: IdleRequestStatus | None) -> list[IdleRequestResponse]:
+        employee = self._my_employee()
+        return [self._idle_response(*row) for row in self.repo.list_idle_requests(
+            self.organization_id, status=status, employee_id=employee.id)]
+
+    def list_idle_requests(self, status: IdleRequestStatus | None, employee_id: uuid.UUID | None) -> list[IdleRequestResponse]:
+        department_id, employee_id, nothing = self._scope(None, employee_id)
+        if nothing:
+            return []
+        return [self._idle_response(*row) for row in self.repo.list_idle_requests(
+            self.organization_id, status=status, department_id=department_id, employee_id=employee_id)]
+
+    def decide_idle_request(self, request_id: uuid.UUID, data: IdleRequestDecision) -> IdleRequestResponse:
+        req = self.repo.get_idle_request(self.organization_id, request_id)
+        if req is None:
+            raise NotFoundError("Request not found")
+        employee = self._visible_employee(req.employee_id)  # managers: own department only (404 otherwise)
+        if employee.user_id == self.user.id:
+            raise ForbiddenError("You cannot decide your own idle time request")
+        if req.status != IdleRequestStatus.PENDING:
+            raise ConflictError("This request has already been decided")
+        event = self.db.get(ActivityStateEvent, req.state_event_id)
+        now = self._now()
+        note = (data.note or "").strip()
+        if data.decision == "APPROVE":
+            req.status = IdleRequestStatus.APPROVED
+            if event is not None and event.reclassified_to is None:
+                self.repo.reclassify_state_event(event, ActivityState.ACTIVE,
+                                                 f"Approved by {self.user.email}: {req.reason}"[:200], now)
+        else:
+            req.status = IdleRequestStatus.REJECTED
+        req.decided_by_user_id = self.user.id
+        req.decided_at = now
+        req.admin_note = note[:500]
+        minutes = max(1, round((event.duration_seconds if event else 0) / 60))
+        verdict = "approved and counted as work" if req.status == IdleRequestStatus.APPROVED else "rejected and stays idle"
+        self.db.add(Notification(
+            organization_id=self.organization_id, recipient_user_id=employee.user_id, sender_name=self.user.email,
+            title=f"Idle time {req.status.value.lower()}",
+            message=f"Your request for {minutes} min of idle time was {verdict}." + (f" Note: {note[:200]}" if note else ""),
+            event_type=NotificationEventType.GENERAL, action_url="/me/activity"))
+        self.db.commit()
+        return self._one_idle_response(req.id)

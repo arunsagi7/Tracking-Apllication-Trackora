@@ -51,4 +51,5 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "task_activity_logs", "task_corrections",  # Task audit + corrections (HRMS port, Phases B5/B7)
         "notifications", "rooms", "chat_messages", "presence",  # In-app notifications (HRMS port, Phase B10)
         "sso_handoff_codes",  # Desktop -> web single sign-on
+        "idle_time_requests",  # employee asks to count idle time as work; admin decides
     }

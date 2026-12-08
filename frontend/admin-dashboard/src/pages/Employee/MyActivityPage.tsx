@@ -1,6 +1,8 @@
 import { AppWindow, Clock, Coffee, History } from 'lucide-react'
 import { useState } from 'react'
 import { ActivityTimelineList } from '@/components/activity/ActivityTimelineList'
+import { IdleRequestDialog } from '@/components/activity/IdleRequestDialog'
+import { IdleStatusBadge } from '@/components/activity/IdleStatusBadge'
 import { AppWebsiteList } from '@/components/activity/AppWebsiteList'
 import { DataState } from '@/components/analytics/DataState'
 import { Card } from '@/components/common/Card'
@@ -22,6 +24,9 @@ export default function MyActivityPage() {
   const [day, setDay] = useState(() => isoDate(new Date()))
   const summary = useRemote(`my-activity:${range}`, () => meService.activitySummary(presetRange(range, '', '')))
   const timeline = useRemote(`my-timeline:${day}`, () => activityService.timeline({ day }))
+  const requests = useRemote('my-idle-requests', () => activityService.myIdleRequests())
+  const [asking, setAsking] = useState<{ clientEventId: string; seconds: number } | null>(null)
+  const [sent, setSent] = useState(false)
   const data = summary.data
   const total = (data?.total_active_seconds ?? 0) + (data?.total_idle_seconds ?? 0)
 
@@ -90,11 +95,47 @@ export default function MyActivityPage() {
         {timeline.error ? (
           <p role="alert" className="text-sm text-rose-600">{timeline.error}</p>
         ) : timeline.data ? (
-          <ActivityTimelineList timeline={timeline.data} />
+          <ActivityTimelineList
+            timeline={timeline.data}
+            onRequestIdle={(e) => e.clientEventId && setAsking({ clientEventId: e.clientEventId, seconds: e.seconds })}
+          />
         ) : (
           <p className="text-sm text-ink-muted">Loading timeline…</p>
         )}
+        {sent && <p role="status" className="mt-3 text-sm text-emerald-700">Sent to your admin for approval. The time stays idle until they approve it.</p>}
       </Card>
+
+      <Card className="mt-6 p-5">
+        <h2 className="text-sm font-semibold text-ink">My idle-time requests</h2>
+        <p className="mb-3 text-xs text-ink-muted">Idle means no keyboard or mouse use for 3 minutes plus a 30-second countdown. If you were working, say why; your admin approves (counted as work) or rejects (stays idle).</p>
+        {requests.error ? (
+          <p role="alert" className="text-sm text-rose-600">{requests.error}</p>
+        ) : (requests.data ?? []).length === 0 ? (
+          <p className="py-4 text-center text-sm text-ink-muted">{requests.data ? 'No requests yet.' : 'Loading…'}</p>
+        ) : (
+          <ul className="divide-y divide-line" aria-label="My idle-time requests">
+            {requests.data!.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-start justify-between gap-3 py-2.5 text-sm">
+                <div>
+                  <p className="text-ink">{formatDuration(r.idle_seconds)} · {new Date(r.idle_started_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                  <p className="text-xs text-ink-muted">{r.reason}</p>
+                  {r.admin_note && <p className="text-xs text-ink-faint">Note: {r.admin_note}</p>}
+                </div>
+                <IdleStatusBadge status={r.status} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      {asking && (
+        <IdleRequestDialog
+          clientEventId={asking.clientEventId}
+          seconds={asking.seconds}
+          onClose={() => setAsking(null)}
+          onSent={() => { setAsking(null); setSent(true); timeline.reload(); requests.reload() }}
+        />
+      )}
     </>
   )
 }
