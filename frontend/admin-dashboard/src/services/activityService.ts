@@ -1,5 +1,5 @@
 import { apiClient } from '@/services/apiClient'
-import type { ActivityReport, WebsiteUsageSummary } from '@/types/activity'
+import type { ActivityReport, ActivityTimeline, WebsiteUsageSummary } from '@/types/activity'
 
 export const activityService = {
   /** Per employee and day: application time, active and idle time. Scoped by the backend to the user's role. */
@@ -11,5 +11,11 @@ export const activityService = {
   async websites(params: { date_from?: string; date_to?: string }): Promise<WebsiteUsageSummary> {
     const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v))
     return (await apiClient.get<WebsiteUsageSummary>('/activity/websites', { params: clean })).data
+  },
+  /** One day, event by event (apps with their website domain, and active/idle periods).
+   *  Without employee_id: the signed-in user's own day. Managers/admins may pass an employee in their scope. */
+  async timeline(params: { employee_id?: string; day?: string }): Promise<ActivityTimeline> {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v))
+    return (await apiClient.get<ActivityTimeline>('/activity/timeline', { params: clean })).data
   },
 }

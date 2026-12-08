@@ -358,7 +358,8 @@ def test_admin_sees_employee_timeline_and_summaries(client, org, ready):
     r = report["rows"][0]
     assert r["date"] == DAY and r["total_usage_seconds"] == 1500
     assert (r["idle_seconds"], r["active_seconds"]) == (600, 1500)
-    assert r["apps"] == [{"app_name": "chrome", "seconds": 1200}, {"app_name": "excel", "seconds": 300}]
+    assert r["apps"] == [{"app_name": "chrome", "seconds": 1200, "websites": []},
+                         {"app_name": "excel", "seconds": 300, "websites": []}]
 
 
 def test_reports_group_by_the_organization_time_zone(client, org, ready, set_now):

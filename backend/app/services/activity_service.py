@@ -52,6 +52,7 @@ from app.schemas.activity import (
     PolicyResponse,
     RejectedEvent,
     ReportApp,
+    ReportWebsite,
     ReportRow,
     Timeline,
     TimelineItem,
@@ -363,8 +364,15 @@ class ActivityService:
         department_id, employee_id, nothing = self._scope(department_id, employee_id)
         rows = [] if nothing else self.repo.website_totals(
             self.organization_id, start, end, self._tz_name(), department_id, employee_id)
+        browsers: dict[str, list[str]] = defaultdict(list)
+        if rows:
+            for app, domain, _secs, _count in self.repo.app_website_totals(
+                    self.organization_id, start, end, self._tz_name(), department_id, employee_id):
+                if app not in browsers[domain]:
+                    browsers[domain].append(app)
         return WebsiteUsageSummary(date_from=start, date_to=end, total_seconds=sum(r[1] for r in rows),
-                                   websites=[WebsiteUsageRow(domain=d, total_seconds=s, employees=c) for d, s, c in rows])
+                                   websites=[WebsiteUsageRow(domain=d, total_seconds=s, employees=c, browsers=browsers[d])
+                                             for d, s, c in rows])
 
     def idle_summary(self, d_from, d_to, department_id, employee_id) -> IdleSummary:
         start, end = self._range(d_from, d_to)
@@ -396,12 +404,16 @@ class ActivityService:
         def row(eid, code, first, last, dept, day):
             return rows.setdefault((eid, day), dict(
                 employee_id=eid, employee_code=code, employee_name=f"{first} {last or ''}".strip(),
-                department_name=dept, date=day, apps=defaultdict(int), idle=0, active=0))
+                department_name=dept, date=day, apps=defaultdict(int), sites=defaultdict(lambda: defaultdict(int)),
+                idle=0, active=0))
 
         if not nothing:
-            for eid, code, first, last, dept, day, app, seconds in self.repo.report_app_rows(
+            for eid, code, first, last, dept, day, app, domain, seconds in self.repo.report_app_rows(
                     self.organization_id, start, end, tz_name, department_id, employee_id):
-                row(eid, code, first, last, dept, day)["apps"][app] += int(seconds)
+                r = row(eid, code, first, last, dept, day)
+                r["apps"][app] += int(seconds)
+                if domain:
+                    r["sites"][app][domain] += int(seconds)
             for eid, code, first, last, dept, day, state, seconds in self.repo.report_state_rows(
                     self.organization_id, start, end, tz_name, department_id, employee_id):
                 r = row(eid, code, first, last, dept, day)
@@ -413,7 +425,10 @@ class ActivityService:
                 employee_id=r["employee_id"], employee_code=r["employee_code"], employee_name=r["employee_name"],
                 department_name=r["department_name"], date=r["date"], total_usage_seconds=sum(v for _, v in apps),
                 idle_seconds=r["idle"], active_seconds=r["active"],
-                apps=[ReportApp(app_name=k, seconds=v) for k, v in apps]))
+                apps=[ReportApp(app_name=k, seconds=v, websites=[
+                    ReportWebsite(domain=d, seconds=sec)
+                    for d, sec in sorted(r["sites"][k].items(), key=lambda kv: (-kv[1], kv[0]))])
+                    for k, v in apps]))
         return ActivityReport(date_from=start, date_to=end, timezone=tz_name, rows=result)
 
     def my_summary(self, d_from, d_to) -> MyActivitySummary:
@@ -431,7 +446,11 @@ class ActivityService:
             bucket["idle" if state == ActivityState.IDLE else "active"] += int(seconds)
         series = [MyDailyActivity(date=day, active_seconds=v["active"], idle_seconds=v["idle"])
                   for day, v in sorted(daily.items())]
-        apps = [MyAppUsage(app_name=name, total_seconds=secs)
+        per_browser: dict[str, list[MyWebsiteUsage]] = defaultdict(list)
+        for app, domain, secs, _count in self.repo.app_website_totals(
+                self.organization_id, start, end, tz_name, None, employee.id):
+            per_browser[app].append(MyWebsiteUsage(domain=domain, total_seconds=secs))
+        apps = [MyAppUsage(app_name=name, total_seconds=secs, websites=per_browser.get(name, []))
                 for name, secs, _count in self.repo.app_totals(
                     self.organization_id, start, end, tz_name, None, employee.id)]
         websites = [MyWebsiteUsage(domain=d, total_seconds=secs)

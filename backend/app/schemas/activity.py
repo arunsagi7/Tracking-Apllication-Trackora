@@ -119,6 +119,8 @@ class WebsiteUsageRow(ORMModel):
     domain: str
     total_seconds: int
     employees: int
+    # Browsers the website was used in (e.g. ["Google Chrome", "Microsoft Edge"]), most time first.
+    browsers: list[str] = []
 
 
 class WebsiteUsageSummary(ORMModel):
@@ -146,9 +148,16 @@ class IdleSummary(ORMModel):
     employees: list[IdleRow]
 
 
+class ReportWebsite(ORMModel):
+    domain: str
+    seconds: int
+
+
 class ReportApp(ORMModel):
     app_name: str
     seconds: int
+    # For a browser: time on each website domain inside it (tabs), most time first.
+    websites: list[ReportWebsite] = []
 
 
 class ReportRow(ORMModel):
@@ -179,11 +188,16 @@ class MyDailyActivity(ORMModel):
 class MyAppUsage(ORMModel):
     app_name: str
     total_seconds: int
+    # For a browser: time on each website domain inside it (tabs), most time first.
+    websites: list["MyWebsiteUsage"] = []
 
 
 class MyWebsiteUsage(ORMModel):
     domain: str
     total_seconds: int
+
+
+MyAppUsage.model_rebuild()
 
 
 class ReclassifyIdleRequest(InputModel):

@@ -1,8 +1,15 @@
 /** Shapes returned by GET /activity/report (backend app/schemas/activity.py). */
 
+export interface ReportWebsite {
+  domain: string
+  seconds: number
+}
+
 export interface ReportApp {
   app_name: string
   seconds: number
+  /** For a browser: time on each website (tab domain) inside it. Absent from older servers. */
+  websites?: ReportWebsite[]
 }
 
 export interface ReportRow {
@@ -29,6 +36,8 @@ export interface WebsiteUsageRow {
   domain: string
   total_seconds: number
   employees: number
+  /** Browsers the website was used in. Absent from older servers. */
+  browsers?: string[]
 }
 
 export interface WebsiteUsageSummary {
@@ -36,4 +45,24 @@ export interface WebsiteUsageSummary {
   date_to: string
   total_seconds: number
   websites: WebsiteUsageRow[]
+}
+
+/** GET /activity/timeline: one employee's day, event by event. */
+export interface TimelineItem {
+  kind: 'APP' | 'STATE'
+  started_at: string
+  ended_at: string
+  duration_seconds: number
+  app_name: string | null
+  process_id: number | null
+  domain: string | null
+  state: 'ACTIVE' | 'IDLE' | null
+}
+
+export interface ActivityTimeline {
+  employee_id: string
+  employee_name: string
+  date: string
+  timezone: string
+  items: TimelineItem[]
 }

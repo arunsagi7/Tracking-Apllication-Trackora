@@ -113,6 +113,16 @@ class ActivityRepository:
              .group_by(m.domain).order_by(func.sum(m.duration_seconds).desc(), m.domain))
         return [(d, int(s), int(c)) for d, s, c in self.db.execute(q)]
 
+    def app_website_totals(self, organization_id, d_from, d_to, tz, department_id, employee_id):
+        """(app_name, domain, seconds, employees) for browser time: which browser each website was used in."""
+        m = ApplicationUsageEvent
+        _, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)
+        q = (select(m.app_name, m.domain, func.sum(m.duration_seconds), func.count(func.distinct(m.employee_id)))
+             .join(Employee, (Employee.id == m.employee_id) & (Employee.organization_id == m.organization_id))
+             .where(*cond, m.domain.is_not(None))
+             .group_by(m.app_name, m.domain).order_by(func.sum(m.duration_seconds).desc(), m.domain))
+        return [(a, d, int(s), int(c)) for a, d, s, c in self.db.execute(q)]
+
     def state_totals_by_employee(self, organization_id, d_from, d_to, tz, department_id, employee_id):
         m = ActivityStateEvent
         _, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)
@@ -130,12 +140,12 @@ class ActivityRepository:
         m = ApplicationUsageEvent
         day, cond = self._scope(m, organization_id, d_from, d_to, tz, department_id, employee_id)
         q = (select(Employee.id, Employee.employee_code, Employee.first_name, Employee.last_name,
-                    Department.name, day.label("day"), m.app_name, func.sum(m.duration_seconds))
+                    Department.name, day.label("day"), m.app_name, m.domain, func.sum(m.duration_seconds))
              .join(Employee, (Employee.id == m.employee_id) & (Employee.organization_id == m.organization_id))
              .outerjoin(Department, Department.id == Employee.department_id)
              .where(*cond)
              .group_by(Employee.id, Employee.employee_code, Employee.first_name, Employee.last_name,
-                       Department.name, day, m.app_name))
+                       Department.name, day, m.app_name, m.domain))
         return list(self.db.execute(q))
 
     def report_state_rows(self, organization_id, d_from, d_to, tz, department_id, employee_id):

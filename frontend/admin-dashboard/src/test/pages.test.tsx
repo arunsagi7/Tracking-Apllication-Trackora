@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +11,7 @@ import { analyticsService } from '@/services/analyticsService'
 import * as fx from '@/test/fixtures'
 
 vi.mock('@/services/analyticsService', () => ({ analyticsService: { overview: vi.fn(), trends: vi.fn(), apps: vi.fn(), departments: vi.fn() } }))
-vi.mock('@/services/activityService', () => ({ activityService: { report: vi.fn(), websites: vi.fn() } }))
+vi.mock('@/services/activityService', () => ({ activityService: { report: vi.fn(), websites: vi.fn(), timeline: vi.fn() } }))
 
 const analytics = vi.mocked(analyticsService)
 const activity = vi.mocked(activityService)
@@ -80,8 +80,49 @@ describe('Activity logs', () => {
     activity.report.mockResolvedValue(report)
     render(<ActivityLogsPage />)
     expect(await screen.findByText('Ann Lee')).toBeInTheDocument()
-    expect(screen.getByText(/chrome 1h 0m/)).toBeInTheDocument()
+    expect(screen.getByText('Google Chrome').closest('li')).toHaveTextContent('Google Chrome 1h 0m')
     expect(screen.queryByText(/demo|sample/i)).not.toBeInTheDocument()
+  })
+
+  it('shows the websites used inside each browser, and the day timeline in Details', async () => {
+    activity.report.mockResolvedValue({
+      ...report,
+      rows: [{ ...report.rows[0], apps: [
+        { app_name: 'chrome', seconds: 3600, websites: [{ domain: 'linkedin.com', seconds: 2400 }, { domain: 'github.com', seconds: 1200 }] },
+        { app_name: 'excel', seconds: 600, websites: [] },
+      ] }],
+    })
+    activity.websites.mockResolvedValue({
+      ...noWebsites, total_seconds: 2400,
+      websites: [{ domain: 'linkedin.com', total_seconds: 2400, employees: 1, browsers: ['chrome', 'msedge'] }],
+    })
+    activity.timeline.mockResolvedValue({
+      employee_id: 'e1', employee_name: 'Ann Lee', date: '2026-11-03', timezone: 'UTC',
+      items: [
+        { kind: 'APP', started_at: '2026-11-03T09:00:00Z', ended_at: '2026-11-03T09:20:00Z', duration_seconds: 1200, app_name: 'chrome', process_id: 1, domain: 'linkedin.com', state: null },
+        { kind: 'APP', started_at: '2026-11-03T09:20:00Z', ended_at: '2026-11-03T09:40:00Z', duration_seconds: 1200, app_name: 'chrome', process_id: 1, domain: 'linkedin.com', state: null },
+        { kind: 'STATE', started_at: '2026-11-03T09:40:00Z', ended_at: '2026-11-03T09:50:00Z', duration_seconds: 600, app_name: null, process_id: null, domain: null, state: 'IDLE' },
+        { kind: 'APP', started_at: '2026-11-03T09:50:00Z', ended_at: '2026-11-03T10:00:00Z', duration_seconds: 600, app_name: 'excel', process_id: 2, domain: null, state: null },
+      ],
+    })
+    render(<ActivityLogsPage />)
+    expect(await screen.findByText('linkedin.com 40m')).toBeInTheDocument()
+    expect(screen.getByText('github.com 20m')).toBeInTheDocument()
+    expect(screen.getByText(/1 employee · Google Chrome, Microsoft Edge/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /Details for Ann Lee/ }))
+    const dialog = await screen.findByRole('dialog')
+    const sites = within(dialog).getByRole('list', { name: 'Websites in Google Chrome' })
+    expect(within(sites).getByText('linkedin.com')).toBeInTheDocument()
+    const timeline = await within(dialog).findByRole('list', { name: 'Activity timeline' })
+    const entries = within(timeline).getAllByRole('listitem')
+    expect(entries).toHaveLength(3) // the two linkedin.com slices are merged into one 40m entry
+    expect(entries[0]).toHaveTextContent('linkedin.com')
+    expect(entries[0]).toHaveTextContent('40m')
+    expect(entries[1]).toHaveTextContent('Idle')
+    await userEvent.click(within(dialog).getByLabelText('Websites only'))
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(1)
+    expect(activity.timeline).toHaveBeenCalledWith({ employee_id: 'e1', day: '2026-11-03' })
   })
 
   it('shows an empty state when nothing was recorded and reloads for another period', async () => {

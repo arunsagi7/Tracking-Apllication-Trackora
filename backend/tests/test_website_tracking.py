@@ -53,7 +53,7 @@ def test_only_the_domain_is_stored_and_shown(client, ready, org):
     assert domains == ["youtube.com", None, None]
 
     summary = client.get(f"{ACT}/websites", params={"date_from": DAY, "date_to": DAY}, headers=org_headers(org)).json()
-    assert summary["websites"] == [{"domain": "youtube.com", "total_seconds": 1200, "employees": 1}]
+    assert summary["websites"] == [{"domain": "youtube.com", "total_seconds": 1200, "employees": 1, "browsers": ["chrome"]}]
     assert summary["total_seconds"] == 1200
 
     mine = client.get(f"{ACT}/my-summary", params={"date_from": DAY, "date_to": DAY}, headers=who["headers"]).json()
@@ -100,3 +100,31 @@ def test_manager_scope_applies(client, ready, org):
     assert r.status_code == apps.status_code
     if r.status_code == 200:
         assert bool(r.json()["websites"]) == bool(apps.json()["apps"])
+
+
+def test_activity_shows_each_website_inside_its_browser(client, ready, org):
+    who, session_id = ready
+    r = upload(client, who, session_id, apps=[
+        web_event("09:00", "09:30", "https://www.linkedin.com/feed/"),
+        web_event("09:30", "09:40", "github.com/org/repo"),
+        web_event("09:40", "09:50", "linkedin.com/in/someone", name="msedge"),
+        app_event("09:50", "10:00", name="excel"),
+    ])
+    assert r.status_code == 200 and r.json()["accepted"] == 4, r.text
+
+    report = client.get(f"{ACT}/report", params={"date_from": DAY, "date_to": DAY}, headers=org_headers(org)).json()
+    apps = {a["app_name"]: a for a in report["rows"][0]["apps"]}
+    assert apps["chrome"]["seconds"] == 2400
+    assert apps["chrome"]["websites"] == [{"domain": "linkedin.com", "seconds": 1800}, {"domain": "github.com", "seconds": 600}]
+    assert apps["msedge"]["websites"] == [{"domain": "linkedin.com", "seconds": 600}]
+    assert apps["excel"]["websites"] == []
+
+    summary = client.get(f"{ACT}/websites", params={"date_from": DAY, "date_to": DAY}, headers=org_headers(org)).json()
+    linkedin = next(w for w in summary["websites"] if w["domain"] == "linkedin.com")
+    assert linkedin["total_seconds"] == 2400 and linkedin["browsers"] == ["chrome", "msedge"]
+
+    mine = client.get(f"{ACT}/my-summary", params={"date_from": DAY, "date_to": DAY}, headers=who["headers"]).json()
+    my_apps = {a["app_name"]: a for a in mine["apps"]}
+    assert my_apps["chrome"]["websites"] == [
+        {"domain": "linkedin.com", "total_seconds": 1800}, {"domain": "github.com", "total_seconds": 600}]
+    assert my_apps["excel"]["websites"] == []
