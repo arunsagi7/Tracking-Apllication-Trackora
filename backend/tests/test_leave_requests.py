@@ -146,3 +146,41 @@ def test_manager_only_sees_and_decides_own_department(client, org):
     # ...but not another department's (hidden as 404).
     assert client.post(f"{BASE}/{rid_y}/decision", json={"status": "APPROVED"},
                        headers=manager_x["headers"]).status_code == 404
+
+
+# ---- notifications (web bell + Windows app) ---------------------------------------------
+
+def _titles(client, who_headers):
+    return [n["title"] for n in client.get("/api/v1/notifications/", headers=who_headers).json()]
+
+
+def test_employee_is_notified_when_leave_is_approved_or_rejected(client, org):
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1")
+    leave = submit(client, worker).json()
+    permission = submit(client, worker, request_type="PERMISSION", subject="Doctor",
+                        start_date="2026-12-10", end_date="2026-12-10", start_time="14:00", end_time="15:00").json()
+    assert "Leave request from" in " ".join(_titles(client, org_headers(org)))
+
+    r = client.post(f"{BASE}/{leave['id']}/decision", json={"status": "APPROVED", "decision_note": "Enjoy"},
+                    headers=org_headers(org))
+    assert r.status_code == 200, r.text
+    client.post(f"{BASE}/{permission['id']}/decision", json={"status": "REJECTED"}, headers=org_headers(org))
+
+    notes = client.get("/api/v1/notifications/", headers=worker["headers"]).json()
+    by_title = {n["title"]: n for n in notes}
+    assert "Leave approved" in by_title and "Permission rejected" in by_title
+    assert "Enjoy" in by_title["Leave approved"]["message"]
+    assert by_title["Leave approved"]["action_url"] == "/me/leave"
+    assert "14:00–15:00" in by_title["Permission rejected"]["message"]
+    assert client.get("/api/v1/notifications/unread-count", headers=worker["headers"]).json()["unread_count"] == 2
+
+
+def test_only_the_right_manager_hears_about_a_request(client, org):
+    dev = make_department(client, org, "Dev")
+    ops = make_department(client, org, "Ops")
+    worker = make_staff(client, org, "EMPLOYEE", code="W-1", department_id=dev)
+    same = make_staff(client, org, "MANAGER", code="M-1", department_id=dev)
+    other = make_staff(client, org, "MANAGER", code="M-2", department_id=ops)
+    submit(client, worker)
+    assert any(t.startswith("Leave request from") for t in _titles(client, same["headers"]))
+    assert not _titles(client, other["headers"])
