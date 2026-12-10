@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, Eye, Loader2, MonitorUp, MonitorX, Radio, RefreshCw, ShieldCheck, Users } from 'lucide-react'
 import { AccessRestricted } from '@/components/common/AccessRestricted'
 import { Button } from '@/components/common/Button'
@@ -7,19 +7,18 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
 import { StatCard } from '@/components/common/StatCard'
 import { DirectViewDialog } from '@/components/liveMonitoring/DirectViewDialog'
-import { END_REASONS } from '@/components/liveMonitoring/endReasons'
-import { LiveViewer, type ViewerConnection } from '@/components/liveMonitoring/LiveViewer'
+import { RequestStatus } from '@/components/liveMonitoring/RequestStatus'
 import { ViewingHistory } from '@/components/liveMonitoring/ViewingHistory'
 import { useRemote } from '@/hooks/useRemote'
 import { screenShareService } from '@/services/screenShareService'
 import { useAuthStore } from '@/stores/authStore'
-import type { DirectState, MonitorRow, ShareRequest, ShareState, ViewerToken } from '@/types/screenShare'
+import { isOpenRequest, useLiveViewStore } from '@/stores/liveViewStore'
+import type { DirectState, MonitorRow, ShareState } from '@/types/screenShare'
 import { ATTENDANCE_LABELS } from '@/utils/attendance'
 import { toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
 
 const LIST_REFRESH_MS = 5000
-const REQUEST_REFRESH_MS = 2000
 
 const STATE_STYLE: Record<ShareState, { label: string; badge: string; dot: string }> = {
   WORKING: { label: 'Working', badge: 'bg-emerald-50 text-emerald-700 border-emerald-100', dot: 'bg-emerald-500' },
@@ -54,24 +53,20 @@ function StateBadge({ state }: { state: ShareState }) {
   )
 }
 
-interface Session {
-  employee: MonitorRow
-  request: ShareRequest
-}
-
 export default function LiveMonitoringPage() {
   const user = useAuthStore((s) => s.user)
   const allowed = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN' || user?.role === 'MANAGER'
   const [tick, setTick] = useState(0)
   const list = useRemote(`ss-list:${tick}`, () => screenShareService.employees(), allowed, { live: false })
-  const [session, setSession] = useState<Session | null>(null)
-  const [viewer, setViewer] = useState<ViewerToken | null>(null)
-  const [connection, setConnection] = useState<ViewerConnection | null>(null)
+  // The open view lives in a shared store and a floating window (LiveViewSession in the admin layout), so it keeps
+  // running when the viewer opens another page. It ends only on Stop, sign-out, or when the employee/server ends it.
+  const session = useLiveViewStore((s) => s.session)
+  const connection = useLiveViewStore((s) => s.connection)
+  const viewError = useLiveViewStore((s) => s.error)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [directFor, setDirectFor] = useState<MonitorRow | null>(null)
   const [directError, setDirectError] = useState<string | null>(null)
-  const openRequest = useRef<string | null>(null)
   const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN'
 
   // Employee list: refreshed every few seconds (online / working / sharing change often).
@@ -81,37 +76,12 @@ export default function LiveMonitoringPage() {
     return () => clearInterval(id)
   }, [allowed])
 
-  // The open request: follow its status; fetch a view-only token once the employee has approved.
-  const requestId = session?.request.id
-  const status = session?.request.status
-  useEffect(() => {
-    if (!requestId || !status || !['PENDING', 'APPROVED', 'ACTIVE'].includes(status)) return
-    const id = setInterval(() => {
-      screenShareService.get(requestId)
-        .then((r) => setSession((s) => (s && s.request.id === r.id ? { ...s, request: r } : s)))
-        .catch(() => { /* keep the last status; the list shows the truth */ })
-    }, REQUEST_REFRESH_MS)
-    return () => clearInterval(id)
-  }, [requestId, status])
-
-  useEffect(() => {
-    if (!requestId || viewer) return
-    if (status !== 'APPROVED' && status !== 'ACTIVE') return
-    screenShareService.viewerToken(requestId).then(setViewer).catch((e: unknown) => setActionError(toUserMessage(e)))
-  }, [requestId, status, viewer])
-
-  // Leaving the page ends the view: nobody keeps watching from a forgotten tab.
-  useEffect(() => { openRequest.current = requestId && status && ['PENDING', 'APPROVED', 'ACTIVE'].includes(status) ? requestId : null }, [requestId, status])
-  useEffect(() => () => { if (openRequest.current) void screenShareService.stop(openRequest.current).catch(() => undefined) }, [])
-
   const ask = useCallback(async (row: MonitorRow) => {
     setActionError(null)
     setBusyId(row.employee_id)
     try {
       const request = await screenShareService.request(row.employee_id)
-      setViewer(null)
-      setConnection(null)
-      setSession({ employee: row, request })
+      useLiveViewStore.getState().begin(row, request)
       setTick((t) => t + 1)
     } catch (e) {
       setActionError(toUserMessage(e))
@@ -127,9 +97,7 @@ export default function LiveMonitoringPage() {
     setBusyId(row.employee_id)
     try {
       const request = await screenShareService.startDirect(row.employee_id, reason)
-      setViewer(null)
-      setConnection(null)
-      setSession({ employee: row, request })
+      useLiveViewStore.getState().begin(row, request)
       setDirectFor(null)
       setTick((t) => t + 1)
     } catch (e) {
@@ -140,17 +108,10 @@ export default function LiveMonitoringPage() {
   }, [])
 
   const stop = useCallback(async () => {
-    if (!session) return
     setActionError(null)
-    try {
-      const r = await screenShareService.stop(session.request.id)
-      setSession((s) => (s ? { ...s, request: r } : s))
-    } catch (e) {
-      setActionError(toUserMessage(e))
-    }
-    setViewer(null)
+    await useLiveViewStore.getState().stop()
     setTick((t) => t + 1)
-  }, [session])
+  }, [])
 
   if (!allowed) {
     return (
@@ -162,7 +123,7 @@ export default function LiveMonitoringPage() {
   }
 
   const data = list.data
-  const active = session && ['PENDING', 'APPROVED', 'ACTIVE'].includes(session.request.status)
+  const active = isOpenRequest(session?.request)
   const directState: DirectState = data?.direct_state ?? 'CONSENT_ONLY'
   const direct = directState === 'DIRECT_ACTIVE'
   const notice = data && data.configured ? directNotice(directState, data.direct_effective_at) : null
@@ -199,11 +160,11 @@ export default function LiveMonitoringPage() {
           : <StatCard demo={false} icon={ShieldCheck} label="Consent" value="Required" hint="Each request needs the employee's approval" />}
       </div>
 
-      {(session || actionError) && (
+      {(session || actionError || viewError) && (
         <Card className="p-5" data-testid="viewer-card">
-          {actionError && (
+          {(actionError || viewError) && (
             <div role="alert" className="mb-4 flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700">
-              <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden /> {actionError}
+              <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden /> {actionError ?? viewError}
             </div>
           )}
           {session && (
@@ -223,10 +184,10 @@ export default function LiveMonitoringPage() {
                 )}
               </div>
               <RequestStatus request={session.request} connection={connection} name={session.employee.employee_name} />
-              {viewer && active && (
-                <div className="mt-4">
-                  <LiveViewer url={viewer.url} token={viewer.token} onConnectionChange={setConnection} />
-                </div>
+              {active && (
+                <p className="mt-2 text-xs text-ink-muted" data-testid="floating-hint">
+                  The live view opens in a floating window. It stays open while you use other pages, until you press Stop.
+                </p>
               )}
             </>
           )}
@@ -325,41 +286,5 @@ export default function LiveMonitoringPage() {
         />
       )}
     </div>
-  )
-}
-
-function RequestStatus({ request, connection, name }: { request: ShareRequest; connection: ViewerConnection | null; name: string }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (request.status !== 'PENDING') return
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [request.status])
-
-  let text: string
-  let tone = 'text-ink'
-  switch (request.status) {
-    case 'PENDING': {
-      const left = Math.max(0, Math.round((new Date(request.expires_at).getTime() - now) / 1000))
-      text = `Waiting for ${name} to approve… (${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left)`
-      break
-    }
-    case 'APPROVED':
-      text = request.mode === 'DIRECT'
-        ? `Starting the live view on ${name}'s computer. They are shown your name and reason…`
-        : `${name} approved. Waiting for them to choose a screen…`
-      break
-    case 'ACTIVE':
-      if (connection === 'failed' || connection === 'disconnected') { text = 'Could not show the live view. The employee is sharing, but this browser could not connect.'; tone = 'text-rose-700' }
-      else { text = connection === 'live' ? 'Live' : connection === 'reconnecting' ? 'Reconnecting…' : 'Connecting to the live view…'; tone = 'text-emerald-700' }
-      break
-    case 'REJECTED': text = 'Request rejected. The employee declined.'; tone = 'text-rose-700'; break
-    default: text = END_REASONS[request.end_reason ?? ''] ?? 'Screen sharing has ended.'; tone = 'text-ink-muted'
-  }
-  return (
-    <p className={cn('flex items-center gap-2 text-sm font-medium', tone)} role="status" data-testid="request-status">
-      {request.status === 'ACTIVE' && connection === 'live' && <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden />}
-      {text}
-    </p>
   )
 }

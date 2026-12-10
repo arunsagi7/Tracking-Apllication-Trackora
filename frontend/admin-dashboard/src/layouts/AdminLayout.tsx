@@ -1,4 +1,5 @@
 import { Outlet, useLocation } from 'react-router-dom'
+import { LiveViewSession } from '@/components/liveMonitoring/LiveViewSession'
 import { Header } from '@/layouts/Header'
 import { Sidebar } from '@/layouts/Sidebar'
 import { cn } from '@/utils/cn'
@@ -23,6 +24,8 @@ export function AdminLayout() {
           <Outlet />
         </main>
       </div>
+      {/* The open live view (if any) floats above every page and survives navigation. */}
+      <LiveViewSession />
     </div>
   )
 }

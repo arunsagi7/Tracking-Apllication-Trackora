@@ -3,6 +3,7 @@ import { setSessionExpiredHandler } from '@/services/apiClient'
 import { authService } from '@/services/authService'
 import { tokenStore } from '@/services/tokenStore'
 import type { AuthUser, LoginCredentials, OrganizationSummary } from '@/types/auth'
+import { runBeforeLogoutHooks } from '@/services/logoutHooks'
 
 /** 'checking' = app just opened / validating with the backend; never treated as signed in. */
 type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated'
@@ -69,6 +70,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async logout() {
+    // End anything that needs the session first (for example an open live view), while the token still works.
+    await runBeforeLogoutHooks()
     // Best effort: tell the server to revoke the tokens, but always end the local session.
     try {
       if (tokenStore.getAccessToken()) await authService.logout()

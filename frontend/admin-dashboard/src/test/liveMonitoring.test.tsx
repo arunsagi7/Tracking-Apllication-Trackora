@@ -1,9 +1,12 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LiveViewSession } from '@/components/liveMonitoring/LiveViewSession'
 import LiveMonitoringPage from '@/pages/LiveMonitoring/LiveMonitoringPage'
+import { runBeforeLogoutHooks } from '@/services/logoutHooks'
 import { screenShareService } from '@/services/screenShareService'
 import { useAuthStore } from '@/stores/authStore'
+import { resetLiveView, useLiveViewStore } from '@/stores/liveViewStore'
 import type { AuthUser } from '@/types/auth'
 import type { DirectState, MonitorList, MonitorRow, ShareRequest, ShareSession } from '@/types/screenShare'
 
@@ -16,6 +19,13 @@ vi.mock('@/components/liveMonitoring/LiveViewer', () => ({
 }))
 
 const svc = vi.mocked(screenShareService)
+
+/** The page plus the floating live view, as the admin layout mounts them. */
+function renderMonitoring() {
+  const session = render(<LiveViewSession />)
+  const page = render(<LiveMonitoringPage />)
+  return { page, session }
+}
 
 function user(role: AuthUser['role']): AuthUser {
   return { id: 'u', organization_id: 'o', email: 'a@b.c', role, is_active: true, created_at: '', updated_at: '',
@@ -53,6 +63,7 @@ const req = (status: ShareRequest['status'], end_reason: string | null = null): 
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetLiveView()
   useAuthStore.setState({ user: user('ADMIN') })
   svc.stop.mockResolvedValue(req('ENDED', 'ADMIN_STOPPED'))
   svc.sessions.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, pages: 0 })
@@ -67,7 +78,7 @@ describe('Live Monitoring', () => {
         cannot_request_reason: "The employee's desktop app is offline, so live sharing cannot start" }),
       row({ employee_id: 'e3', employee_name: 'Cara Singh', state: 'SESSION_ENDED', work_session_status: 'ENDED', online: false, can_request: false, cannot_request_reason: 'The work session has ended' }),
     ]))
-    render(<LiveMonitoringPage />)
+    renderMonitoring()
     expect(await screen.findByText('Ann Lee')).toBeInTheDocument()
     expect(screen.getByText('Working')).toBeInTheDocument()
     expect(screen.getByText('Offline')).toBeInTheDocument()
@@ -79,7 +90,7 @@ describe('Live Monitoring', () => {
 
   it('says when the server is not configured and disables requests', async () => {
     svc.employees.mockResolvedValue(list([row({ can_request: false, cannot_request_reason: 'Live sharing is not configured on this server' })], false))
-    render(<LiveMonitoringPage />)
+    renderMonitoring()
     expect(await screen.findByText(/not configured on this server yet/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /request screen sharing from ann lee/i })).toBeDisabled()
   })
@@ -89,7 +100,7 @@ describe('Live Monitoring', () => {
     svc.request.mockResolvedValue(req('PENDING'))
     svc.get.mockResolvedValue(req('ACTIVE'))
     svc.viewerToken.mockResolvedValue({ url: 'wss://p.livekit.cloud', token: 'view-only-token', room: 'ss-1', expires_in: 300, request: req('ACTIVE') })
-    render(<LiveMonitoringPage />)
+    renderMonitoring()
     await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
     expect(svc.request).toHaveBeenCalledWith('e1')
     expect(screen.getByTestId('request-status')).toHaveTextContent(/waiting for ann lee to approve/i)
@@ -109,7 +120,7 @@ describe('Live Monitoring', () => {
     svc.employees.mockResolvedValue(list([row()]))
     svc.request.mockResolvedValue(req('PENDING'))
     svc.get.mockResolvedValue(req('REJECTED', 'EMPLOYEE_REJECTED'))
-    render(<LiveMonitoringPage />)
+    renderMonitoring()
     await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
     await waitFor(() => expect(screen.getByTestId('request-status')).toHaveTextContent(/request rejected/i), { timeout: 4000 })
     expect(svc.viewerToken).not.toHaveBeenCalled()
@@ -119,24 +130,69 @@ describe('Live Monitoring', () => {
     svc.employees.mockResolvedValue(list([row()]))
     const err = Object.assign(new Error('x'), { isAxiosError: true, response: { status: 422, data: { error: { message: 'The employee is on a break' } } } })
     svc.request.mockRejectedValue(err)
-    render(<LiveMonitoringPage />)
+    renderMonitoring()
     await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The employee is on a break')
   })
 
-  it('ends the view when the page is left', async () => {
+  it('keeps the view running when another page is opened, and ends it only on Stop', async () => {
+    svc.employees.mockResolvedValue(list([row()]))
+    svc.request.mockResolvedValue(req('PENDING'))
+    svc.get.mockResolvedValue(req('ACTIVE'))
+    svc.viewerToken.mockResolvedValue({ url: 'wss://p.livekit.cloud', token: 'view-only-token', room: 'ss-1', expires_in: 300, request: req('ACTIVE') })
+    const { page } = renderMonitoring()
+    await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
+    await waitFor(() => expect(screen.getByTestId('live-viewer')).toBeInTheDocument(), { timeout: 4000 })
+
+    await act(async () => { page.unmount() }) // the admin opens another page from the sidebar
+    expect(svc.stop).not.toHaveBeenCalled()
+    expect(screen.getByTestId('floating-viewer')).toHaveTextContent('Ann Lee')
+    expect(screen.getByTestId('live-viewer')).toHaveTextContent('view-only-token')
+
+    await userEvent.click(screen.getByRole('button', { name: /end the live view/i }))
+    expect(svc.stop).toHaveBeenCalledWith('r1')
+    await waitFor(() => expect(screen.queryByTestId('floating-viewer')).not.toBeInTheDocument())
+  })
+
+  it('can make the floating view smaller and larger without ending it', async () => {
+    svc.employees.mockResolvedValue(list([row()]))
+    svc.request.mockResolvedValue(req('PENDING'))
+    svc.get.mockResolvedValue(req('ACTIVE'))
+    svc.viewerToken.mockResolvedValue({ url: 'wss://p.livekit.cloud', token: 'view-only-token', room: 'ss-1', expires_in: 300, request: req('ACTIVE') })
+    renderMonitoring()
+    await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
+    await waitFor(() => expect(screen.getByTestId('live-viewer')).toBeInTheDocument(), { timeout: 4000 })
+    await userEvent.click(screen.getByRole('button', { name: /make the live view smaller/i }))
+    expect(useLiveViewStore.getState().size).toBe('mini')
+    await userEvent.click(screen.getByRole('button', { name: /make the live view larger/i }))
+    expect(useLiveViewStore.getState().size).toBe('large')
+    expect(screen.getByTestId('live-viewer')).toBeInTheDocument()
+    expect(svc.stop).not.toHaveBeenCalled()
+  })
+
+  it('ends the view when the viewer leaves the staff area', async () => {
     svc.employees.mockResolvedValue(list([row()]))
     svc.request.mockResolvedValue(req('PENDING'))
     svc.get.mockResolvedValue(req('PENDING'))
-    const { unmount } = render(<LiveMonitoringPage />)
+    const { session } = renderMonitoring()
     await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
-    await act(async () => { unmount() })
+    await act(async () => { session.unmount() })
+    expect(svc.stop).toHaveBeenCalledWith('r1')
+  })
+
+  it('ends the view before signing out, while the session token still works', async () => {
+    svc.employees.mockResolvedValue(list([row()]))
+    svc.request.mockResolvedValue(req('PENDING'))
+    svc.get.mockResolvedValue(req('PENDING'))
+    renderMonitoring()
+    await userEvent.click(await screen.findByRole('button', { name: /request screen sharing from ann lee/i }))
+    await act(async () => { await runBeforeLogoutHooks() })
     expect(svc.stop).toHaveBeenCalledWith('r1')
   })
 
   it('is closed to employees', () => {
     useAuthStore.setState({ user: user('EMPLOYEE') })
-    render(<LiveMonitoringPage />)
+    renderMonitoring()
     expect(screen.getByText('Access restricted')).toBeInTheDocument()
     expect(svc.employees).not.toHaveBeenCalled()
   })
@@ -144,7 +200,7 @@ describe('Live Monitoring', () => {
   describe('direct viewing', () => {
     it('keeps Request and explains why while direct viewing is not authorized', async () => {
       svc.employees.mockResolvedValue(list([row({ direct_can_start: false, direct_unavailable_reason: 'Direct monitoring is not authorized for this organization; send a request instead' })]))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       expect(await screen.findByTestId('direct-notice')).toHaveTextContent(/not switched on for your organization yet/i)
       expect(screen.getByRole('button', { name: /request screen sharing from ann lee/i })).toBeEnabled()
       expect(screen.queryByRole('button', { name: /view ann lee's screen/i })).not.toBeInTheDocument()
@@ -152,7 +208,7 @@ describe('Live Monitoring', () => {
 
     it('shows the start date during the notice period and still no View screen', async () => {
       svc.employees.mockResolvedValue(list([row()], true, 'NOTICE_PERIOD', '2026-11-30T09:00:00Z'))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       expect(await screen.findByTestId('direct-notice')).toHaveTextContent(/direct viewing starts on .*2026/i)
       expect(screen.queryByRole('button', { name: /view ann lee's screen/i })).not.toBeInTheDocument()
     })
@@ -162,7 +218,7 @@ describe('Live Monitoring', () => {
       svc.startDirect.mockResolvedValue(directReq('APPROVED'))
       svc.get.mockResolvedValue(directReq('ACTIVE'))
       svc.viewerToken.mockResolvedValue({ url: 'wss://p.livekit.cloud', token: 'view-only-token', room: 'ss-1', expires_in: 300, request: directReq('ACTIVE') })
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       expect(screen.queryByTestId('direct-notice')).not.toBeInTheDocument()
       await userEvent.click(await screen.findByRole('button', { name: /view ann lee's screen/i }))
       expect(screen.queryByRole('button', { name: /request screen sharing/i })).not.toBeInTheDocument()
@@ -194,7 +250,7 @@ describe('Live Monitoring', () => {
     it('shows the server refusal in the dialog and asks for no token', async () => {
       svc.employees.mockResolvedValue(list([row({ direct_can_start: true })], true, 'DIRECT_ACTIVE'))
       svc.startDirect.mockRejectedValue(Object.assign(new Error('x'), { isAxiosError: true, response: { status: 422, data: { error: { message: 'The employee is on a break' } } } }))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       await userEvent.click(await screen.findByRole('button', { name: /view ann lee's screen/i }))
       await userEvent.type(screen.getByLabelText(/reason for viewing/i), REASON)
       await userEvent.click(screen.getByRole('button', { name: /start viewing/i }))
@@ -207,7 +263,7 @@ describe('Live Monitoring', () => {
     it('disables View screen with the server reason when an employee cannot be viewed', async () => {
       svc.employees.mockResolvedValue(list([row({ state: 'OFFLINE', online: false, direct_can_start: false,
         direct_unavailable_reason: "The employee's desktop app is offline, so live sharing cannot start" })], true, 'DIRECT_ACTIVE'))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       expect(await screen.findByRole('button', { name: /view ann lee's screen/i })).toBeDisabled()
       expect(screen.getByText(/desktop app is offline/)).toBeInTheDocument()
     })
@@ -217,7 +273,7 @@ describe('Live Monitoring', () => {
       svc.startDirect.mockResolvedValue(directReq('APPROVED'))
       svc.viewerToken.mockResolvedValue({ url: 'wss://p.livekit.cloud', token: 't', room: 'ss-1', expires_in: 300, request: directReq('APPROVED') })
       svc.get.mockResolvedValue(directReq('ENDED', 'AUTHORIZATION_REVOKED'))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       await userEvent.click(await screen.findByRole('button', { name: /view ann lee's screen/i }))
       await userEvent.type(screen.getByLabelText(/reason for viewing/i), REASON)
       await userEvent.click(screen.getByRole('button', { name: /start viewing/i }))
@@ -225,17 +281,18 @@ describe('Live Monitoring', () => {
       expect(screen.queryByTestId('live-viewer')).not.toBeInTheDocument()
     })
 
-    it('ends a direct view when the page is left', async () => {
+    it('keeps a direct view running when the page is left', async () => {
       svc.employees.mockResolvedValue(list([row({ direct_can_start: true })], true, 'DIRECT_ACTIVE'))
       svc.startDirect.mockResolvedValue(directReq('APPROVED'))
       svc.get.mockResolvedValue(directReq('APPROVED'))
       svc.viewerToken.mockResolvedValue({ url: 'wss://x', token: 't', room: 'ss-1', expires_in: 300, request: directReq('APPROVED') })
-      const { unmount } = render(<LiveMonitoringPage />)
+      const { page } = renderMonitoring()
       await userEvent.click(await screen.findByRole('button', { name: /view ann lee's screen/i }))
       await userEvent.type(screen.getByLabelText(/reason for viewing/i), REASON)
       await userEvent.click(screen.getByRole('button', { name: /start viewing/i }))
-      await act(async () => { unmount() })
-      expect(svc.stop).toHaveBeenCalledWith('r1')
+      await act(async () => { page.unmount() })
+      expect(svc.stop).not.toHaveBeenCalled()
+      expect(screen.getByTestId('floating-viewer')).toBeInTheDocument()
     })
   })
 
@@ -243,7 +300,7 @@ describe('Live Monitoring', () => {
     it('shows administrators who viewed whom, why, for how long and how it ended', async () => {
       svc.employees.mockResolvedValue(list([row()], true, 'DIRECT_ACTIVE'))
       svc.sessions.mockResolvedValue({ items: [historyRow()], total: 1, page: 1, page_size: 10, pages: 1 })
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       const history = await screen.findByTestId('viewing-history')
       await waitFor(() => expect(history).toHaveTextContent(REASON))
       expect(history).toHaveTextContent('Priya Admin')
@@ -255,14 +312,14 @@ describe('Live Monitoring', () => {
 
     it('says so when nothing has been viewed', async () => {
       svc.employees.mockResolvedValue(list([row()]))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       expect(await screen.findByText('No screens have been viewed yet.')).toBeInTheDocument()
     })
 
     it('is not shown to managers and not requested for them', async () => {
       useAuthStore.setState({ user: user('MANAGER') })
       svc.employees.mockResolvedValue(list([row()], true, 'DIRECT_ACTIVE'))
-      render(<LiveMonitoringPage />)
+      renderMonitoring()
       expect(await screen.findByText('Ann Lee')).toBeInTheDocument()
       expect(screen.queryByTestId('viewing-history')).not.toBeInTheDocument()
       expect(svc.sessions).not.toHaveBeenCalled()
