@@ -6,7 +6,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { cn } from '@/utils/cn'
 import { env } from '@/utils/env'
 import { EMPLOYEE_NAV_ITEMS } from '@/utils/navigation'
-import { initialsFromEmail } from '@/utils/roles'
+import { initialsFromEmail, ROLE_LABELS } from '@/utils/roles'
 
 export function EmployeeSidebar() {
   const open = useUiStore((s) => s.sidebarOpen)
@@ -41,22 +41,23 @@ export function EmployeeSidebar() {
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {EMPLOYEE_NAV_ITEMS.map(({ label, path, icon: Icon }) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === '/me'}
-              onClick={close}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
-                  isActive ? 'bg-brand-50 text-brand-700' : 'text-ink-muted hover:bg-slate-50 hover:text-ink',
-                )
-              }
-            >
-              <Icon size={18} aria-hidden />
-              {label}
-            </NavLink>
+          {EMPLOYEE_NAV_ITEMS.filter((item) => !item.roles || (user && item.roles.includes(user.role))).map(({ label, path, icon: Icon }) => (
+            <div key={path}>
+              <NavLink
+                to={path}
+                end={path === '/me' || path === '/me/team-tasks'}
+                onClick={close}
+                className={({ isActive }) =>
+                  cn(
+                    'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+                    isActive ? 'bg-brand-50 text-brand-700' : 'text-ink-muted hover:bg-brand-50 hover:text-brand-700',
+                  )
+                }
+              >
+                <Icon size={18} aria-hidden />
+                {label}
+              </NavLink>
+            </div>
           ))}
         </nav>
 
@@ -66,7 +67,7 @@ export function EmployeeSidebar() {
             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">{user ? initialsFromEmail(user.email) : '?'}</div>
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-ink">{user?.email}</p>
-              <p className="truncate text-xs text-ink-muted">Employee</p>
+              <p className="truncate text-xs text-ink-muted">{user ? ROLE_LABELS[user.role] : ''}</p>
             </div>
           </div>
           <button

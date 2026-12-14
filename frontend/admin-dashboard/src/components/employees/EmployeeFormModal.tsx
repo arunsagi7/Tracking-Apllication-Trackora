@@ -1,7 +1,8 @@
 import { AlertCircle, Loader2 } from 'lucide-react'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useMemo, useState } from 'react'
 import { Modal } from '@/components/common/Modal'
-import { employeeService } from '@/services/employeeService'
+import { adminService, employeeService } from '@/services/employeeService'
+import { useRemote } from '@/hooks/useRemote'
 import type { Department, EmployeeRecord, EmployeeUpdateInput, EmploymentStatus } from '@/types/employee'
 import { toFieldErrors, toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
@@ -28,7 +29,9 @@ interface FormState {
   phone: string
   date_of_joining: string
   employment_status: EmploymentStatus
-  role: 'EMPLOYEE' | 'MANAGER'
+  role: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
+  reports_to_user_id: string
+  team_lead_order: string
   password: string
 }
 
@@ -49,12 +52,14 @@ function initial(e?: EmployeeRecord): FormState {
     phone: e?.phone ?? '',
     date_of_joining: e?.date_of_joining ?? '',
     employment_status: e?.employment_status ?? 'ACTIVE',
-    role: e?.user.role === 'MANAGER' ? 'MANAGER' : 'EMPLOYEE',
+    role: e?.user.role === 'MANAGER' ? 'MANAGER' : e?.user.role === 'TEAM_LEAD' ? 'TEAM_LEAD' : 'EMPLOYEE',
+    reports_to_user_id: e?.reports_to_user_id ?? '',
+    team_lead_order: e?.team_lead_order ? String(e.team_lead_order) : '',
     password: '',
   }
 }
 
-function validate(f: FormState, creating: boolean): Errors {
+function validate(f: FormState, creating: boolean, manageHierarchy: boolean): Errors {
   const e: Errors = {}
   const first = f.first_name.trim()
   if (!first) e.first_name = 'First name is required.'
@@ -70,6 +75,11 @@ function validate(f: FormState, creating: boolean): Errors {
   else if (!CODE_PATTERN.test(code)) e.employee_code = 'Use letters, numbers, dots, dashes and underscores only.'
   if (f.designation.trim().length > 120) e.designation = 'Use 120 characters or fewer.'
   if (f.phone.trim() && !PHONE_PATTERN.test(f.phone.trim())) e.phone = 'Use 6–32 digits; spaces, brackets, dashes and a leading + are allowed.'
+  if (manageHierarchy && !f.reports_to_user_id) e.reports_to_user_id = 'Choose who this person reports to.'
+  if (manageHierarchy && f.role === 'TEAM_LEAD') {
+    if (!f.department_id) e.department_id = 'A department is required for a team lead.'
+    if (!f.team_lead_order) e.team_lead_order = 'Select TL-1, TL-2, or TL-3.'
+  }
   return e
 }
 
@@ -97,14 +107,26 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
   const [errors, setErrors] = useState<Errors>({})
   const [apiError, setApiError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const admins = useRemote('employee-reporting-admin-options', () => adminService.list(), !limitedEdit)
+  const members = useRemote('employee-reporting-team-options', () => employeeService.list({ page: 1, page_size: 100 }), !limitedEdit)
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
   const locked = (field: keyof FormState) => !creating && limitedEdit && !['designation', 'phone', 'employment_status'].includes(field)
+  const teamLeads = (members.data?.items ?? []).filter((candidate) =>
+    candidate.user.role === 'TEAM_LEAD' && candidate.id !== employee?.id && candidate.employment_status === 'ACTIVE',
+  )
+  const reporters = [
+    ...(admins.data ?? []).filter((a) => a.is_active).map((a) => ({ id: a.id, label: `Admin: ${a.full_name || a.email}` })),
+    ...(form.role === 'EMPLOYEE' ? teamLeads.map((tl) => ({ id: tl.user_id, label: `TL${tl.team_lead_order ? `-${tl.team_lead_order}` : ''}: ${tl.first_name} ${tl.last_name ?? ''}` })) : []),
+  ]
+  const occupiedOrders = useMemo(() => new Set((members.data?.items ?? [])
+    .filter((candidate) => candidate.department_id === form.department_id && candidate.id !== employee?.id && candidate.user.role === 'TEAM_LEAD')
+    .map((candidate) => candidate.team_lead_order).filter((order): order is number => order != null)), [members.data?.items, form.department_id, employee?.id])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (saving) return
-    const found = validate(form, creating)
+    const found = validate(form, creating, !limitedEdit)
     setErrors(found)
     setApiError(null)
     if (Object.keys(found).length > 0) return
@@ -119,6 +141,8 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
           first_name: form.first_name.trim(),
           last_name: blankToNull(form.last_name),
           department_id: form.department_id || null,
+          reports_to_user_id: form.reports_to_user_id || null,
+          team_lead_order: form.role === 'TEAM_LEAD' ? Number(form.team_lead_order) : null,
           designation: blankToNull(form.designation),
           phone: blankToNull(form.phone),
           date_of_joining: form.date_of_joining || null,
@@ -133,6 +157,9 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
         if (form.last_name.trim() !== before.last_name) changes.last_name = blankToNull(form.last_name)
         if (form.employee_code.trim() !== before.employee_code) changes.employee_code = form.employee_code.trim()
         if (form.department_id !== before.department_id) changes.department_id = form.department_id || null
+        if (form.reports_to_user_id !== before.reports_to_user_id) changes.reports_to_user_id = form.reports_to_user_id || null
+        if (form.role !== before.role) changes.role = form.role
+        if (form.team_lead_order !== before.team_lead_order) changes.team_lead_order = form.team_lead_order ? Number(form.team_lead_order) : null
         if (form.designation.trim() !== before.designation) changes.designation = blankToNull(form.designation)
         if (form.phone.trim() !== before.phone) changes.phone = blankToNull(form.phone)
         if (form.date_of_joining !== before.date_of_joining) changes.date_of_joining = form.date_of_joining || null
@@ -159,6 +186,15 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
 
   const err = (k: keyof FormState) => !!errors[k]
   const describe = (k: keyof FormState) => (errors[k] ? `${k}-error` : undefined)
+
+  const setRole = (role: FormState['role']) => {
+    setForm((current) => ({
+      ...current,
+      role,
+      team_lead_order: role === 'TEAM_LEAD' ? current.team_lead_order : '',
+      reports_to_user_id: role === 'EMPLOYEE' ? current.reports_to_user_id : (admins.data?.find((admin) => admin.is_active)?.id ?? current.reports_to_user_id),
+    }))
+  }
 
   return (
     <Modal
@@ -190,7 +226,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
               <input id="employee_code" value={form.employee_code} onChange={(e) => set('employee_code', e.target.value)} disabled={locked('employee_code')} aria-invalid={err('employee_code')} aria-describedby={describe('employee_code')} className={fieldClass(err('employee_code'))} placeholder="EMP-001" autoComplete="off" />
             </Field>
             <Field id="department_id" label="Department" error={errors.department_id} hint={!departmentsLoading && departments.length === 0 ? 'No departments exist yet. The employee can be saved without one.' : undefined}>
-              <select id="department_id" value={form.department_id} onChange={(e) => set('department_id', e.target.value)} disabled={locked('department_id') || departmentsLoading} className={fieldClass(err('department_id'))}>
+              <select id="department_id" value={form.department_id} onChange={(e) => { set('department_id', e.target.value); if (form.role === 'TEAM_LEAD') set('team_lead_order', '') }} disabled={locked('department_id') || departmentsLoading} className={fieldClass(err('department_id'))}>
                 <option value="">{departmentsLoading ? 'Loading departments…' : 'No department'}</option>
                 {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
@@ -211,16 +247,30 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
             </Field>
           </div>
 
+          {!limitedEdit && <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="role" label="Role *" error={errors.role}>
+              <select id="role" value={form.role} onChange={(e) => setRole(e.target.value as FormState['role'])} className={fieldClass(err('role'))}>
+                <option value="EMPLOYEE">Employee</option><option value="TEAM_LEAD">Team Lead (TL)</option><option value="MANAGER">Manager</option>
+              </select>
+            </Field>
+            {form.role === 'TEAM_LEAD' ? <Field id="team_lead_order" label="Team lead order in department *" error={errors.team_lead_order} hint="Each department can have one TL-1, TL-2, and TL-3.">
+              <select id="team_lead_order" value={form.team_lead_order} onChange={(e) => set('team_lead_order', e.target.value)} disabled={!form.department_id} className={fieldClass(err('team_lead_order'))}>
+                <option value="">{form.department_id ? 'Select TL-1, TL-2, or TL-3' : 'Select a department first'}</option>
+                {[1, 2, 3].filter((order) => !occupiedOrders.has(order)).map((order) => <option key={order} value={order}>TL-{order}</option>)}
+              </select>
+            </Field> : null}
+            <Field id="reports_to_user_id" label="Reporting to *" error={errors.reports_to_user_id} hint={form.role === 'TEAM_LEAD' ? 'Team leads report to an admin.' : 'Employees can report to an admin or a team lead.'}>
+              <select id="reports_to_user_id" value={form.reports_to_user_id} onChange={(e) => set('reports_to_user_id', e.target.value)} className={fieldClass(err('reports_to_user_id'))}>
+                <option value="">Choose a reporting person</option>{reporters.map((reporter) => <option key={reporter.id} value={reporter.id}>{reporter.label}</option>)}
+              </select>
+              {(admins.error || members.error) && <p className="mt-1 text-xs text-rose-600">Could not load all reporting options. {admins.error || members.error}</p>}
+            </Field>
+          </div>}
+
           {creating && (
             <fieldset className="rounded-xl border border-line bg-slate-50/60 p-4">
               <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-ink-faint">Login access (optional)</legend>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="role" label="Role" error={errors.role}>
-                  <select id="role" value={form.role} onChange={(e) => set('role', e.target.value as 'EMPLOYEE' | 'MANAGER')} className={fieldClass(false)}>
-                    <option value="EMPLOYEE">Employee</option>
-                    <option value="MANAGER">Manager</option>
-                  </select>
-                </Field>
                 <Field id="password" label="Initial password" error={errors.password} hint="Leave empty to create the profile without a login. Min 8 characters with at least one letter and one number.">
                   <input id="password" type="password" value={form.password} onChange={(e) => set('password', e.target.value)} maxLength={128} aria-invalid={err('password')} aria-describedby={describe('password')} className={fieldClass(err('password'))} autoComplete="new-password" />
                 </Field>

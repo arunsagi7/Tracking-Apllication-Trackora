@@ -11,7 +11,11 @@ from app.models.room import Room, RoomType
 from app.models.chat_message import ChatMessage
 from app.models.presence import Presence, PresenceStatus
 from app.models.notification import Notification, NotificationEventType
-from app.models.task import Task, TaskPriority, TaskQuality, TaskStatus
+from app.models.task import RecurringTaskDefinition, Task, TaskPriority, TaskQuality, TaskStatus
+from app.models.task_collaboration import (
+    TaskProject, TaskProjectMode, TaskRequest, TaskRequestAttachment,
+    TaskRequestAttachmentKind, TaskRequestRound, TaskRequestStatus,
+)
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
 from app.models.task_activity import TaskActivityAction, TaskActivityLog
@@ -27,5 +31,5 @@ __all__ = [
     "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
     "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
-    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "TaskPriority", "TaskQuality", "TaskStatus", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SsoHandoffCode", "Room", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
+    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "RecurringTaskDefinition", "TaskPriority", "TaskQuality", "TaskStatus", "TaskProject", "TaskProjectMode", "TaskRequest", "TaskRequestAttachment", "TaskRequestAttachmentKind", "TaskRequestRound", "TaskRequestStatus", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SsoHandoffCode", "Room", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
 ]

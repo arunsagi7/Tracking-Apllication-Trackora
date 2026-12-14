@@ -15,6 +15,7 @@ import {
   TrendingUp,
   UserRound,
   Users,
+  UsersRound,
   Video,
 } from 'lucide-react'
 import type { NavItem } from '@/types'
@@ -29,7 +30,8 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Screen Recordings', path: '/recordings', icon: Video },
   { label: 'Attendance', path: '/attendance', icon: CalendarCheck },
   { label: 'Leave', path: '/leave', icon: CalendarClock, roles: ['ADMIN', 'MANAGER'] },
-  { label: 'Tasks', path: '/tasks', icon: ClipboardList, roles: ['ADMIN', 'MANAGER'] },
+  { label: 'Tasks', path: '/tasks', icon: ClipboardList, roles: ['ADMIN', 'MANAGER', 'TEAM_LEAD'] },
+  { label: 'Team Tasks', path: '/tasks/team', icon: UsersRound, roles: ['TEAM_LEAD'] },
   { label: 'Virtual Office', path: '/rooms', icon: Video },
   { label: 'Corrections', path: '/corrections', icon: ClipboardCheck, roles: ['ADMIN', 'MANAGER'] },
   { label: 'Activity Logs', path: '/activity-logs', icon: ScrollText },

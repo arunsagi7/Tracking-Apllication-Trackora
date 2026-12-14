@@ -41,8 +41,8 @@ export function TeamMemberModal({
   const [lastName, setLastName] = useState(member?.last_name ?? '')
   const [email, setEmail] = useState(member?.user.email ?? '')
   const [departmentId, setDepartmentId] = useState(member?.department_id ?? '')
-  const [role, setRole] = useState<'EMPLOYEE' | 'MANAGER'>(
-    member?.user.role === 'MANAGER' ? 'MANAGER' : 'EMPLOYEE',
+  const [role, setRole] = useState<'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'>(
+    member?.user.role === 'TEAM_LEAD' ? 'TEAM_LEAD' : member?.user.role === 'MANAGER' ? 'MANAGER' : 'EMPLOYEE',
   )
   const [designation, setDesignation] = useState(member?.designation ?? '')
   const [reportsToUserId, setReportsToUserId] = useState(
@@ -58,17 +58,17 @@ export function TeamMemberModal({
   const [error, setError] = useState<string | null>(null)
 
   const teamLeads = allMembers.filter(
-    (m) => m.user.role === 'MANAGER' && m.user_id !== member?.user_id,
+    (m) => (m.user.role === 'TEAM_LEAD' || m.user.role === 'MANAGER') && m.user_id !== member?.user_id,
   )
 
   const effectiveReportsTo =
-    role === 'MANAGER' && teamLeads.some((tl) => tl.user_id === reportsToUserId)
+    role !== 'EMPLOYEE' && teamLeads.some((tl) => tl.user_id === reportsToUserId)
       ? (admins[0]?.id ?? '')
       : reportsToUserId
 
-  const handleRoleChange = (nextRole: 'EMPLOYEE' | 'MANAGER') => {
+  const handleRoleChange = (nextRole: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER') => {
     setRole(nextRole)
-    if (nextRole === 'MANAGER' && teamLeads.some((tl) => tl.user_id === reportsToUserId)) {
+    if (nextRole !== 'EMPLOYEE' && teamLeads.some((tl) => tl.user_id === reportsToUserId)) {
       setReportsToUserId(admins[0]?.id ?? '')
     }
   }
@@ -268,12 +268,13 @@ export function TeamMemberModal({
                   <label className={labelCls}>Access Role</label>
                   <select
                     value={role}
-                    onChange={(e) => handleRoleChange(e.target.value as 'EMPLOYEE' | 'MANAGER')}
+                    onChange={(e) => handleRoleChange(e.target.value as 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER')}
                     disabled={limitedEdit}
                     className={inputCls}
                   >
                     <option value="EMPLOYEE">Employee</option>
-                    <option value="MANAGER">Team Lead (TL / Manager)</option>
+                    <option value="TEAM_LEAD">Team Lead (TL)</option>
+                    <option value="MANAGER">Manager</option>
                   </select>
                 </div>
               </div>
@@ -303,10 +304,10 @@ export function TeamMemberModal({
                         Admin: {a.full_name || a.email}
                       </option>
                     ))}
-                    {role !== 'MANAGER' &&
+                    {role === 'EMPLOYEE' &&
                       teamLeads.map((tl) => (
                         <option key={tl.user_id} value={tl.user_id}>
-                          TL: {fullName(tl)} ({tl.employee_code})
+                          {tl.user.role === 'TEAM_LEAD' ? 'TL' : 'Manager'}: {fullName(tl)} ({tl.employee_code})
                         </option>
                       ))}
                   </select>

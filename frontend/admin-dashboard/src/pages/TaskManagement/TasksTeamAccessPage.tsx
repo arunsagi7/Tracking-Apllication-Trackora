@@ -14,6 +14,7 @@ import {
 import { ConfirmDialog } from '@/components/employees/ConfirmDialog'
 import { AdminMemberModal } from '@/components/taskManagement/AdminMemberModal'
 import { BulkUploadTeamModal } from '@/components/taskManagement/BulkUploadTeamModal'
+import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
 import { HrmsStatCard as StatCard } from '@/components/taskManagement/HrmsStatCard'
 import { TeamMemberModal } from '@/components/taskManagement/TeamMemberModal'
 import { useRemote } from '@/hooks/useRemote'
@@ -357,10 +358,10 @@ export default function TasksTeamAccessPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EAECEF]">
-                {loading && members.length === 0 ? (
+                {loading ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#6B7280]">
-                      Loading team members…
+                    <td colSpan={8} className="px-4 py-12 text-center">
+                      <HrmsSpinner tip="Loading team members..." />
                     </td>
                   </tr>
                 ) : filteredMembers.length === 0 ? (
@@ -373,9 +374,11 @@ export default function TasksTeamAccessPage() {
                   filteredMembers.map((m) => {
                     const isActive = m.employment_status === 'ACTIVE'
                     const reporterLabel = m.reports_to_name
-                      ? m.reports_to_role === 'MANAGER'
+                      ? m.reports_to_role === 'TEAM_LEAD'
                         ? `TL: ${m.reports_to_name}`
-                        : `Admin: ${m.reports_to_name}`
+                        : m.reports_to_role === 'MANAGER'
+                          ? `Manager: ${m.reports_to_name}`
+                          : `Admin: ${m.reports_to_name}`
                       : null
 
                     return (
@@ -403,7 +406,7 @@ export default function TasksTeamAccessPage() {
                         <td className="px-3.5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="inline-block whitespace-nowrap rounded-md bg-[#8B5CF6]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#8B5CF6]">
-                              {m.user.role === 'MANAGER' ? 'TL / Manager' : 'Employee'}
+                              {m.user.role === 'TEAM_LEAD' ? 'Team Lead (TL)' : m.user.role === 'MANAGER' ? 'Manager' : 'Employee'}
                             </span>
                             {m.designation && (
                               <span className="text-xs text-[#6B7280]">{m.designation}</span>
@@ -496,10 +499,10 @@ export default function TasksTeamAccessPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EAECEF]">
-                {loading && admins.length === 0 ? (
+                {loading ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-12 text-center text-xs text-[#6B7280]">
-                      Loading admins…
+                    <td colSpan={4} className="px-4 py-12 text-center">
+                      <HrmsSpinner tip="Loading admins..." />
                     </td>
                   </tr>
                 ) : filteredAdmins.length === 0 ? (

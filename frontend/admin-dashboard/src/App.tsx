@@ -21,6 +21,7 @@ const MyActivityPage = lazy(() => import('@/pages/Employee/MyActivityPage'))
 const MyAppsPage = lazy(() => import('@/pages/Employee/MyAppsPage'))
 const MyHistoryPage = lazy(() => import('@/pages/Employee/MyHistoryPage'))
 const MyReportsPage = lazy(() => import('@/pages/Employee/MyReportsPage'))
+const AuditHistoryPage = lazy(() => import('@/pages/Employee/AuditHistoryPage'))
 const MyProfilePage = lazy(() => import('@/pages/Employee/MyProfilePage'))
 const OrganizationsPage = lazy(() => import('@/pages/Platform/OrganizationsPage'))
 const AddOrganizationPage = lazy(() => import('@/pages/Platform/AddOrganizationPage'))
@@ -42,7 +43,8 @@ const MyTasksPage = lazy(() => import('@/pages/Employee/MyTasksPage'))
 const TasksPage = lazy(() => import('@/pages/Tasks/TasksPage'))
 const TasksDashboardPage = lazy(() => import('@/pages/TaskManagement/TasksDashboardPage'))
 const TasksDepartmentsPage = lazy(() => import('@/pages/TaskManagement/TasksDepartmentsPage'))
-const TasksTeamAccessPage = lazy(() => import('@/pages/TaskManagement/TasksTeamAccessPage'))
+const TaskRequestsPage = lazy(() => import('@/pages/TaskManagement/TaskRequestsPage'))
+const TaskReportsPage = lazy(() => import('@/pages/TaskManagement/TaskReportsPage'))
 const ProjectsPage = lazy(() => import('@/pages/TaskManagement/ProjectsPage'))
 const ProjectBoardPage = lazy(() => import('@/pages/TaskManagement/ProjectBoardPage'))
 const CorrectionsPage = lazy(() => import('@/pages/Corrections/CorrectionsPage'))
@@ -70,11 +72,16 @@ export default function App() {
               <Route path="/me" element={<EmployeeOverviewPage />} />
               <Route path="/me/attendance" element={<MyAttendancePage />} />
               <Route path="/me/leave" element={<MyLeavePage />} />
+              <Route path="/me/task-dashboard" element={<TasksDashboardPage />} />
               <Route path="/me/tasks" element={<MyTasksPage />} />
+              <Route path="/me/task-requests" element={<TaskRequestsPage />} />
+              <Route path="/me/departments" element={<TasksDepartmentsPage />} />
+              <Route path="/me/team-tasks" element={<Navigate to="/me/departments" replace />} />
               <Route path="/me/activity" element={<MyActivityPage />} />
               <Route path="/me/apps" element={<MyAppsPage />} />
               <Route path="/me/history" element={<MyHistoryPage />} />
               <Route path="/me/reports" element={<MyReportsPage />} />
+              <Route path="/me/audit-history" element={<AuditHistoryPage />} />
               <Route path="/me/profile" element={<MyProfilePage />} />
               <Route path="/me/rooms" element={<VirtualOfficeLayout />}>
                 <Route index element={<OfficePage />} />
@@ -104,9 +111,14 @@ export default function App() {
           <Route path="/leave" element={<LeavePage />} />
           <Route path="/tasks" element={<TaskManagementLayout />}>
             <Route index element={<TasksDashboardPage />} />
+            <Route path="my" element={<MyTasksPage />} />
             <Route path="departments" element={<TasksDepartmentsPage />} />
-            <Route path="team-access" element={<TasksTeamAccessPage />} />
+            <Route path="reports" element={<TaskReportsPage />} />
+            <Route path="audit-history" element={<AuditHistoryPage adminMode />} />
+            <Route path="team-access" element={<Navigate to="/employees" replace />} />
             <Route path="list" element={<TasksPage />} />
+            <Route path="requests" element={<TaskRequestsPage />} />
+            <Route path="team" element={<TasksPage teamMode />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/board" element={<ProjectBoardPage />} />
           </Route>

@@ -60,6 +60,7 @@ class TaskCorrectionRepository:
         status: CorrectionStatus | None = None,
         department_id: uuid.UUID | None = None,
         requested_by_employee_id: uuid.UUID | None = None,
+        reports_to_user_id: uuid.UUID | None = None,
     ) -> list[Row]:
         stmt = self._rows_query(organization_id)
         if status is not None:
@@ -68,4 +69,6 @@ class TaskCorrectionRepository:
             stmt = stmt.where(Task.department_id == department_id)
         if requested_by_employee_id is not None:
             stmt = stmt.where(TaskCorrectionRequest.requested_by_employee_id == requested_by_employee_id)
+        if reports_to_user_id is not None:
+            stmt = stmt.where(Employee.reports_to_user_id == reports_to_user_id)
         return list(self.db.execute(stmt.order_by(TaskCorrectionRequest.created_at.desc())).all())

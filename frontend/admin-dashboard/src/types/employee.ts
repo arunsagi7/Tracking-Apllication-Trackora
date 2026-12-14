@@ -30,6 +30,8 @@ export interface EmployeeRecord {
   reports_to_user_id?: string | null
   reports_to_name?: string | null
   reports_to_role?: UserRole | null
+  reports_to_team_lead_order?: number | null
+  team_lead_order?: number | null
   employee_code: string
   first_name: string
   last_name: string | null
@@ -59,11 +61,12 @@ export interface EmployeeCreateInput {
   last_name?: string | null
   department_id?: string | null
   reports_to_user_id?: string | null
+  team_lead_order?: number | null
   designation?: string | null
   phone?: string | null
   date_of_joining?: string | null
   employment_status: EmploymentStatus
-  role: 'EMPLOYEE' | 'MANAGER'
+  role: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
 }
 
@@ -76,13 +79,14 @@ export type EmployeeUpdateInput = Partial<
     | 'last_name'
     | 'department_id'
     | 'reports_to_user_id'
+    | 'team_lead_order'
     | 'designation'
     | 'phone'
     | 'date_of_joining'
     | 'employment_status'
   >
 > & {
-  role?: 'EMPLOYEE' | 'MANAGER'
+  role?: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
 }
 
 export interface AdminMember {
@@ -117,9 +121,10 @@ export interface EmployeeBulkItemInput {
   department_id?: string | null
   department_name?: string | null
   reports_to_user_id?: string | null
+  team_lead_order?: number | null
   designation?: string | null
   employment_status?: EmploymentStatus
-  role?: 'EMPLOYEE' | 'MANAGER'
+  role?: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
 }
 

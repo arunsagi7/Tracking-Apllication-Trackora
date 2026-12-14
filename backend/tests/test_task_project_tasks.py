@@ -95,3 +95,57 @@ def test_employee_cannot_read_board(client, org):
     w = make_staff(client, org, "EMPLOYEE", code="E-9")
     r = client.get(f"{TASKS}/project-tasks", params={"project_name": "P"}, headers=w["headers"])
     assert r.status_code == 403
+
+
+def test_project_tasks_include_creator_approver_attachments_and_inline_updates(client, org):
+    w = make_staff(client, org, "EMPLOYEE", code="P-1")
+    tid = _assign(client, org, w, project="Board")
+
+    # Inline status/due_date set & clear via PATCH
+    patched = client.patch(
+        f"{TASKS}/{tid}",
+        json={"due_date": "2026-12-20", "status": "IN_PROGRESS"},
+        headers=org_headers(org),
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["due_date"] == "2026-12-20"
+    assert patched.json()["status"] == "IN_PROGRESS"
+    assert patched.json()["created_by_name"] is not None
+
+    cleared = client.patch(
+        f"{TASKS}/{tid}",
+        json={"due_date": None, "status": "NOT_STARTED"},
+        headers=org_headers(org),
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["due_date"] is None
+    assert cleared.json()["status"] == "NOT_STARTED"
+
+    # Submit with attachment, check review & completed project-tasks metadata
+    client.post(f"{TASKS}/{tid}/start", headers=w["headers"])
+    client.post(
+        f"{TASKS}/{tid}/attachments",
+        json={"filename": "proof.txt", "content_base64": "aGVsbG8=", "content_type": "text/plain"},
+        headers=w["headers"],
+    )
+    client.post(f"{TASKS}/{tid}/submit", json={"employee_remarks": "ready"}, headers=w["headers"])
+
+    rev = client.get(f"{TASKS}/project-tasks", params={"project_name": "Board", "bucket": "review"}, headers=org_headers(org))
+    assert rev.status_code == 200
+    assert rev.json()["total"] == 1
+    rev_item = rev.json()["items"][0]
+    assert len(rev_item["attachments"]) == 1
+    assert rev_item["attachments"][0]["filename"] == "proof.txt"
+
+    client.post(
+        f"{TASKS}/{tid}/review/approve",
+        json={"quality_of_task": "GOOD", "rating": 4, "admin_remarks": "LGTM"},
+        headers=org_headers(org),
+    )
+    done = client.get(f"{TASKS}/project-tasks", params={"project_name": "Board", "bucket": "completed"}, headers=org_headers(org))
+    assert done.status_code == 200
+    assert done.json()["total"] == 1
+    done_item = done.json()["items"][0]
+    assert done_item["approved_by_name"] is not None
+    assert done_item["created_by_name"] is not None
+    assert done_item["rating"] == 4

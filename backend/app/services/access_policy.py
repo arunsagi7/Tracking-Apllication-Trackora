@@ -31,4 +31,6 @@ def can_view_employee(user: User, employee: Employee) -> bool:
     if user.role == UserRole.MANAGER:
         department_id = manager_department_id(user)
         return department_id is not None and employee.department_id == department_id
+    if user.role == UserRole.TEAM_LEAD:
+        return employee.reports_to_user_id == user.id
     return False

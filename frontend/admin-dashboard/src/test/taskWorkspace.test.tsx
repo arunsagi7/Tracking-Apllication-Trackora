@@ -74,14 +74,15 @@ beforeEach(() => {
 const renderAt = (ui: React.ReactNode, path = '/') => render(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>)
 
 describe('Admin task workspace', () => {
-  it('shows every Superbae view as a tab and hides closed tasks from the List', async () => {
+  it('shows the task workspace views, keeps Calendar, removes Timeline, and hides closed tasks from the List', async () => {
     renderAt(<TasksPage />)
     expect(await screen.findByText('Build hero')).toBeInTheDocument()
-    for (const name of ['List', 'Board', 'Trello', 'Timeline', 'Calendar', 'Upcoming', 'Review', 'Completed', 'Summary']) {
+    for (const name of ['List', 'Board', 'Trello', 'Calendar', 'Review', 'Completed', 'Summary']) {
       expect(screen.getByRole('tab', { name: new RegExp(name) })).toBeInTheDocument()
     }
+    expect(screen.queryByRole('tab', { name: /Timeline/ })).not.toBeInTheDocument()
     expect(screen.queryByText('Write docs')).not.toBeInTheDocument()
-    expect(screen.getByText('2 days overdue')).toBeInTheDocument()
+    expect(screen.getByText('2 overdue')).toBeInTheDocument()
   })
 
   it('filters by search, assignee and priority', async () => {
@@ -100,7 +101,7 @@ describe('Admin task workspace', () => {
     expect(screen.queryByText('Plan sprint')).not.toBeInTheDocument()
   })
 
-  it('Review, Completed and Upcoming tabs show the right tasks', async () => {
+  it('Review and Completed tabs show the right tasks', async () => {
     const user = userEvent.setup()
     renderAt(<TasksPage />)
     await screen.findByText('Build hero')
@@ -111,9 +112,6 @@ describe('Admin task workspace', () => {
     await user.click(screen.getByRole('tab', { name: /Completed/ }))
     expect(screen.getByText('Write docs')).toBeInTheDocument()
     expect(screen.getByText('4/5')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: /Upcoming/ }))
-    expect(screen.getByText('Plan sprint')).toBeInTheDocument()
-    expect(screen.queryByText('Build hero')).not.toBeInTheDocument()
   })
 
   it('Board groups by status and Trello groups by project', async () => {

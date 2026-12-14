@@ -73,22 +73,25 @@ export interface TaskFilters {
   search: string
   assignee: string
   project: string
+  reporter: string
   priority: TaskPriority | ''
   status: TaskStatus | ''
 }
 
-export const EMPTY_FILTERS: TaskFilters = { search: '', assignee: '', project: '', priority: '', status: '' }
+export const EMPTY_FILTERS: TaskFilters = { search: '', assignee: '', project: '', reporter: '', priority: '', status: '' }
 
-export function matchesFilters(t: Task, f: TaskFilters): boolean {
+export function matchesFilters(t: Task, f: TaskFilters, currentUserId?: string): boolean {
   if (f.assignee && t.assigned_to_employee_id !== f.assignee) return false
   if (f.project && projectLabel(t.project_name) !== f.project) return false
+  if (f.reporter === 'MINE' && t.reporter_user_id !== currentUserId) return false
+  if (f.reporter && f.reporter !== 'MINE' && t.reporter_user_id !== f.reporter) return false
   if (f.priority && t.priority !== f.priority) return false
   if (f.status && t.status !== f.status) return false
   const q = f.search.trim().toLowerCase()
   if (!q) return true
   return [
     t.task_name, taskCodeLabel(t), t.task_code, t.task_details, t.assignee_name, t.assignee_code,
-    t.assigned_by_name ?? '', t.project_name, t.department_name ?? '',
+    t.assigned_by_name ?? '', t.reporter_name ?? '', t.project_name, t.department_name ?? '',
     TASK_STATUS_LABELS[t.status], TASK_PRIORITY_LABELS[t.priority], t.due_date ?? '',
   ].some((v) => v.toLowerCase().includes(q))
 }

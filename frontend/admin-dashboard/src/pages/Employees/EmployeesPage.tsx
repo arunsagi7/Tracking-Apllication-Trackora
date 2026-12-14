@@ -29,7 +29,7 @@ const selectClass = 'rounded-lg border border-line bg-white px-3 py-2 text-sm te
 
 function EmployeeDirectory() {
   const user = useAuthStore((s) => s.user)
-  const { canCreate, canEdit, canDelete, limitedEdit } = employeePermissions(user)
+  const { canCreate, canEdit, canDelete, canResetPassword, limitedEdit } = employeePermissions(user)
   const { departments, loading: departmentsLoading, error: departmentsError, reload: reloadDepartments } = useDepartments()
 
   const [search, setSearch] = useState('')
@@ -240,6 +240,7 @@ function EmployeeDirectory() {
               employees={items}
               canEdit={canEdit}
               canDelete={canDelete}
+              canResetPassword={canResetPassword}
               onEdit={(e) => { setActionError(null); reloadDepartments(); setFormTarget(e) }}
               onDeactivate={(e) => { setActionError(null); setDeactivateTarget(e) }}
               onDelete={(e) => { setActionError(null); setDeleteTarget(e) }}

@@ -6,6 +6,7 @@ from enum import StrEnum
 from sqlalchemy import (
     Date,
     DateTime,
+    Boolean,
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     text,
+    JSON,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -71,10 +73,20 @@ class Task(TimestampMixin, Base):
         Index("ix_tasks_org_status", "organization_id", "status"),
         Index("ix_tasks_org_assignee", "organization_id", "assigned_to_employee_id"),
         Index("ix_tasks_org_department", "organization_id", "department_id"),
+        Index("ix_tasks_recurring_source_date", "recurring_source_id", "generated_for_date"),
+        Index(
+            "uq_tasks_recurring_source_day", "recurring_source_id", "generated_for_date", unique=True,
+            postgresql_where=text("recurring_source_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+
+    # HRMS-compatible department/request metadata. ``department`` preserves the
+    # department label recorded when the task was created; department_id remains
+    # the tenant-safe FK used by Trackora authorization and reporting.
+    department: Mapped[str] = mapped_column(String(100), default="", server_default=text("''"))
 
     # Human-facing identifiers, generated per organization at creation.
     task_code: Mapped[str] = mapped_column(String(30))
@@ -87,8 +99,14 @@ class Task(TimestampMixin, Base):
     task_name: Mapped[str] = mapped_column(String(255))
     task_details: Mapped[str] = mapped_column(Text, default="")
 
-    assigned_to_employee_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    assigned_to_employee_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    assigned_to_admin_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
     assigned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reporter_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -111,6 +129,17 @@ class Task(TimestampMixin, Base):
     )
     status_before_hold: Mapped[TaskStatus | None] = mapped_column(Enum(TaskStatus, name="task_status"))
 
+    department_request_status: Mapped[str] = mapped_column(
+        String(20), default="not_requested", server_default=text("'not_requested'"), nullable=False
+    )
+    department_request_decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    department_request_recipient_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("employees.id", ondelete="SET NULL")
+    )
+    department_request_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     # Timer totals (filled by the timer increment; columns present now so the schema is stable).
     total_time_taken: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), server_default=text("0"))
     remaining_or_over_time: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("0"), server_default=text("0"))
@@ -130,3 +159,46 @@ class Task(TimestampMixin, Base):
     )
     rework_count: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     cancel_reason: Mapped[str] = mapped_column(Text, default="")
+    task_creation_attachments: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
+    last_activity: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    recurring_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("recurring_task_definitions.id", ondelete="SET NULL"), nullable=True
+    )
+    generated_for_date: Mapped[date | None] = mapped_column(Date)
+
+
+class RecurringTaskDefinition(TimestampMixin, Base):
+    """Organization-scoped recurrence rule; generated occurrences remain normal Task rows."""
+
+    __tablename__ = "recurring_task_definitions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["assigned_to_employee_id", "organization_id"],
+            ["employees.id", "employees.organization_id"],
+            name="fk_recurring_assignee_org",
+        ),
+        ForeignKeyConstraint(
+            ["department_id", "organization_id"],
+            ["departments.id", "departments.organization_id"],
+            name="fk_recurring_department_org",
+        ),
+        Index("ix_recurring_org_active", "organization_id", "is_active"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    task_name: Mapped[str] = mapped_column(String(255))
+    project_name: Mapped[str] = mapped_column(String(255), default="")
+    task_details: Mapped[str] = mapped_column(Text, default="")
+    assigned_to_employee_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reporter_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    priority: Mapped[TaskPriority] = mapped_column(Enum(TaskPriority, name="task_priority"), default=TaskPriority.MEDIUM)
+    allotted_time: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    weekdays: Mapped[list[int]] = mapped_column(JSON, default=list)
+    excluded_dates: Mapped[list[str]] = mapped_column(JSON, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))

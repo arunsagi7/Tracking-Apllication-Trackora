@@ -1,4 +1,6 @@
 import uuid
+from collections import defaultdict
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, undefer
@@ -50,6 +52,21 @@ class TaskAttachmentRepository:
                 .order_by(TaskAttachment.created_at)
             )
         )
+
+    def list_for_tasks(
+        self, organization_id: uuid.UUID, task_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[TaskAttachment]]:
+        if not task_ids:
+            return {}
+        rows = self.db.scalars(
+            select(TaskAttachment)
+            .where(TaskAttachment.organization_id == organization_id, TaskAttachment.task_id.in_(list(task_ids)))
+            .order_by(TaskAttachment.created_at)
+        ).all()
+        grouped: dict[uuid.UUID, list[TaskAttachment]] = defaultdict(list)
+        for att in rows:
+            grouped[att.task_id].append(att)
+        return dict(grouped)
 
     def delete(self, attachment: TaskAttachment) -> None:
         self.db.delete(attachment)

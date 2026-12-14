@@ -19,7 +19,9 @@ engine = create_engine(
     # (datetime.now(UTC)) into timestamptz columns; without this, reads come back converted to
     # the server's local zone and serialize with a local offset. UTC in the API/DB layer is the
     # single source of truth; the UI formats local time for display.
-    connect_args={"options": "-c timezone=utc"},
+    # Avoid psycopg's long default connection wait when the local Docker database is
+    # stopped or unreachable. A short timeout also keeps development startup responsive.
+    connect_args={"options": "-c timezone=utc", "connect_timeout": 5},
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,
     pool_timeout=settings.DB_POOL_TIMEOUT,

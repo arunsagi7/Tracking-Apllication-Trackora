@@ -13,21 +13,97 @@ export type TaskStatus =
   | 'CANCELLED'
 export type TaskQuality = 'EXCELLENT' | 'GOOD' | 'NEEDS_IMPROVEMENT' | 'REWORK_NEEDED' | 'REJECTED'
 export type PauseType = 'BREAK' | 'ANOTHER_REASON'
+export type TaskProjectMode = 'NORMAL' | 'RECURRING'
+export type TaskRequestStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED'
+export type TaskRequestAttachmentKind = 'REQUEST' | 'REWORK' | 'RESPONSE'
+
+export interface TaskProject {
+  id: string
+  project_name: string
+  department_id: string | null
+  department_name: string | null
+  mode: TaskProjectMode
+  created_by_user_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TaskRequestAttachment {
+  id: string
+  task_request_id: string
+  round_id: string | null
+  kind: TaskRequestAttachmentKind
+  filename: string
+  content_type: string
+  size_bytes: number
+  uploaded_by_user_id: string | null
+  created_at: string
+}
+
+export interface TaskRequestRound {
+  id: string
+  task_request_id: string
+  round_number: number
+  rework_content: string
+  response_content: string
+  responded_at: string | null
+  created_at: string
+}
+
+export interface TaskRequest {
+  id: string
+  task_id: string
+  task_code: string
+  sub_task_code?: string | null
+  task_name: string
+  created_by_user_id: string | null
+  created_by_name: string
+  created_by_department?: string
+  recipient_department_id: string | null
+  recipient_user_id: string | null
+  recipient_employee_id: string | null
+  recipient_name: string
+  recipient_department?: string
+  decision_status: TaskRequestStatus
+  rejection_reason: string
+  decided_by_user_id: string | null
+  decided_at: string | null
+  content: string
+  attachment: string
+  attachment_name: string
+  attachment_size: number | null
+  response_content: string
+  response_attachment: string
+  response_attachment_name: string
+  response_attachment_size: number | null
+  responded_at: string | null
+  attachments: TaskRequestAttachment[]
+  rounds: TaskRequestRound[]
+  created_at: string
+  updated_at: string
+}
 
 export interface Task {
   id: string
   task_code: string
   sub_task_code: string | null
   department_id: string | null
+  /** Department name snapshot, mirrored from HRMS task rows. */
+  department?: string
   department_name: string | null
   project_name: string
   task_name: string
   task_details: string
-  assigned_to_employee_id: string
+  created_by_user_id?: string | null
+  created_by_name?: string | null
+  assigned_to_employee_id: string | null
+  assigned_to_admin_user_id?: string | null
   assignee_name: string
   assignee_code: string
   assigned_by_user_id: string | null
   assigned_by_name: string | null
+  reporter_user_id?: string | null
+  reporter_name?: string | null
   priority: TaskPriority
   start_date: string | null
   assigned_date: string | null
@@ -46,15 +122,27 @@ export interface Task {
   admin_remarks: string
   reviewed_date: string | null
   reviewed_by_user_id: string | null
+  approved_by_name?: string | null
   rework_count: number
   cancel_reason: string
+  department_request_status?: 'not_requested' | 'pending' | 'approved' | 'rejected'
+  department_request_decided_by_user_id?: string | null
+  department_request_recipient_employee_id?: string | null
+  department_request_decided_at?: string | null
+  task_creation_attachments?: { name?: string; url?: string; [key: string]: unknown }[]
+  attachments?: TaskAttachment[]
+  last_activity?: string | null
+  recurring_source_id?: string | null
+  generated_for_date?: string | null
   created_at: string
   updated_at: string
 }
 
 export interface TaskCreateInput {
   task_name: string
-  assigned_to_employee_id: string
+  assigned_to_employee_id?: string | null
+  department_id?: string | null
+  reporter_user_id?: string | null
   project_name?: string
   task_details?: string
   priority?: TaskPriority
@@ -64,7 +152,40 @@ export interface TaskCreateInput {
   allotted_time?: number | null
 }
 
-export type TaskUpdateInput = Partial<TaskCreateInput>
+export interface RecurringTaskCreateInput extends TaskCreateInput {
+  assigned_to_employee_id: string | null
+  start_date: string
+  end_date?: string | null
+  weekdays: number[]
+}
+
+export interface RecurringTaskDefinition {
+  id: string
+  task_name: string
+  project_name: string
+  task_details: string
+  assigned_to_employee_id: string | null
+  department_id?: string | null
+  reporter_user_id?: string | null
+  priority: TaskPriority
+  allotted_time: number | null
+  start_date: string
+  end_date: string | null
+  weekdays: number[]
+  excluded_dates: string[]
+  is_active: boolean
+  created_at: string
+}
+
+export interface TaskReporterOption {
+  user_id: string
+  name: string
+  role: 'ADMIN' | 'SUPER_ADMIN' | 'TEAM_LEAD'
+  department_name: string | null
+  team_lead_order: number | null
+}
+
+export type TaskUpdateInput = Partial<TaskCreateInput> & { status?: TaskStatus }
 
 export interface TaskSubmitInput {
   task_sheet_link?: string
@@ -155,6 +276,21 @@ export interface TaskActivity {
   created_at: string
 }
 
+export interface TaskAuditEntry extends TaskActivity {
+  task_code: string
+  sub_task_code: string | null
+  task_name: string
+  actor_role: 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE' | null
+}
+
+export interface TaskAuditPage {
+  items: TaskAuditEntry[]
+  total: number
+  page: number
+  page_size: number
+  pages: number
+}
+
 export type CorrectionStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
 export interface Correction {
@@ -199,6 +335,22 @@ export interface ReportQualityCount { quality: TaskQuality; count: number }
 export interface ReportEmployeeStat { name: string; code: string; count: number; hours: number }
 export interface ReportDepartmentStat { name: string; count: number; hours: number }
 
+export interface AdminReportTask {
+  id: string
+  task_code: string
+  sub_task_code: string | null
+  task_name: string
+  assigned_to_name: string | null
+  assigned_by_name: string | null
+  priority: TaskPriority
+  status: TaskStatus
+  total_time_taken: number
+  allotted_time: number | null
+  assigned_date: string | null
+  quality_of_task: TaskQuality | null
+  rating: number | null
+}
+
 export interface AdminReport {
   summary: {
     total_tasks: number
@@ -216,6 +368,8 @@ export interface AdminReport {
   by_status: ReportStatusCount[]
   by_employee: ReportEmployeeStat[]
   by_department: ReportDepartmentStat[]
+  employees?: WeeklyAllocationEmployee[]
+  tasks?: AdminReportTask[]
 }
 
 export interface TimelinePoint {
@@ -230,16 +384,108 @@ export interface AllocationPoint {
   capacity_hours: number
 }
 
+export interface WeeklyAllocationTask {
+  id: string
+  task_code: string
+  sub_task_code: string | null
+  task_name: string
+  allotted_time: number
+  assignee_name: string
+  priority: TaskPriority
+  status: TaskStatus
+}
+
+export interface WeeklyAllocationEmployee {
+  id: string
+  name: string
+  department: string | null
+}
+
+export interface WeeklyAllocationEmployeeDay {
+  employee_id: string
+  employee_name: string
+  department: string
+  date: string
+  day_name: string
+  full_day_name: string
+  is_working_day: boolean
+  assigned_hours: number
+  target_hours: number
+  task_count: number
+  tasks: WeeklyAllocationTask[]
+}
+
+export interface WeeklyAllocationDay {
+  date: string
+  day_name: string
+  full_day_name: string
+  is_working_day: boolean
+  target_hours: number
+  team_target_hours: number
+  assigned_hours: number
+  average_assigned_hours: number
+  available_hours: number
+  overtime_hours: number
+  task_count: number
+  tasks: WeeklyAllocationTask[]
+}
+
+export interface WeeklyAllocationReport {
+  actor_name: string
+  selected_employee_id: string | null
+  is_aggregate: boolean
+  active_employee_count: number
+  employees: WeeklyAllocationEmployee[]
+  week_start: string
+  week_end: string
+  week_label: string
+  total_week_assigned_hours: number
+  average_week_assigned_hours: number
+  total_week_capacity_hours: number
+  week_capacity_percentage: number
+  total_working_days: number
+  days_meeting_target: number
+  month_name: string
+  month_assigned_hours: number
+  month_capacity_hours: number
+  month_capacity_percentage: number
+  month_remaining_hours: number
+  month_working_days: number
+  days: WeeklyAllocationDay[]
+  employee_days: WeeklyAllocationEmployeeDay[]
+}
+
 export interface MyReport {
   summary: {
     total_tasks: number
     completed: number
     completion_rate: number
+    overdue: number
     total_hours: number
     avg_rating: number | null
+    monthly_assigned_hours?: number
+    monthly_working_hours?: number
+    monthly_working_days?: number
+    monthly_capacity_percentage?: number
+    month_name?: string
   }
   by_status: ReportStatusCount[]
   by_quality: ReportQualityCount[]
+  tasks: MyReportTask[]
+}
+
+export interface MyReportTask {
+  id: string
+  task_code: string
+  sub_task_code: string | null
+  task_name: string
+  priority: TaskPriority
+  status: TaskStatus
+  total_time_taken: number
+  allotted_time: number | null
+  assigned_date: string | null
+  quality_of_task: TaskQuality | null
+  rating: number | null
 }
 
 // ---- Task Management · Projects/Boards overview ----
@@ -300,3 +546,71 @@ export interface ProjectSummary {
 }
 
 export type TaskBucket = 'all' | 'backlog' | 'active' | 'review' | 'completed'
+
+export interface WorkTimelineEvent {
+  id: string
+  type: 'work' | 'break' | 'another_reason'
+  task_id: string
+  task_code: string
+  sub_task_code: string | null
+  task_name: string
+  start_time: string
+  end_time: string
+  duration_seconds: number
+  duration_minutes: number
+  label: string
+  break_option: string
+  break_duration_minutes: number | null
+  reason: string
+  is_active: boolean
+}
+
+export interface WorkTimelineDayData {
+  date: string
+  day_name: string
+  actor_id: string
+  actor_name: string
+  department: string
+  work_hours: number
+  work_minutes: number
+  break_hours: number
+  break_minutes: number
+  another_reason_hours: number
+  another_reason_minutes: number
+  untracked_hours: number
+  untracked_minutes: number
+  total_logged_hours: number
+  work_target_met: boolean
+  break_exceeded: boolean
+  break_allowance_remaining_minutes: number
+  events: WorkTimelineEvent[]
+}
+
+export interface WorkTimelineStandardBreak {
+  name: string
+  start: string
+  end: string
+  alt_start: string | null
+  alt_end: string | null
+  duration_minutes: number
+}
+
+export interface WorkTimelineOfficeSchedule {
+  start_time: string
+  end_time: string
+  total_office_hours: number
+  target_work_hours: number
+  break_allowance_hours: number
+  standard_breaks: WorkTimelineStandardBreak[]
+}
+
+export interface WorkTimelineReport {
+  view_type: 'all_employees' | 'day' | 'week'
+  date: string
+  office_schedule: WorkTimelineOfficeSchedule
+  employees_options: WeeklyAllocationEmployee[]
+  employees: WorkTimelineDayData[]
+  days: WorkTimelineDayData[]
+  data: WorkTimelineDayData | null
+  current_day: WorkTimelineDayData | null
+}
