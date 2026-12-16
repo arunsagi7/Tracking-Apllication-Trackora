@@ -24,4 +24,6 @@ public interface IActivityApi
     Task<TrackingStatusDto> GetTrackingStatusAsync(CancellationToken ct = default);
     Task<UploadResultDto> UploadAsync(UploadRequestDto request, CancellationToken ct = default);
     Task<ReclassifyResultDto> ReclassifyIdleAsync(Guid clientEventId, string? reason, CancellationToken ct = default);
+    /// <summary>Ask for an idle segment to count as work, with a reason. An admin approves or rejects it.</summary>
+    Task<IdleRequestResultDto> RequestIdleAsWorkAsync(Guid clientEventId, string reason, CancellationToken ct = default);
 }

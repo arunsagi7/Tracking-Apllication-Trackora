@@ -1,22 +1,41 @@
 <Window x:Class="Trackora.Desktop.Activity.IdleReturnWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Trackora – welcome back" Width="460" SizeToContent="Height"
+        Title="Trackora – welcome back" Width="480" SizeToContent="Height"
         ResizeMode="NoResize" Topmost="True" WindowStartupLocation="CenterScreen"
         Background="{StaticResource BgBrush}">
     <Border Style="{StaticResource CardStyle}" Margin="16">
         <StackPanel>
             <TextBlock Text="Welcome back" FontSize="18" FontWeight="Bold" Foreground="{StaticResource NavyBrush}" />
             <TextBlock x:Name="SummaryText" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="14" />
-            <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,0" FontSize="13"
-                       Text="If you were actually working (reading, a call or a meeting), you can mark this time as work. Your choice is recorded; idle time is never counted as work automatically." />
-            <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"
-                       Margin="0,6,0,0" Visibility="Collapsed" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-                <Button x:Name="KeepButton" Content="Keep as idle" Style="{StaticResource SecondaryButton}"
-                        Padding="16,8" Margin="0,0,10,0" IsCancel="True" />
-                <Button x:Name="ReclassifyButton" Content="Reclassify as work" Style="{StaticResource PrimaryButton}"
-                        Padding="16,8" IsDefault="True" />
+
+            <!-- Step 1: confirm -->
+            <StackPanel x:Name="ConfirmPanel">
+                <TextBlock Text="Were you working during this time?" FontWeight="SemiBold" Margin="0,12,0,0" FontSize="14" />
+                <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" FontSize="13"
+                           Text="For example a meeting, a phone call or reading. If yes, give a reason and your admin will approve or reject it. Until then the time stays idle." />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                    <Button x:Name="KeepButton" Content="No, keep as idle" Style="{StaticResource SecondaryButton}"
+                            Padding="16,8" Margin="0,0,10,0" IsCancel="True" />
+                    <Button x:Name="YesButton" Content="Yes, I was working" Style="{StaticResource PrimaryButton}"
+                            Padding="16,8" IsDefault="True" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Step 2: reason -->
+            <StackPanel x:Name="ReasonPanel" Visibility="Collapsed">
+                <TextBlock Text="What were you doing?" FontWeight="SemiBold" Margin="0,12,0,4" FontSize="14" />
+                <ComboBox x:Name="PresetBox" Padding="8,6" FontSize="13" />
+                <TextBlock Text="Details (required for Other)" Style="{StaticResource Muted}" Margin="0,10,0,4" FontSize="12" />
+                <TextBox x:Name="DetailsBox" Style="{StaticResource InputText}" Height="64" TextWrapping="Wrap"
+                         AcceptsReturn="False" MaxLength="400" VerticalContentAlignment="Top" />
+                <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"
+                           Margin="0,6,0,0" Visibility="Collapsed" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                    <Button x:Name="BackButton" Content="Back" Style="{StaticResource SecondaryButton}"
+                            Padding="16,8" Margin="0,0,10,0" />
+                    <Button x:Name="SendButton" Content="Send for approval" Style="{StaticResource PrimaryButton}" Padding="16,8" />
+                </StackPanel>
             </StackPanel>
         </StackPanel>
     </Border>

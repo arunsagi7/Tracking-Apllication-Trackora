@@ -168,6 +168,9 @@ const STATUS_MENU_ITEMS: { value: TaskStatus; label: string; dot: string }[] = [
   { value: 'COMPLETED', label: 'Done', dot: '#16a34a' },
 ]
 
+/** Set by a reviewer, never by the person doing the task (the server refuses it). */
+const REVIEW_OUTCOMES: TaskStatus[] = ['COMPLETED', 'REWORK_NEEDED']
+
 const PRIORITY_UI: Record<TaskPriority, { label: string; cls: string }> = {
   LOW: { label: 'Low', cls: 'text-[#0c66e4]' },
   MEDIUM: { label: 'Medium', cls: 'text-[#d97706]' },
@@ -1088,7 +1091,7 @@ export function HrmsBoardTable({
                                 aria-label="Status options"
                                 className="w-44 rounded-lg border border-[#dfe1e6] bg-white py-1.5 shadow-[0_10px_30px_rgba(9,30,66,0.16)]"
                               >
-                                {STATUS_MENU_ITEMS.map((item) => {
+                                {STATUS_MENU_ITEMS.filter((item) => !isMyTask || !REVIEW_OUTCOMES.includes(item.value)).map((item) => {
                                   const active = task.status === item.value
                                   return (
                                     <button

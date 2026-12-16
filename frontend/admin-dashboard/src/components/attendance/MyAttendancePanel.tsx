@@ -1,4 +1,5 @@
 import { AlertCircle, ChevronLeft, ChevronRight, Coffee, LogIn, LogOut, Play, RefreshCw } from 'lucide-react'
+import { useLiveRefresh } from '@/hooks/useLive'
 import { useEffect, useState } from 'react'
 import { AttendanceStatusBadge } from '@/components/attendance/AttendanceStatusBadge'
 import { Button } from '@/components/common/Button'
@@ -12,7 +13,6 @@ import { cn } from '@/utils/cn'
 import { formatDate } from '@/utils/employee'
 
 const HISTORY_PAGE_SIZE = 7
-const RESYNC_MS = 60_000
 
 const STATE_STYLE: Record<MyStatus['state'], string> = {
   NOT_CLOCKED_IN: 'bg-slate-100 text-slate-600',
@@ -61,10 +61,7 @@ export function MyAttendancePanel() {
     return () => { cancelled = true }
   }, [syncTick])
 
-  useEffect(() => {
-    const id = setInterval(() => setSyncTick((t) => t + 1), RESYNC_MS)
-    return () => clearInterval(id)
-  }, [])
+  useLiveRefresh(() => setSyncTick((t) => t + 1))
 
   const historyKey = JSON.stringify([historyPage, historyTick])
   useEffect(() => {
@@ -74,7 +71,7 @@ export function MyAttendancePanel() {
       .then((data) => { if (!cancelled) setHistory({ key: historyKey, data, error: null }) })
       .catch((e: unknown) => { if (!cancelled) setHistory({ key: historyKey, data: null, error: toUserMessage(e) }) })
     return () => { cancelled = true }
-  }, [historyPage, historyKey])
+  }, [historyPage, historyKey, syncTick]) // syncTick: live refresh without a loading state
 
   async function run(action: ClockAction) {
     if (busy) return

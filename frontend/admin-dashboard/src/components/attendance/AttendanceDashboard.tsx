@@ -1,4 +1,5 @@
 import { AlertCircle, CalendarCheck, ChevronLeft, ChevronRight, Clock, Coffee, RefreshCw, Search, UserCheck, UserMinus, UserX, Users } from 'lucide-react'
+import { useLiveTick } from '@/hooks/useLive'
 import { useEffect, useState } from 'react'
 import { AttendanceStatusBadge } from '@/components/attendance/AttendanceStatusBadge'
 import { Button } from '@/components/common/Button'
@@ -15,7 +16,6 @@ import { toUserMessage } from '@/utils/apiError'
 import { formatDate } from '@/utils/employee'
 
 const PAGE_SIZE = 10
-const AUTO_REFRESH_MS = 60_000
 const HEADERS = ['Employee', 'Department', 'Date', 'Status', 'Clock in', 'Clock out', 'Worked', 'Breaks']
 const selectClass = 'rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand-500 focus:outline-none'
 
@@ -32,6 +32,7 @@ export function AttendanceDashboard() {
   const debouncedSearch = useDebouncedValue(search.trim())
   const [pageNumber, setPageNumber] = useState(1)
   const [reloadTick, setReloadTick] = useState(0)
+  const liveTick = useLiveTick()
 
   const [summaryResult, setSummaryResult] = useState<{ key: string; data: AttendanceSummary | null; error: string | null } | null>(null)
   const [listResult, setListResult] = useState<{ key: string; data: AttendancePage | null; error: string | null } | null>(null)
@@ -46,7 +47,7 @@ export function AttendanceDashboard() {
       .then((data) => { if (!cancelled) setSummaryResult({ key: summaryKey, data, error: null }) })
       .catch((e: unknown) => { if (!cancelled) setSummaryResult({ key: summaryKey, data: null, error: toUserMessage(e) }) })
     return () => { cancelled = true }
-  }, [date, departmentId, summaryKey])
+  }, [date, departmentId, summaryKey, liveTick])
 
   useEffect(() => {
     let cancelled = false
@@ -59,12 +60,7 @@ export function AttendanceDashboard() {
       })
       .catch((e: unknown) => { if (!cancelled) setListResult({ key: listKey, data: null, error: toUserMessage(e) }) })
     return () => { cancelled = true }
-  }, [date, departmentId, status, debouncedSearch, pageNumber, listKey])
-
-  useEffect(() => {
-    const id = setInterval(() => setReloadTick((t) => t + 1), AUTO_REFRESH_MS)
-    return () => clearInterval(id)
-  }, [])
+  }, [date, departmentId, status, debouncedSearch, pageNumber, listKey, liveTick])
 
   const summary = summaryResult?.data ?? null
   const summaryError = summaryResult && summaryResult.key === summaryKey ? summaryResult.error : null

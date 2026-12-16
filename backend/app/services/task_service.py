@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import Row, false, or_, select
+from sqlalchemy import Row, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -21,6 +21,7 @@ from app.models.task_activity import TaskActivityAction, TaskActivityLog
 from app.models.task_correction import CorrectionStatus, TaskCorrectionRequest
 from app.models.notification import Notification, NotificationEventType
 from app.models.user import User
+from app.repositories.attendance_repository import AttendanceRepository
 from app.repositories.task_repository import TaskRepository
 from app.repositories.task_timer_repository import TaskTimerRepository
 from app.repositories.task_attachment_repository import TaskAttachmentRepository
@@ -53,6 +54,7 @@ from app.schemas.task import (
     TaskUpdate,
     TimerSessionResponse,
 )
+from app.services import attendance_rules as rules_lib
 from app.services.access_policy import manager_department_id
 
 _STOPWORDS = {"and", "of", "the"}
@@ -60,6 +62,8 @@ _STOPWORDS = {"and", "of", "the"}
 # Statuses a submitted task can be in when it reaches review.
 _REVIEWABLE = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
 _CLOSED = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
+# Outcomes of a review: the person doing the task can never set these on it.
+_REVIEW_OUTCOMES = (TaskStatus.COMPLETED, TaskStatus.REWORK_NEEDED)
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".3gp"}
@@ -383,6 +387,15 @@ class TaskService:
         employee = self.db.get(Employee, task.assigned_to_employee_id) if task.assigned_to_employee_id else None
         return employee.user_id if employee else None
 
+    def _tasks_url(self, user_id: uuid.UUID | None) -> str:
+        """Where this person works with tasks: team leads and employees live under /me, staff under /tasks."""
+        user = self.db.get(User, user_id) if user_id else None
+        if user is not None and user.role == UserRole.TEAM_LEAD:
+            return "/me/departments"
+        if user is not None and user.role == UserRole.EMPLOYEE:
+            return "/me/tasks"
+        return "/tasks"
+
     def _notify(self, recipient_user_id, title: str, message: str, event_type, action_url: str = "") -> None:
         if recipient_user_id is None or recipient_user_id == self.user.id:
             return
@@ -558,7 +571,7 @@ class TaskService:
                 )
             ).all()
             for lead in recipient_leads:
-                self._notify(lead.id, "Cross-department task approval", f"{self.user.full_name or self.user.email} requested '{task.task_name}' for your department.", NotificationEventType.TASK_ASSIGNED, "/tasks/departments?workspace=requests")
+                self._notify(lead.id, "Cross-department task approval", f"{self.user.full_name or self.user.email} requested '{task.task_name}' for your department.", NotificationEventType.TASK_ASSIGNED, "/me/departments")
         elif employee:
             self._notify(employee.user_id, "New task assigned", f"You were assigned '{task.task_name}'.", NotificationEventType.TASK_ASSIGNED, "/me/tasks")
         self.db.commit()
@@ -616,7 +629,7 @@ class TaskService:
         creator = self.db.get(User, task.created_by_user_id) if task.created_by_user_id else None
         if creator:
             outcome = "approved" if data.decision == "APPROVE" else "rejected"
-            self._notify(creator.id, f"Department task {outcome}", f"Your task '{task.task_name}' was {outcome} by the {task.department} department lead.", NotificationEventType.TASK_ASSIGNED, "/tasks/my")
+            self._notify(creator.id, f"Department task {outcome}", f"Your task '{task.task_name}' was {outcome} by the {task.department} department lead.", NotificationEventType.TASK_ASSIGNED, self._tasks_url(creator.id))
         self.db.commit()
         self.db.refresh(task)
         return self._response_from_task(task)
@@ -661,7 +674,7 @@ class TaskService:
                 )
             ).all()
             for lead in recipient_leads:
-                self._notify(lead.id, "Cross-department recurring task approval", f"{self.user.full_name or self.user.email} requested recurring task '{rule.task_name}' for your department.", NotificationEventType.TASK_ASSIGNED, "/tasks/departments?workspace=requests")
+                self._notify(lead.id, "Cross-department recurring task approval", f"{self.user.full_name or self.user.email} requested recurring task '{rule.task_name}' for your department.", NotificationEventType.TASK_ASSIGNED, "/me/departments")
         self.db.commit()
         self.db.refresh(rule)
         return self._recurring_response(rule)
@@ -711,7 +724,13 @@ class TaskService:
         self.db.commit()
 
     def _generate_recurring(self, rule: RecurringTaskDefinition) -> None:
-        today = clock.utcnow().date()
+        # One generator per organization at a time: two people opening the list together must not both
+        # create the same day's task. Released when the surrounding transaction ends.
+        self.db.execute(select(func.pg_advisory_xact_lock(
+            func.hashtext("recurring_tasks"), func.hashtext(str(rule.organization_id)))))
+        # "Today" is the organization's day, not UTC's (in India, UTC is still on yesterday until 05:30).
+        rules = rules_lib.rules_from_settings(AttendanceRepository(self.db).get_settings(rule.organization_id))
+        today = rules_lib.local_date(clock.utcnow(), rules)
         end = min(today, rule.end_date) if rule.end_date else today
         if not rule.is_active or rule.start_date > end:
             return
@@ -769,6 +788,16 @@ class TaskService:
 
         if "assigned_to_employee_id" in data.model_fields_set and data.assigned_to_employee_id != task.assigned_to_employee_id:
             employee = self._resolve_assignee(data.assigned_to_employee_id) if data.assigned_to_employee_id else None
+            if self.user.role == UserRole.TEAM_LEAD:
+                # Other departments are reached only through the approval flow in create().
+                if task.department_request_status == "pending":
+                    raise ForbiddenError("This task is waiting for the other department's approval")
+                if employee is not None and employee.department_id != (
+                    self.user.employee.department_id if self.user.employee else None
+                ):
+                    raise ForbiddenError(
+                        "To give work to another department, create the task for that department so its lead can approve it"
+                    )
             if (
                 self.user.role == UserRole.TEAM_LEAD
                 and task.department_request_status == "approved"
@@ -815,7 +844,17 @@ class TaskService:
         if data.allotted_time is not None:
             task.allotted_time = Decimal(str(data.allotted_time))
         if data.status is not None and data.status != task.status:
+            if data.status in _REVIEW_OUTCOMES and (
+                self.user.role == UserRole.EMPLOYEE or (self.user.role == UserRole.TEAM_LEAD and is_assignee)
+            ):
+                raise ForbiddenError("Submit the task for review; only a reviewer can complete it or send it back")
             previous = task.status
+            if previous in (TaskStatus.IN_PROGRESS, TaskStatus.PAUSED):
+                # Leaving a worked state stops its clock, or the timer would run on and block other tasks.
+                now = clock.utcnow()
+                self.timer.close_open_sessions_for_task(self.organization_id, task.id, now)
+                self.timer.close_open_pauses_for_task(self.organization_id, task.id, now)
+                self._recalc(task)
             if data.status == TaskStatus.ON_HOLD and previous != TaskStatus.ON_HOLD:
                 task.status_before_hold = previous
             task.status = data.status
@@ -1047,7 +1086,7 @@ class TaskService:
             else TaskStatus.SUBMITTED
         )
         self._log(task, TaskActivityAction.SUBMITTED, from_status=previous, to_status=task.status)
-        self._notify(task.assigned_by_user_id, "Task submitted", f"'{task.task_name}' was submitted for review.", NotificationEventType.TASK_SUBMITTED, "/tasks")
+        self._notify(task.assigned_by_user_id, "Task submitted", f"'{task.task_name}' was submitted for review.", NotificationEventType.TASK_SUBMITTED, self._tasks_url(task.assigned_by_user_id))
         self._recalc(task)
         self.db.commit()
         self.db.refresh(task)
@@ -1453,7 +1492,7 @@ class TaskService:
         assignee_uid = self._assignee_user_id(task)
         recipient = task.assigned_by_user_id if self.user.id == assignee_uid else assignee_uid
         self._notify(recipient, "New comment", f"New comment on '{task.task_name}': {text[:120]}",
-                     NotificationEventType.COMMENT, "/me/tasks" if recipient == assignee_uid else "/tasks")
+                     NotificationEventType.COMMENT, "/me/tasks" if recipient == assignee_uid else self._tasks_url(recipient))
         self.db.commit()
         self.db.refresh(entry)
         return self._comment_response(entry)

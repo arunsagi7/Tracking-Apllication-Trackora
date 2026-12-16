@@ -356,10 +356,12 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
       allEmployees.push(...(await employeeService.list({ page, page_size: 100 })).items)
     }
     return { ...firstPage, items: allEmployees }
-  })
-  const departments = useRemote('task-departments', () => departmentService.listAll())
+  }, true, { live: false })
+  const departments = useRemote('task-departments', () => departmentService.listAll(), true, { live: false })
   const projects = useRemote(`task-project-options-${defaults?.department_id ?? task?.department_id ?? 'all'}-${recurring ? 'RECURRING' : 'NORMAL'}`, () =>
     taskService.listProjects({ department_id: defaults?.department_id ?? task?.department_id ?? undefined, mode: recurring ? 'RECURRING' : 'NORMAL' }),
+    true,
+    { live: false },
   )
   const [form, setForm] = useState(() => ({
     task_name: task?.task_name ?? '',

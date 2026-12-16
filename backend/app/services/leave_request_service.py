@@ -8,7 +8,9 @@ from app.core.exceptions import BusinessRuleError, ConflictError, ForbiddenError
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
+from app.models.notification import Notification, NotificationEventType
 from app.models.user import User
+from app.repositories.activity_repository import ActivityRepository
 from app.repositories.leave_request_repository import LeaveRequestRepository
 from app.schemas.leave_request import LeaveDecision, LeaveRequestCreate, LeaveRequestResponse
 from app.services.access_policy import manager_department_id
@@ -54,6 +56,27 @@ class LeaveRequestService:
             decided_at=leave.decided_at, created_at=leave.created_at,
         )
 
+    # ---- notifications (web bell + Windows app) -------------------------------------
+    @staticmethod
+    def _kind(leave: LeaveRequest) -> str:
+        return "Permission" if leave.request_type == LeaveType.PERMISSION else "Leave"
+
+    @staticmethod
+    def _when(leave: LeaveRequest) -> str:
+        if leave.start_date and leave.end_date and leave.start_date != leave.end_date:
+            return f"{leave.start_date:%d %b} – {leave.end_date:%d %b %Y}"
+        day = leave.start_date or leave.end_date
+        times = (f" {leave.start_time:%H:%M}–{leave.end_time:%H:%M}"
+                 if leave.start_time and leave.end_time else "")
+        return f"{day:%d %b %Y}{times}" if day else times.strip()
+
+    def _notify(self, recipient_user_id: uuid.UUID | None, sender: str, title: str, message: str, url: str) -> None:
+        if recipient_user_id is None or recipient_user_id == self.user.id:
+            return
+        self.db.add(Notification(
+            organization_id=self.organization_id, recipient_user_id=recipient_user_id, sender_name=sender[:150],
+            title=title[:200], message=message, event_type=NotificationEventType.GENERAL, action_url=url))
+
     # ---- employee actions -----------------------------------------------------------
     def create(self, data: LeaveRequestCreate) -> LeaveRequestResponse:
         employee = self._my_employee()
@@ -70,6 +93,12 @@ class LeaveRequestService:
             start_time=data.start_time, end_time=data.end_time, status=LeaveStatus.PENDING,
         )
         self.repo.add(leave)
+        # Tell the people who decide: the organization's admins and the employee's department manager.
+        name = self._full_name(employee.first_name, employee.last_name)
+        when = self._when(leave)
+        for reviewer in ActivityRepository(self.db).idle_reviewers(self.organization_id, employee.department_id):
+            self._notify(reviewer, name, f"{self._kind(leave)} request from {name}",
+                         f"{leave.subject}{f' · {when}' if when else ''}", "/leave")
         self.db.commit()
         self.db.refresh(leave)
         return self._from_model(leave, employee)
@@ -113,6 +142,12 @@ class LeaveRequestService:
         leave.decision_note = data.decision_note or ""
         leave.decided_by_user_id = self.user.id
         leave.decided_at = clock.utcnow()
+        verdict = "approved" if data.status == LeaveStatus.APPROVED else "rejected"
+        when = self._when(leave)
+        note = f" Note: {leave.decision_note}" if leave.decision_note else ""
+        self._notify(employee.user_id, self.user.email, f"{self._kind(leave)} {verdict}",
+                     f"Your {self._kind(leave).lower()} request '{leave.subject}'{f' ({when})' if when else ''} was {verdict}.{note}",
+                     "/me/leave")
         self.db.commit()
         self.db.refresh(leave)
         return self._from_model(leave, employee)

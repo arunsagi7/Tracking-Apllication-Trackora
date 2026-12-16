@@ -40,12 +40,18 @@ def list_employees(
         str | None, Query(max_length=100, description="Contains-match on employee name or employee code")
     ] = None,
 ):
-    """ADMIN/TEAM_LEAD: organization; MANAGER: own department."""
+    """ADMIN: organization; MANAGER: own department. TEAM_LEAD: organization, because cross-department tasks
+    need the names, but phone numbers are shown only for their own direct reports."""
     if user.role == UserRole.TEAM_LEAD:
         items, total = service.list(
             pagination.offset, pagination.page_size, department_id, employment_status, search,
         )
-        return Page.build(list(items), total, pagination.page, pagination.page_size)
+        visible = [
+            EmployeeResponse.model_validate(e) if e.user_id == user.id or can_view_employee(user, e)
+            else EmployeeResponse.model_validate(e).model_copy(update={"phone": None})
+            for e in items
+        ]
+        return Page.build(visible, total, pagination.page, pagination.page_size)
     if user.role == UserRole.MANAGER:
         own = manager_department_id(user)
         if own is None:

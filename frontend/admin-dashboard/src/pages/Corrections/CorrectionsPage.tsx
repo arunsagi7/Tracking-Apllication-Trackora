@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ClipboardCheck } from 'lucide-react'
 import { Button } from '@/components/common/Button'
+import { IdleRequestsPanel } from '@/components/activity/IdleRequestsPanel'
 import { Card } from '@/components/common/Card'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -16,6 +18,31 @@ const FILTERS: { key: CorrectionStatus; label: string }[] = [
 ]
 
 export default function CorrectionsPage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'idle' ? 'idle' : 'task'
+  return (
+    <>
+      <PageHeader title="Time Corrections" description="Review employee requests: task timer fixes, and idle time they say was work." />
+      <div role="tablist" aria-label="Correction type" className="flex gap-1 border-b border-line">
+        {([['task', 'Task time'], ['idle', 'Idle time']] as const).map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            type="button"
+            aria-selected={tab === key}
+            onClick={() => setParams(key === 'idle' ? { tab: 'idle' } : {}, { replace: true })}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === key ? 'border-brand-600 font-semibold text-brand-700' : 'border-transparent text-ink-muted hover:text-ink'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'idle' ? <IdleRequestsPanel /> : <TaskCorrections />}
+    </>
+  )
+}
+
+function TaskCorrections() {
   const [status, setStatus] = useState<CorrectionStatus>('PENDING')
   const list = useRemote(`corrections-${status}`, () => taskService.listCorrections(status))
   const [busy, setBusy] = useState<string | null>(null)
@@ -39,8 +66,6 @@ export default function CorrectionsPage() {
 
   return (
     <>
-      <PageHeader title="Time Corrections" description="Review employee requests to fix timer session times." />
-
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
           <button

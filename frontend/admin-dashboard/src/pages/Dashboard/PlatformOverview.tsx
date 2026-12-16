@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useLiveTick } from '@/hooks/useLive'
 import { useNavigate } from 'react-router-dom'
 import { webglAvailable } from '@/components/analytics/orbitShared'
 import type { PodData } from '@/components/analytics/OpsScene'
@@ -70,6 +71,7 @@ export default function PlatformOverview() {
   const root = useRef<HTMLDivElement>(null)
   const resetRef = useRef<(() => void) | null>(null)
   const [tick, setTick] = useState(0)
+  const liveTick = useLiveTick()
   const [result, setResult] = useState<{ tick: number; data: PlatformOverviewResponse | null; error: string | null }>({ tick: -1, data: null, error: null })
   const [gl, setGl] = useState(() => webglAvailable())
   const [ready, setReady] = useState(false)
@@ -81,7 +83,7 @@ export default function PlatformOverview() {
       .then((data) => { if (!cancelled) setResult({ tick, data, error: null }) })
       .catch((err: unknown) => { if (!cancelled) setResult((r) => ({ tick, data: r.data, error: toUserMessage(err) })) })
     return () => { cancelled = true }
-  }, [tick])
+  }, [tick, liveTick])
 
   const loading = result.tick !== tick
   const data = result.data

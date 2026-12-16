@@ -9,6 +9,8 @@ export interface MyDailyActivity {
 export interface MyAppUsage {
   app_name: string
   total_seconds: number
+  /** For a browser: time on each website (tab domain) inside it. Absent from older servers. */
+  websites?: MyWebsiteUsage[]
 }
 
 export interface MyActivitySummary {

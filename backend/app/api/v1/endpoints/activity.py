@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import ActivityServiceDep, CurrentUserDep, ManagerDep
 from app.api.ratelimit import rate_limit_activity
+from app.models.activity import IdleRequestStatus
 from app.schemas.activity import (
     AcceptPolicyRequest,
     AppIconResult,
@@ -13,6 +14,9 @@ from app.schemas.activity import (
     KnownAppIcons,
     ActivityReport,
     AppUsageSummary,
+    IdleRequestCreate,
+    IdleRequestDecision,
+    IdleRequestResponse,
     IdleSummary,
     MyActivitySummary,
     PolicyResponse,
@@ -86,6 +90,33 @@ def my_summary(service: ActivityServiceDep, _: CurrentUserDep, date_from: DateFr
              summary="Mark one of my own idle segments as work (recorded in the audit)")
 def reclassify_idle(data: ReclassifyIdleRequest, service: ActivityServiceDep, _: CurrentUserDep):
     return service.reclassify_idle(data.client_event_id, data.reason)
+
+
+IdleStatusFilter = Annotated[IdleRequestStatus | None, Query(alias="status", description="PENDING, APPROVED or REJECTED")]
+
+
+@router.post("/idle/requests", response_model=IdleRequestResponse, status_code=201,
+             summary="Ask for one of my idle segments to count as work (with a reason); an admin decides")
+def request_idle_work(data: IdleRequestCreate, service: ActivityServiceDep, _: CurrentUserDep):
+    return service.request_idle_work(data)
+
+
+@router.get("/idle/requests/mine", response_model=list[IdleRequestResponse], summary="My idle-time requests")
+def my_idle_requests(service: ActivityServiceDep, _: CurrentUserDep, status_filter: IdleStatusFilter = None):
+    return service.my_idle_requests(status_filter)
+
+
+@router.get("/idle/requests", response_model=list[IdleRequestResponse],
+            summary="Idle-time requests to review (ADMIN: organization; MANAGER: own department)")
+def list_idle_requests(service: ActivityServiceDep, _: ManagerDep, status_filter: IdleStatusFilter = None,
+                       employee_id: uuid.UUID | None = None):
+    return service.list_idle_requests(status_filter, employee_id)
+
+
+@router.post("/idle/requests/{request_id}/decision", response_model=IdleRequestResponse,
+             summary="Approve (counts as work) or reject (stays idle) an idle-time request (ADMIN, MANAGER)")
+def decide_idle_request(request_id: uuid.UUID, data: IdleRequestDecision, service: ActivityServiceDep, _: ManagerDep):
+    return service.decide_idle_request(request_id, data)
 
 
 @router.get("/apps", response_model=AppUsageSummary, summary="Application usage totals (ADMIN, MANAGER)")

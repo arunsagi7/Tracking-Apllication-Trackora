@@ -15,6 +15,7 @@ import { toUserMessage } from '@/utils/apiError'
 import { employeePermissions, formatDate, fullName } from '@/utils/employee'
 import { ROLE_LABELS } from '@/utils/roles'
 import { isAxiosError } from 'axios'
+import { useLiveTick } from '@/hooks/useLive'
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -33,6 +34,7 @@ export default function EmployeeProfilePage() {
 
   const [result, setResult] = useState<{ key: string; employee: EmployeeRecord | null; error: { message: string; notFound: boolean } | null } | null>(null)
   const [tick, setTick] = useState(0)
+  const liveTick = useLiveTick()
   const [editing, setEditing] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -54,7 +56,7 @@ export default function EmployeeProfilePage() {
         setResult({ key: k, employee: null, error: { message: toUserMessage(e), notFound } })
       })
     return () => { cancelled = true }
-  }, [id, tick])
+  }, [id, tick, liveTick])
 
   const back = (
     <Link to="/employees" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLiveTick } from '@/hooks/useLive'
 import { Search, Users } from 'lucide-react'
 import { Card } from '@/components/common/Card'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -35,6 +36,7 @@ export default function MembersPage() {
   const [roleFilter, setRoleFilter] = useState('ALL')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const liveTick = useLiveTick()
 
   useEffect(() => {
     let active = true
@@ -53,7 +55,7 @@ export default function MembersPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [liveTick])
 
   const filtered = members.filter((m) => {
     const q = query.trim().toLowerCase()

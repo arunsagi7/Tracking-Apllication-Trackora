@@ -8,12 +8,14 @@ that is re-sent after a network failure cannot create duplicates. All timestamps
 
 import uuid
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
     Enum,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -140,3 +142,44 @@ class ActivityReclassificationEvent(CreatedAtMixin, Base):
     to_state: Mapped[ActivityState] = mapped_column(Enum(ActivityState, name="activity_state", create_type=False))
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class IdleRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class IdleTimeRequest(CreatedAtMixin, Base):
+    """An employee's request to count one IDLE segment as work, with their reason.
+
+    Workflow: idle detected (after the warning threshold + grace countdown) -> the employee says they were
+    working and gives a reason -> PENDING -> an admin/manager APPROVES (the segment becomes ACTIVE through
+    ``ActivityStateEvent.reclassified_to``, with an audit row) or REJECTS (it stays IDLE). One request per segment.
+    """
+
+    __tablename__ = "idle_time_requests"
+    __table_args__ = (
+        UniqueConstraint("state_event_id", name="uq_idle_request_state_event"),
+        ForeignKeyConstraint(
+            ["employee_id", "organization_id"], ["employees.id", "employees.organization_id"],
+            name="fk_idle_request_employee_org",
+        ),
+        ForeignKeyConstraint(["state_event_id"], ["activity_state_events.id"], name="fk_idle_request_state_event",
+                             ondelete="CASCADE"),
+        Index("ix_idle_request_org_status", "organization_id", "status", "requested_at"),
+        Index("ix_idle_request_employee", "organization_id", "employee_id", "requested_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    employee_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    state_event_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    reason: Mapped[str] = mapped_column(String(500))
+    status: Mapped[IdleRequestStatus] = mapped_column(
+        Enum(IdleRequestStatus, name="idle_request_status"), default=IdleRequestStatus.PENDING)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_note: Mapped[str] = mapped_column(String(500), default="")

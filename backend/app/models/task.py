@@ -73,6 +73,7 @@ class Task(TimestampMixin, Base):
         Index("ix_tasks_org_status", "organization_id", "status"),
         Index("ix_tasks_org_assignee", "organization_id", "assigned_to_employee_id"),
         Index("ix_tasks_org_department", "organization_id", "department_id"),
+        Index("ix_tasks_department_request_status", "organization_id", "department_request_status"),
         Index("ix_tasks_recurring_source_date", "recurring_source_id", "generated_for_date"),
         Index(
             "uq_tasks_recurring_source_day", "recurring_source_id", "generated_for_date", unique=True,

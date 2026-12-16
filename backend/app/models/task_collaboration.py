@@ -83,6 +83,11 @@ class TaskRequest(TimestampMixin, Base):
 
     __tablename__ = "tasks_taskrequest"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["recipient_department_id", "organization_id"],
+            ["departments.id", "departments.organization_id"],
+            name="fk_tasks_taskrequest_recipient_department_org",
+        ),
         Index("ix_tasks_taskrequest_org_status", "organization_id", "decision_status"),
         Index("ix_tasks_taskrequest_task", "task_id", "created_at"),
     )

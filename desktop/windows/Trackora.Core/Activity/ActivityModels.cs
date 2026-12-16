@@ -47,6 +47,33 @@ public sealed record UploadResultDto(int Accepted, int Duplicates, int Rejected,
 public sealed record ReclassifyIdleRequestDto(Guid ClientEventId, string? Reason);
 public sealed record ReclassifyResultDto(bool Reclassified, Guid ClientEventId, string State, int Seconds);
 
+/// <summary>POST /activity/idle/requests: the employee says an idle segment was work and gives a reason.
+/// The time stays idle until an admin or manager approves it (then it counts as work) or rejects it.</summary>
+public sealed record IdleRequestCreateDto(Guid ClientEventId, string Reason);
+public sealed record IdleRequestResultDto(Guid Id, Guid ClientEventId, string Status, int IdleSeconds, string Reason);
+
+/// <summary>Ready-made reasons offered when the employee says they were working while idle.</summary>
+public static class IdleReasons
+{
+    public static readonly IReadOnlyList<string> Presets = new[]
+    {
+        "Meeting", "Phone call", "Discussion with a colleague", "Reading or reviewing documents", "Training", "Other",
+    };
+
+    public const int MinLength = 3;
+    public const int MaxLength = 500;
+
+    /// <summary>The reason sent to the server: the preset plus any details, trimmed and capped. Null if too short.</summary>
+    public static string? Compose(string? preset, string? details)
+    {
+        var p = (preset ?? "").Trim();
+        var d = (details ?? "").Trim();
+        var text = p.Length == 0 || p == "Other" ? d : d.Length == 0 ? p : $"{p}: {d}";
+        if (text.Length < MinLength) return null;
+        return text.Length > MaxLength ? text[..MaxLength] : text;
+    }
+}
+
 /// <summary>Raised when the employee returns after an idle period, so the app can offer to reclassify it.</summary>
 public sealed record IdleReturn(Guid IdleEventId, TimeSpan IdleDuration, DateTimeOffset IdleStart, DateTimeOffset IdleEnd);
 
@@ -54,7 +81,7 @@ public sealed class ActivityTrackerOptions
 {
     public static readonly TimeSpan MinIdleWarning = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan MaxIdleWarning = TimeSpan.FromHours(2);
-    public static readonly TimeSpan DefaultIdleWarning = TimeSpan.FromMinutes(4);
+    public static readonly TimeSpan DefaultIdleWarning = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan MinCountdown = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan MaxCountdown = TimeSpan.FromMinutes(2);
     public static readonly TimeSpan DefaultCountdown = TimeSpan.FromSeconds(30);
@@ -62,7 +89,7 @@ public sealed class ActivityTrackerOptions
     private TimeSpan _warning = DefaultIdleWarning;
     private TimeSpan _countdown = DefaultCountdown;
 
-    /// <summary>No keyboard or mouse use for this long triggers the on-screen countdown. Default 4 minutes,
+    /// <summary>No keyboard or mouse use for this long triggers the on-screen countdown. Default 3 minutes,
     /// clamped to 30 s - 2 h.</summary>
     public TimeSpan IdleWarningThreshold
     {
