@@ -14,7 +14,8 @@ import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import type { WeeklyAllocationTask } from '@/types/task'
-import { DateCalendarInput, EmployeeScopeDropdown, formatDisplayDate, localIso, moveDate } from './AllocationControls'
+import { formatDisplayDate, localIso, moveDate } from '@/utils/allocationDates'
+import { DateCalendarInput, EmployeeScopeDropdown } from './AllocationControls'
 
 const BAR_PALETTE = ['#D14E9A', '#6366F1', '#16A34A']
 const DAILY_TARGET_HOURS = 8

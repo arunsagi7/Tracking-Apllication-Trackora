@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Maximize,
   Minimize,
+  UsersRound,
   type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
@@ -22,6 +23,7 @@ interface TaskNavItem {
 const TASK_NAV_ITEMS: TaskNavItem[] = [
   { label: 'Dashboard', path: '/tasks', end: true, icon: LayoutDashboard },
   { label: 'Departments', path: '/tasks/departments', icon: FolderKanban },
+  { label: 'Team Access', path: '/tasks/team-access', icon: UsersRound },
   { label: 'Reports', path: '/tasks/reports', icon: ChartColumn },
   { label: 'Audit History', path: '/tasks/audit-history', icon: History },
 ]
@@ -31,6 +33,7 @@ const PAGE_TITLES: { match: (p: string) => boolean; title: string; subtitle: str
   { match: (p) => p === '/tasks/team' || p === '/tasks/team/', title: 'Team Tasks', subtitle: 'Tasks assigned to your direct reports' },
   { match: (p) => p === '/tasks' || p === '/tasks/', title: 'Dashboard', subtitle: 'Tasks overview, capacity & daily activity' },
   { match: (p) => p.startsWith('/tasks/departments'), title: 'Departments', subtitle: 'Department boards, projects & task progress' },
+  { match: (p) => p.startsWith('/tasks/team-access'), title: 'Team Access', subtitle: 'Manage team members, admins, reporting & bulk import' },
   { match: (p) => p.startsWith('/tasks/reports'), title: 'Task Reports', subtitle: 'Task progress, workload and review results' },
   { match: (p) => p.startsWith('/tasks/audit-history'), title: 'Task Audit History', subtitle: 'Task activity and status changes in your task scope' },
   { match: (p) => p.startsWith('/tasks/projects/board'), title: 'Project Workspace', subtitle: 'Project tasks, board, calendar & summary' },

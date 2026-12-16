@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -296,12 +296,6 @@ export default function TasksDepartmentsPage() {
     )
   }, [isTeamLead, profile.data?.department_id, mergedDepartments, selectedDeptId])
 
-  useEffect(() => {
-    if (!isTeamLead || !profile.data?.department_id || selectedDeptId) return
-    setSelectedDeptId(profile.data.department_id)
-    setParams({ dept: profile.data.department_id }, { replace: true })
-  }, [isTeamLead, profile.data?.department_id, selectedDeptId, setParams])
-
   const filteredDepartments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     if (!q) return mergedDepartments
@@ -327,7 +321,8 @@ export default function TasksDepartmentsPage() {
       scope: 'department',
       mode,
     }).toString()
-    navigate(`/tasks/projects/board?${qs}`)
+    // Team leads live under /me; the staff area would send them back to their home page.
+    navigate(`${isTeamLead ? '/me/departments/board' : '/tasks/projects/board'}?${qs}`)
   }
 
   return (

@@ -402,11 +402,10 @@ function DistributionChart({ title, subtitle, rows, kind }: {
 }) {
   const total = rows.reduce((sum, row) => sum + row.count, 0)
   const max = Math.max(1, ...rows.map((row) => row.count))
-  let progress = 0
-  const gradient = rows.map((row) => {
-    const start = total ? progress / total * 100 : 0
-    progress += row.count
-    const end = total ? progress / total * 100 : 0
+  const percentBefore = (index: number) => total ? rows.slice(0, index).reduce((sum, row) => sum + row.count, 0) / total * 100 : 0
+  const gradient = rows.map((row, index) => {
+    const start = percentBefore(index)
+    const end = percentBefore(index + 1)
     return `${row.color} ${start}% ${end}%`
   }).join(', ')
   const legendRows = rows.filter((row) => row.count > 0)

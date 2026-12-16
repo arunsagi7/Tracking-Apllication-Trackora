@@ -19,6 +19,7 @@ import { useRemote } from '@/hooks/useRemote'
 import { adminService, departmentService, employeeService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
+import { REVIEW_OUTCOMES } from '@/utils/task'
 import { toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
 import { fileToBase64, formatBytes, taskCodeLabel } from '@/utils/task'
@@ -141,14 +142,15 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
   const [reqBusy, setReqBusy] = useState(false)
   const [reqReplies, setReqReplies] = useState<Record<string, string>>({})
 
-  useEffect(() => {
-    if (!task) return
+  const [draftsFor, setDraftsFor] = useState<Task | null>(null)
+  if (task && draftsFor !== task) {
+    setDraftsFor(task)
     setTitleDraft(task.task_name)
     setDescDraft(task.task_details || '')
     const totalMins = Math.round((Number(task.allotted_time) || 0) * 60)
     setHrsDraft(String(Math.floor(totalMins / 60)))
     setMinsDraft(String(totalMins % 60))
-  }, [task])
+  }
 
   useEffect(() => {
     if (!toast) return
@@ -298,14 +300,14 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     return employees.filter((e) => e.department_id === reqDeptId)
   }, [employees, reqDeptId])
 
-  const attachments = attachmentsRemote.data ?? []
+  const attachments = useMemo(() => attachmentsRemote.data ?? [], [attachmentsRemote.data])
   const filteredAttachments = useMemo(() => {
     if (attFilter === 'images') return attachments.filter((a) => isImageFile(a.filename))
     if (attFilter === 'docs') return attachments.filter((a) => !isImageFile(a.filename))
     return attachments
   }, [attachments, attFilter])
 
-  const allRequests = requestsRemote.data ?? []
+  const allRequests = useMemo(() => requestsRemote.data ?? [], [requestsRemote.data])
   const sentRequests = useMemo(
     () => allRequests.filter((r) => r.created_by_user_id === currentUser?.id),
     [allRequests, currentUser?.id],
@@ -315,11 +317,11 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     [allRequests, currentUser?.id],
   )
 
-  const recurringDef = useMemo(() => {
-    if (!task?.recurring_source_id) return null
-    return (recurringRemote.data ?? []).find((d) => d.id === task.recurring_source_id) ?? null
-  }, [task?.recurring_source_id, recurringRemote.data])
+  const recurringDef = task?.recurring_source_id
+    ? (recurringRemote.data ?? []).find((d) => d.id === task.recurring_source_id) ?? null
+    : null
 
+  const isMyTask = Boolean(currentUser?.employee_id && task?.assigned_to_employee_id === currentUser.employee_id)
   const statusMeta = STATUS_OPTIONS.find((s) => s.value === task?.status) ?? STATUS_OPTIONS[0]
   const priorityMeta = PRIORITY_OPTIONS.find((p) => p.value === task?.priority) ?? PRIORITY_OPTIONS[1]
   const allottedHours = Number(task?.allotted_time || 0)
@@ -425,7 +427,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                 </button>
                 {openDropdown === 'status' && (
                   <div className="absolute right-0 top-9 z-40 w-44 rounded-lg border border-[#e2e8f0] bg-white py-1 shadow-lg">
-                    {STATUS_OPTIONS.map((opt) => (
+                    {STATUS_OPTIONS.filter((opt) => !isMyTask || !REVIEW_OUTCOMES.includes(opt.value)).map((opt) => (
                       <button
                         key={opt.value}
                         type="button"

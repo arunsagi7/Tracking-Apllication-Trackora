@@ -118,14 +118,15 @@ export function TaskWorkspace({ role, tasks, loading, error, onReload, onOpen, e
     () => [...new Set(tasks.map((t) => projectLabel(t.project_name)))].sort(),
     [tasks],
   )
+  const currentUserId = currentUser?.id
   const reporterOptions = useMemo(() => {
     const map = new Map<string, string>()
     tasks.forEach((task) => {
       if (task.reporter_user_id) map.set(task.reporter_user_id, task.reporter_name || 'Reporter')
     })
-    if (currentUser?.id) map.set(currentUser.id, map.get(currentUser.id) || currentUserName)
+    if (currentUserId) map.set(currentUserId, map.get(currentUserId) || currentUserName)
     return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]))
-  }, [tasks, currentUser?.id, currentUserName])
+  }, [tasks, currentUserId, currentUserName])
 
   const filtered = useMemo(() => tasks.filter((t) => matchesFilters(t, filters, currentUser?.id)), [tasks, filters, currentUser?.id])
   const tabTasks = useMemo(() => {

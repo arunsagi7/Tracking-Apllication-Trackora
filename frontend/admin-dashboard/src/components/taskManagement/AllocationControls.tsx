@@ -13,33 +13,9 @@ import {
   X,
 } from 'lucide-react'
 import type { WeeklyAllocationEmployee } from '@/types/task'
+import { SHORT_MONTHS, formatDisplayDate, localIso, parseIsoDate } from '@/utils/allocationDates'
 
-export const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAY_HEADERS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
-
-export function localIso(date: Date): string {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-export function parseIsoDate(value: string): Date {
-  return new Date(`${value}T12:00:00`)
-}
-
-export function formatDisplayDate(value: string): string {
-  const date = parseIsoDate(value)
-  if (Number.isNaN(date.getTime())) return value
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${day} ${SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}`
-}
-
-export function moveDate(value: string, days: number): string {
-  const date = parseIsoDate(value)
-  date.setDate(date.getDate() + days)
-  return localIso(date)
-}
 
 interface CalendarCell {
   iso: string
@@ -211,13 +187,14 @@ export function DateCalendarInput({
   const [popupStyle, setPopupStyle] = useState<CSSProperties | null>(null)
   const todayIso = localIso(new Date())
 
-  useEffect(() => {
-    const next = parseIsoDate(value || localIso(new Date()))
-    if (!Number.isNaN(next.getTime())) {
-      setViewYear(next.getFullYear())
-      setViewMonth(next.getMonth())
+  const [shownValue, setShownValue] = useState(value)
+  if (shownValue !== value) {
+    setShownValue(value)
+    if (!Number.isNaN(selected.getTime())) {
+      setViewYear(selected.getFullYear())
+      setViewMonth(selected.getMonth())
     }
-  }, [value])
+  }
 
   useEffect(() => {
     if (!open) return

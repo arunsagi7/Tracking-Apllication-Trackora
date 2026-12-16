@@ -23,7 +23,7 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
   const { pathname } = useLocation()
   const [params] = useSearchParams()
   const title = pathname === '/me/task-dashboard' ? 'Dashboard'
-    : pathname === '/me/departments' ? 'Departments'
+    : pathname.startsWith('/me/departments') ? 'Departments'
       : pathname === '/me/task-requests' ? 'Task Requests'
       : pathname === '/me/reports' ? 'Reports'
         : pathname === '/me/audit-history' ? 'Audit History'

@@ -25,7 +25,8 @@ import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import type { WorkTimelineDayData, WorkTimelineEvent } from '@/types/task'
-import { DateCalendarInput, EmployeeScopeDropdown, formatDisplayDate, localIso } from './AllocationControls'
+import { formatDisplayDate, localIso } from '@/utils/allocationDates'
+import { DateCalendarInput, EmployeeScopeDropdown } from './AllocationControls'
 
 function formatMins(mins: number): string {
   const safe = Math.max(0, Math.round(mins))

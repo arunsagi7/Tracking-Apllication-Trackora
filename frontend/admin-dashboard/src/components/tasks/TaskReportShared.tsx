@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { HrmsStatCard } from '@/components/taskManagement/HrmsStatCard'
 import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
-import { formatDisplayDate } from '@/components/taskManagement/AllocationControls'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import type { TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '@/utils/task'
+import { formatReportDate, formatReportHours } from '@/utils/taskReport'
 
 export function TaskCodePill({ code }: { code: string }) {
   return (
@@ -74,17 +74,6 @@ export function QualityPill({ quality }: { quality: TaskQuality | null | undefin
       {QUALITY_LABELS[quality] ?? quality.replaceAll('_', ' ')}
     </span>
   )
-}
-
-export function formatReportHours(used: number, allotted: number | null | undefined): string {
-  const usedStr = Number(used || 0).toFixed(2)
-  const allottedStr = allotted == null ? '—' : Number(allotted).toFixed(2)
-  return `${usedStr} / ${allottedStr}`
-}
-
-export function formatReportDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  return formatDisplayDate(iso)
 }
 
 export function ReportPagination({
@@ -189,9 +178,11 @@ export function MyReportsPanel({ showHeader = false }: { showHeader?: boolean })
   const [pageSize, setPageSize] = useState(10)
 
   const tasks = data?.tasks ?? []
-  useEffect(() => {
+  const [pagedCount, setPagedCount] = useState(tasks.length)
+  if (pagedCount !== tasks.length) {
+    setPagedCount(tasks.length)
     setPage(1)
-  }, [tasks.length])
+  }
 
   const maxQuality = Math.max(1, ...(data?.by_quality.map((r) => r.count) ?? [1]))
   const paginatedTasks = tasks.slice((page - 1) * pageSize, page * pageSize)

@@ -407,13 +407,11 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
     ?? currentEmployee?.department?.name
     ?? 'Assigned employee department'
 
-  useEffect(() => {
-    if (editing || !reporters.data) return
-    const selectedReporter = reporters.data.some((reporter) => reporter.user_id === form.reporter_user_id)
-    if (selectedReporter) return
-    const currentReporter = reporters.data.find((reporter) => reporter.user_id === currentUser?.id)
-    set({ reporter_user_id: currentReporter?.user_id ?? '' })
-  }, [editing, reporters.data, form.reporter_user_id, currentUser?.id])
+  // When the department's reporter list arrives, drop a reporter who is not on it (new tasks only).
+  if (!editing && reporters.data && !reporters.data.some((r) => r.user_id === form.reporter_user_id)) {
+    const fallback = reporters.data.find((r) => r.user_id === currentUser?.id)?.user_id ?? ''
+    if (form.reporter_user_id !== fallback) set({ reporter_user_id: fallback })
+  }
 
   const assigneeOptions = options.map((employee) => {
     const name = `${employee.first_name} ${employee.last_name ?? ''}`.trim()

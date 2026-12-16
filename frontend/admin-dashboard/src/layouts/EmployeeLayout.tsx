@@ -10,7 +10,7 @@ export function EmployeeLayout() {
   const [isTaskFullView, setIsTaskFullView] = useState(false)
   const isFullBleed =
     pathname === '/me/rooms' || pathname === '/me/rooms/' || pathname.startsWith('/me/rooms/meet/')
-  const isTaskArea = ['/me/task-dashboard', '/me/tasks', '/me/team-tasks', '/me/departments', '/me/task-requests', '/me/reports', '/me/audit-history'].includes(pathname)
+  const isTaskArea = ['/me/task-dashboard', '/me/tasks', '/me/team-tasks', '/me/departments', '/me/departments/board', '/me/task-requests', '/me/reports', '/me/audit-history'].includes(pathname)
   const fullViewActive = isTaskArea && isTaskFullView
 
   return (

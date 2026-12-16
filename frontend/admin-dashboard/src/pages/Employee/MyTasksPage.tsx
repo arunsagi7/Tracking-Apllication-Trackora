@@ -22,7 +22,6 @@ import {
   BoardKanbanView,
   BoardSummarySection,
   BoardToolbar,
-  buildSummaryFromTasks,
 } from '@/components/tasks/TaskBoardPrimitives'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { TrelloView } from '@/components/tasks/TaskViews'
@@ -33,6 +32,7 @@ import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
 import { taskCodeLabel } from '@/utils/task'
+import { buildSummaryFromTasks } from '@/utils/taskSummary'
 import { loadAllTasks } from '@/utils/taskWorkspace'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskPriority, TaskStatus } from '@/types/task'
@@ -73,7 +73,7 @@ export default function MyTasksPage() {
   })
   const [query, setQuery] = useState('')
   const canBeReporter = user?.role !== 'EMPLOYEE'
-  const [filterReporter, setFilterReporter] = useState(() => (canBeReporter && user?.id ? 'MINE' : 'ALL'))
+  const [filterReporter, setFilterReporter] = useState('ALL') // everything assigned to me, whoever asked for it
   const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
   const [groupBy, setGroupBy] = useState<HrmsGroupBy>('none')

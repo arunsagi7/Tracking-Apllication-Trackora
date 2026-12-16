@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Download, RefreshCw } from 'lucide-react'
 import {
   DateRangeCalendarInput,
   FilterSelectDropdown,
-  localIso,
 } from '@/components/taskManagement/AllocationControls'
 import { HrmsStatCard } from '@/components/taskManagement/HrmsStatCard'
 import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
@@ -14,9 +13,9 @@ import {
   ReportPagination,
   StatusPill,
   TaskCodePill,
-  formatReportDate,
-  formatReportHours,
 } from '@/components/tasks/TaskReportShared'
+import { localIso } from '@/utils/allocationDates'
+import { formatReportDate, formatReportHours } from '@/utils/taskReport'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
@@ -74,9 +73,13 @@ function AdminReportsPanel() {
     label: emp.name,
   }))
 
-  useEffect(() => {
+  // A different filter or result size starts again from page 1.
+  const scope = [employeeId, statusFilter, priorityFilter, dateFrom, dateTo, tasks.length].join('|')
+  const [pagedScope, setPagedScope] = useState(scope)
+  if (pagedScope !== scope) {
+    setPagedScope(scope)
     setPage(1)
-  }, [employeeId, statusFilter, priorityFilter, dateFrom, dateTo, tasks.length])
+  }
 
   const paginatedTasks = tasks.slice((page - 1) * pageSize, page * pageSize)
 

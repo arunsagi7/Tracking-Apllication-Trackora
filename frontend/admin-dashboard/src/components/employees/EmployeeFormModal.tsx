@@ -59,7 +59,7 @@ function initial(e?: EmployeeRecord): FormState {
   }
 }
 
-function validate(f: FormState, creating: boolean, manageHierarchy: boolean): Errors {
+function validate(f: FormState, creating: boolean, manageHierarchy: boolean, before: FormState): Errors {
   const e: Errors = {}
   const first = f.first_name.trim()
   if (!first) e.first_name = 'First name is required.'
@@ -75,7 +75,8 @@ function validate(f: FormState, creating: boolean, manageHierarchy: boolean): Er
   else if (!CODE_PATTERN.test(code)) e.employee_code = 'Use letters, numbers, dots, dashes and underscores only.'
   if (f.designation.trim().length > 120) e.designation = 'Use 120 characters or fewer.'
   if (f.phone.trim() && !PHONE_PATTERN.test(f.phone.trim())) e.phone = 'Use 6–32 digits; spaces, brackets, dashes and a leading + are allowed.'
-  if (manageHierarchy && !f.reports_to_user_id) e.reports_to_user_id = 'Choose who this person reports to.'
+  // People added before reporting lines existed have none: only ask when adding someone or changing their role.
+  if (manageHierarchy && !f.reports_to_user_id && (creating || before.reports_to_user_id || f.role !== before.role)) e.reports_to_user_id = 'Choose who this person reports to.'
   if (manageHierarchy && f.role === 'TEAM_LEAD') {
     if (!f.department_id) e.department_id = 'A department is required for a team lead.'
     if (!f.team_lead_order) e.team_lead_order = 'Select TL-1, TL-2, or TL-3.'
@@ -126,7 +127,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (saving) return
-    const found = validate(form, creating, !limitedEdit)
+    const found = validate(form, creating, !limitedEdit, initial(employee))
     setErrors(found)
     setApiError(null)
     if (Object.keys(found).length > 0) return

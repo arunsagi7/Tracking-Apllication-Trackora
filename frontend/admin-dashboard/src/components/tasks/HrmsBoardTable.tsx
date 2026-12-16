@@ -27,10 +27,12 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Modal } from '@/components/common/Modal'
-import { DateCalendarInput, formatDisplayDate } from '@/components/taskManagement/AllocationControls'
+import { DateCalendarInput } from '@/components/taskManagement/AllocationControls'
+import { formatDisplayDate } from '@/utils/allocationDates'
+import { avatarColorFor, avatarInitials } from '@/utils/taskAvatar'
 import { taskService } from '@/services/taskService'
 import { toUserMessage } from '@/utils/apiError'
-import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel } from '@/utils/task'
+import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel, REVIEW_OUTCOMES } from '@/utils/task'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskAttachment, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
 
@@ -69,31 +71,6 @@ interface HrmsBoardTableProps {
   onRefresh: () => void
   onCreateTask?: () => void
   onQuickInlineCreate?: (task: QuickInlineTaskInput) => Promise<void>
-}
-
-const AVATAR_PALETTE = [
-  '#5b46c4',
-  '#10b981',
-  '#047857',
-  '#0f766e',
-  '#0284c7',
-  '#7c3aed',
-  '#d97706',
-  '#db2777',
-]
-
-export function avatarColorFor(name: string): string {
-  let hash = 0
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) | 0
-  }
-  return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length]
-}
-
-export function avatarInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  return parts[0][0].toUpperCase()
 }
 
 function shortEmployeeName(name: string): string {
@@ -167,9 +144,6 @@ const STATUS_MENU_ITEMS: { value: TaskStatus; label: string; dot: string }[] = [
   { value: 'REWORK_NEEDED', label: 'Rework', dot: '#ef4444' },
   { value: 'COMPLETED', label: 'Done', dot: '#16a34a' },
 ]
-
-/** Set by a reviewer, never by the person doing the task (the server refuses it). */
-const REVIEW_OUTCOMES: TaskStatus[] = ['COMPLETED', 'REWORK_NEEDED']
 
 const PRIORITY_UI: Record<TaskPriority, { label: string; cls: string }> = {
   LOW: { label: 'Low', cls: 'text-[#0c66e4]' },

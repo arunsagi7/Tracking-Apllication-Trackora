@@ -474,10 +474,13 @@ export default function TaskRequestsPage() {
     () => taskService.taskRequestInbox('received'),
   )
 
-  useEffect(() => {
+  const urlView = `${searchParams.get('tab')}|${searchParams.get('bucket')}`
+  const [shownUrlView, setShownUrlView] = useState(urlView)
+  if (shownUrlView !== urlView) { // back/forward or a link changed the address
+    setShownUrlView(urlView)
     setDirection(searchParams.get('tab') === 'external' ? 'received' : 'sent')
     setBucket(searchParams.get('bucket') === 'completed' ? 'completed' : 'pending')
-  }, [searchParams])
+  }
 
   useEffect(() => {
     return () => {

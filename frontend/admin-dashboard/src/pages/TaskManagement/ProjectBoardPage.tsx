@@ -101,7 +101,8 @@ export default function ProjectBoardPage() {
   const setWorkspaceTab = (next: Tab) => {
     setTab(next)
     const nextParams = new URLSearchParams(params)
-    next === 'summary' ? nextParams.delete('view') : nextParams.set('view', next)
+    if (next === 'summary') nextParams.delete('view')
+    else nextParams.set('view', next)
     setParams(nextParams, { replace: true })
   }
 
@@ -122,6 +123,7 @@ export default function ProjectBoardPage() {
     for (let page = 2; page <= first.pages; page += 1) records.push(...(await employeeService.list({ page, page_size: 100 })).items)
     return records
   })
+  const departmentsPath = currentUser?.role === 'TEAM_LEAD' ? '/me/departments' : '/tasks/departments'
   const canListAdmins = currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN'
   const orgAdmins = useRemote('board-org-admins', () => adminService.list(), canListAdmins)
 
@@ -203,7 +205,7 @@ export default function ProjectBoardPage() {
   return (
     <div className="task-form-typography task-trello-scroll w-full min-w-0 overflow-x-auto">
     <div className="min-h-[calc(112vh-11rem)] w-full space-y-5 rounded-xl bg-white p-5 md:p-7">
-      {departmentMode ? <div className="flex flex-wrap items-center gap-3 text-sm text-ink-muted"><Link to="/tasks/departments" className="inline-flex items-center gap-2 font-semibold text-ink-muted hover:text-[#D14E9A]"><ArrowLeft size={16} />Back</Link><span>/</span><Link to="/tasks/departments" className="hover:text-ink">Departments</Link><span>&gt;</span><span>{deptName}</span><span className={cn('rounded-md px-2.5 py-1 text-xs font-semibold', mode === 'normal' ? 'bg-blue-50 text-blue-700' : 'bg-green-50 text-green-700')}>{mode === 'normal' ? 'Normal Mode' : 'Recurring Mode'}</span></div> : <Link to="/tasks/projects" className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink"><ArrowLeft size={16} />Back</Link>}
+      {departmentMode ? <div className="flex flex-wrap items-center gap-3 text-sm text-ink-muted"><Link to={departmentsPath} className="inline-flex items-center gap-2 font-semibold text-ink-muted hover:text-[#D14E9A]"><ArrowLeft size={16} />Back</Link><span>/</span><Link to={departmentsPath} className="hover:text-ink">Departments</Link><span>&gt;</span><span>{deptName}</span><span className={cn('rounded-md px-2.5 py-1 text-xs font-semibold', mode === 'normal' ? 'bg-blue-50 text-blue-700' : 'bg-green-50 text-green-700')}>{mode === 'normal' ? 'Normal Mode' : 'Recurring Mode'}</span></div> : <Link to="/tasks/projects" className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink"><ArrowLeft size={16} />Back</Link>}
       {/* header follows the HRMS workspace breadcrumb and task-mode pattern */}
       <div className="flex flex-wrap items-center gap-3">
         <span className={cn('grid h-10 w-10 place-items-center rounded-xl text-white shadow-sm', mode === 'recurring' && departmentMode ? 'bg-emerald-500' : 'bg-[#D14E9A]')}>{mode === 'recurring' && departmentMode ? <Repeat2 size={19} /> : <ClipboardList size={19} />}</span>
