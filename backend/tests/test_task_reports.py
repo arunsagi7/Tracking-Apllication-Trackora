@@ -80,3 +80,24 @@ def test_manager_report_scoped_to_department(client, org):
     make_task(client, org, ey["id"])
     rep = client.get(f"{BASE}/reports", headers=mgr["headers"]).json()
     assert rep["summary"]["total_tasks"] == 1
+
+
+def test_admin_report_includes_tasks_and_employee_options(client, org):
+    dept = make_dept(client, org, "Tech")
+    w1 = make_staff(client, org, "EMPLOYEE", code="W-10", department_id=dept)
+    w2 = make_staff(client, org, "EMPLOYEE", code="W-11", department_id=dept)
+    t1 = make_task(client, org, w1["id"], task_name="High priority job", priority="HIGH", allotted_time=2.0)
+    make_task(client, org, w2["id"], task_name="Low priority job", priority="LOW", allotted_time=1.0)
+    complete(client, org, w1, t1)
+
+    rep = client.get(f"{BASE}/reports", headers=org_headers(org)).json()
+    assert len(rep["tasks"]) == 2
+    assert {e["id"] for e in rep["employees"]} >= {w1["id"], w2["id"]}
+    high_task = next(t for t in rep["tasks"] if t["id"] == t1)
+    assert high_task["task_name"] == "High priority job"
+    assert high_task["quality_of_task"] == "GOOD"
+    assert high_task["rating"] == 4
+
+    filtered = client.get(f"{BASE}/reports?priority=HIGH", headers=org_headers(org)).json()
+    assert filtered["summary"]["total_tasks"] == 1
+    assert filtered["tasks"][0]["id"] == t1

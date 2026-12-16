@@ -1,327 +1,345 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, Calendar as CalIcon, CheckCircle2, ChevronLeft, ChevronRight,
-  ClipboardList, Inbox, LayoutGrid, ListChecks, Search, Table2,
+  ArrowLeft, Calendar as CalIcon, CheckCircle2,
+  ClipboardList, Inbox, LayoutGrid, Search, Table2, Layers, Users, Repeat2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { EmptyState } from '@/components/common/EmptyState'
-import { PageHeader } from '@/components/common/PageHeader'
+import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
+import { HrmsBoardTable, type HrmsGroupBy, type QuickInlineTaskInput, type ReporterOption } from '@/components/tasks/HrmsBoardTable'
+import {
+  BoardCalendarView,
+  BoardKanbanView,
+  BoardSummarySection,
+  BoardToolbar,
+} from '@/components/tasks/TaskBoardPrimitives'
 import { TaskDetailModal } from '@/components/tasks/TaskDetailModal'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
+import { TrelloView } from '@/components/tasks/TaskViews'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
+import { adminService, employeeService } from '@/services/employeeService'
+import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
-import {
-  formatHours, taskCodeLabel,
-  TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS,
-} from '@/utils/task'
-import type { Task, TaskBucket, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
+import { taskCodeLabel, TASK_PRIORITY_LABELS } from '@/utils/task'
+import type { Task, TaskBucket, TaskPriority, TaskStatus } from '@/types/task'
 
-type Tab = 'summary' | 'backlog' | 'board' | 'timeline' | 'calendar' | 'list' | 'review' | 'completed'
+type Tab = 'summary' | 'backlog' | 'board' | 'calendar' | 'list' | 'review' | 'completed' | 'trello'
 
 const TABS: { key: Tab; label: string; icon: LucideIcon }[] = [
   { key: 'summary', label: 'Summary', icon: LayoutGrid },
   { key: 'backlog', label: 'Backlog', icon: Inbox },
   { key: 'board', label: 'Board', icon: ClipboardList },
-  { key: 'timeline', label: 'Timeline', icon: ListChecks },
   { key: 'calendar', label: 'Calendar', icon: CalIcon },
   { key: 'list', label: 'List', icon: Table2 },
   { key: 'review', label: 'Review', icon: Search },
   { key: 'completed', label: 'Completed', icon: CheckCircle2 },
+  { key: 'trello', label: 'Trello', icon: Layers },
 ]
 
-// Which server bucket each tab loads (Board/Timeline/Calendar/List share "all").
+// Which server bucket each tab loads (Board/Calendar/List share "all").
 const TAB_BUCKET: Record<Tab, TaskBucket> = {
-  summary: 'all', backlog: 'backlog', board: 'all', timeline: 'all',
+  summary: 'all', backlog: 'backlog', board: 'all', trello: 'all',
   calendar: 'all', list: 'all', review: 'review', completed: 'completed',
 }
 
-const COLUMNS: { label: string; statuses: TaskStatus[] }[] = [
-  { label: 'To Do', statuses: ['NOT_STARTED', 'ON_HOLD'] },
-  { label: 'In Progress', statuses: ['IN_PROGRESS', 'PAUSED', 'REWORK_NEEDED'] },
-  { label: 'In Review', statuses: ['SUBMITTED', 'RESUBMITTED'] },
-  { label: 'Completed', statuses: ['COMPLETED'] },
-  { label: 'Cancelled', statuses: ['CANCELLED'] },
-]
+const DASH = '—'
 
-const PRIORITY_ORDER: TaskPriority[] = ['HIGH', 'MEDIUM', 'LOW']
-const QUALITY_LABELS: Record<TaskQuality, string> = {
-  EXCELLENT: 'Excellent', GOOD: 'Good', NEEDS_IMPROVEMENT: 'Needs improvement',
-  REWORK_NEEDED: 'Rework needed', REJECTED: 'Rejected',
-}
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-function Stat({ label, value, tone }: { label: string; value: string; tone: string }) {
-  return (
-    <Card className={cn('p-4', tone)}>
-      <p className="text-xs font-medium text-ink-muted">{label}</p>
-      <p className="mt-1 text-3xl font-semibold text-ink">{value}</p>
-    </Card>
-  )
-}
-
-function Breakdown({ title, subtitle, rows, empty }: {
-  title: string; subtitle: string; rows: { label: string; count: number; badge?: string }[]; empty: string
-}) {
-  const total = rows.reduce((s, r) => s + r.count, 0)
-  return (
-    <Card className="p-5">
-      <h3 className="text-base font-semibold text-ink">{title}</h3>
-      <p className="mt-0.5 text-xs text-ink-muted">{subtitle}</p>
-      {total === 0 ? (
-        <p className="py-10 text-center text-sm text-ink-faint">{empty}</p>
-      ) : (
-        <ul className="mt-4 space-y-2.5">
-          {rows.filter((r) => r.count > 0).map((r) => (
-            <li key={r.label} className="flex items-center gap-3">
-              <span className={cn('min-w-[7rem] rounded-full px-2 py-0.5 text-xs font-medium', r.badge ?? 'bg-slate-100 text-slate-600')}>{r.label}</span>
-              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
-                <div className="h-full rounded-full bg-brand-500" style={{ width: `${(r.count / total) * 100}%` }} />
-              </div>
-              <span className="w-8 text-right text-sm font-medium text-ink">{r.count}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  )
-}
-
-function TaskRowList({ items, onOpen }: { items: Task[]; onOpen: (id: string) => void }) {
-  if (items.length === 0) return <Card><EmptyState icon={Table2} title="No tasks" description="Nothing in this view." /></Card>
-  return (
-    <Card>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
-              <th className="px-6 py-3 font-medium">Code</th>
-              <th className="px-6 py-3 font-medium">Task</th>
-              <th className="px-6 py-3 font-medium">Assignee</th>
-              <th className="px-6 py-3 font-medium">Priority</th>
-              <th className="px-6 py-3 font-medium">Status</th>
-              <th className="px-6 py-3 font-medium">Due</th>
-              <th className="px-6 py-3 font-medium">Time</th>
-              <th className="px-6 py-3" />
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((t) => (
-              <tr key={t.id} className="border-b border-line/70 last:border-0">
-                <td className="px-6 py-3 font-mono text-xs text-ink-muted">{taskCodeLabel(t)}</td>
-                <td className="px-6 py-3 text-ink">{t.task_name}</td>
-                <td className="px-6 py-3 text-ink-muted">{t.assignee_name}</td>
-                <td className="px-6 py-3"><span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', TASK_PRIORITY_BADGE[t.priority])}>{TASK_PRIORITY_LABELS[t.priority]}</span></td>
-                <td className="px-6 py-3"><TaskStatusBadge status={t.status} /></td>
-                <td className="px-6 py-3 text-ink-muted">{t.due_date ?? '—'}</td>
-                <td className="px-6 py-3 text-ink-muted">{formatHours(t.total_time_taken)}{t.allotted_time != null ? ` / ${formatHours(t.allotted_time)}` : ''}</td>
-                <td className="px-6 py-3 text-right"><Button variant="secondary" onClick={() => onOpen(t.id)}>Open</Button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  )
+function BacklogTaskList({ items, onOpen, onAssign }: { items: Task[]; onOpen: (id: string) => void; onAssign: (task: Task) => void }) {
+  if (!items.length) return <Card className="task-form-typography"><EmptyState icon={Inbox} title="Backlog is clear" description="There are no unassigned tasks in this department." /></Card>
+  return <Card className="task-form-typography overflow-hidden shadow-sm">
+    <div className="task-trello-scroll overflow-x-auto">
+      <table className="w-full min-w-[900px] text-left text-sm">
+        <thead className="bg-[#f8f9fb] text-xs font-semibold text-[#64748b]"><tr>
+          {['Task ID', 'Sub Task ID', 'Task', 'Assignee', 'Status', 'Priority', 'Reporter', 'Created By', ''].map((label) => <th key={label || 'action'} className="px-4 py-3">{label}</th>)}
+        </tr></thead>
+        <tbody>{items.map((task) => <tr key={task.id} className="border-t border-line hover:bg-[#fffafd]">
+          <td className="whitespace-nowrap px-4 py-4"><button type="button" onClick={() => onOpen(task.id)} className="font-mono font-semibold text-blue-600">{taskCodeLabel(task)}</button></td>
+          <td className="whitespace-nowrap px-4 py-4"><span className="font-medium text-blue-600">{task.sub_task_code || DASH}</span></td>
+          <td className="min-w-[18rem] px-4 py-4"><button type="button" onClick={() => onOpen(task.id)} className="block max-w-md truncate text-left font-medium text-[#172b4d] hover:text-[#D14E9A]">{task.task_name}</button></td>
+          <td className="whitespace-nowrap px-4 py-4"><button type="button" onClick={() => onAssign(task)} className="text-left text-sm text-ink-muted hover:text-[#D14E9A]">＋ Assign</button></td>
+          <td className="whitespace-nowrap px-4 py-4"><TaskStatusBadge status={task.status} /></td>
+          <td className="whitespace-nowrap px-4 py-4"><span className={cn('font-medium', task.priority === 'HIGH' ? 'text-red-600' : task.priority === 'MEDIUM' ? 'text-amber-600' : 'text-blue-600')}>{task.priority === 'HIGH' ? '↑' : task.priority === 'LOW' ? '↓' : '='} {TASK_PRIORITY_LABELS[task.priority]}</span></td>
+          <td className="whitespace-nowrap px-4 py-4 text-ink-muted">{task.reporter_name || '—'}</td>
+          <td className="whitespace-nowrap px-4 py-4 text-ink-muted">{task.assigned_by_name || task.created_by_user_id || '—'}</td>
+          <td className="whitespace-nowrap px-4 py-4"><Button variant="secondary" onClick={() => onOpen(task.id)}>Open</Button></td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <div className="border-t border-line px-4 py-3 text-right text-xs text-ink-muted">{items.length} unassigned {items.length === 1 ? 'task' : 'tasks'}</div>
+  </Card>
 }
 
 export default function ProjectBoardPage() {
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const deptParam = params.get('dept') ?? 'none'
   const departmentId = deptParam === 'none' ? undefined : deptParam
   const projectName = params.get('project') ?? ''
   const deptName = params.get('deptName') ?? 'No department'
-  const projectLabel = projectName.trim() === '' ? 'General Tasks' : projectName
+  const departmentMode = params.get('scope') === 'department'
+  const mode = params.get('mode') === 'recurring' ? 'recurring' : 'normal'
+  const projectLabel = departmentMode ? `${deptName} · ${mode === 'normal' ? 'Normal Tasks' : 'Recurring Tasks'}` : projectName.trim() === '' ? 'General Tasks' : projectName
 
-  const [tab, setTab] = useState<Tab>('summary')
+  const currentUser = useAuthStore((state) => state.user)
+  const [tab, setTab] = useState<Tab>(() => TABS.some((candidate) => candidate.key === params.get('view')) ? params.get('view') as Tab : 'summary')
   const [query, setQuery] = useState('')
   const [assignee, setAssignee] = useState('ALL')
+  const [filterReporter, setFilterReporter] = useState<string>(() => currentUser?.id ? 'MINE' : 'ALL')
+  const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
+  const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
+  const [groupBy, setGroupBy] = useState<HrmsGroupBy>('none')
   const [monthCursor, setMonthCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [creatingTaskProject, setCreatingTaskProject] = useState('')
+
+  const setWorkspaceTab = (next: Tab) => {
+    setTab(next)
+    const nextParams = new URLSearchParams(params)
+    if (next === 'summary') nextParams.delete('view')
+    else nextParams.set('view', next)
+    setParams(nextParams, { replace: true })
+  }
 
   const bucket = TAB_BUCKET[tab]
-  const summary = useRemote(`psum-${deptParam}-${projectName}`, () =>
-    taskService.projectSummary({ department_id: departmentId, project_name: projectName }))
-  const list = useRemote(`pboard-${deptParam}-${projectName}-${bucket}`, () =>
-    taskService.projectTasks({ department_id: departmentId, project_name: projectName, bucket, page: 1, page_size: 100 }))
+  const summary = useRemote(`psum-${deptParam}-${projectName}-${assignee}-${filterReporter}-${filterPriority}-${filterStatus}-${departmentMode ? mode : 'project'}`, () =>
+    taskService.projectSummary({ department_id: departmentId, project_name: projectName, employee_id: assignee === 'ALL' ? undefined : assignee,
+      reporter_user_id: filterReporter === 'ALL' ? undefined : filterReporter === 'MINE' ? currentUser?.id : filterReporter,
+      priority: filterPriority === 'ALL' ? undefined : filterPriority,
+      status: filterStatus === 'ALL' ? undefined : filterStatus,
+      ...(departmentMode ? { all_projects: true, mode } : {}) }))
+  const list = useRemote(`pboard-${deptParam}-${projectName}-${bucket}-${departmentMode ? mode : 'project'}`, () =>
+    taskService.projectTasks({ department_id: departmentId, project_name: projectName, bucket, page: 1, page_size: 100, ...(departmentMode ? { all_projects: true, mode } : {}), ...(tab === 'backlog' ? { unassigned_only: true } : {}) }))
+  const projectCatalog = useRemote(`trello-projects-${deptParam}-${departmentMode ? mode : 'all'}`, () =>
+    taskService.listProjects({ department_id: departmentId, ...(departmentMode ? { mode: mode === 'normal' ? 'NORMAL' : 'RECURRING' } : {}) }))
+  const orgEmployees = useRemote('board-org-employees', async () => {
+    const first = await employeeService.list({ page: 1, page_size: 100 })
+    const records = [...first.items]
+    for (let page = 2; page <= first.pages; page += 1) records.push(...(await employeeService.list({ page, page_size: 100 })).items)
+    return records
+  })
+  const departmentsPath = currentUser?.role === 'TEAM_LEAD' ? '/me/departments' : '/tasks/departments'
+  const canListAdmins = currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN'
+  const orgAdmins = useRemote('board-org-admins', () => adminService.list(), canListAdmins)
+
+  const departmentEmployees = useMemo(() => {
+    const records = orgEmployees.data ?? []
+    return records
+      .filter((employee) => departmentId ? employee.department_id === departmentId : employee.department_id == null)
+      .sort((a, b) => `${a.first_name} ${a.last_name ?? ''}`.localeCompare(`${b.first_name} ${b.last_name ?? ''}`))
+  }, [orgEmployees.data, departmentId])
 
   const items = useMemo(() => list.data?.items ?? [], [list.data])
-  const assignees = useMemo(() => Array.from(new Set(items.map((t) => t.assignee_name))).sort(), [items])
+  const tabBaseItems = useMemo(() => {
+    if (tab !== 'list') return items
+    if (filterStatus !== 'ALL') return items
+    return items.filter((t) => !['COMPLETED', 'CANCELLED', 'SUBMITTED', 'RESUBMITTED'].includes(t.status))
+  }, [items, tab, filterStatus])
+
+  const taskAssignees = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const t of items) {
+      if (t.assigned_to_employee_id) byId.set(t.assigned_to_employee_id, t.assignee_name || 'Member')
+    }
+    return Array.from(byId, ([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+  }, [items])
+  const assignees = useMemo(() => (
+    departmentMode
+      ? departmentEmployees.map((employee) => ({ id: employee.id, name: `${employee.first_name} ${employee.last_name ?? ''}`.trim() }))
+      : taskAssignees
+  ), [departmentMode, departmentEmployees, taskAssignees])
+
+  const reporterOptions = useMemo<ReporterOption[]>(() => {
+    const map = new Map<string, ReporterOption>()
+    if (currentUser?.id && currentUser.role !== 'EMPLOYEE') {
+      const meName = (currentUser as { full_name?: string | null }).full_name || currentUser.email.split('@')[0]
+      map.set(currentUser.id, { id: currentUser.id, name: meName, isMe: true })
+    }
+    for (const admin of orgAdmins.data ?? []) {
+      const existing = map.get(admin.id)
+      map.set(admin.id, {
+        id: admin.id,
+        name: existing?.name || admin.full_name || admin.email.split('@')[0],
+        isMe: admin.id === currentUser?.id,
+      })
+    }
+    for (const emp of orgEmployees.data ?? []) {
+      const inDepartment = departmentId ? emp.department_id === departmentId : emp.department_id == null
+      if (emp.user.role === 'TEAM_LEAD' && inDepartment && emp.user_id && !map.has(emp.user_id)) {
+        const name = `${emp.first_name} ${emp.last_name ?? ''}`.trim() || emp.user.email.split('@')[0]
+        map.set(emp.user_id, {
+          id: emp.user_id,
+          name,
+          isMe: emp.user_id === currentUser?.id,
+        })
+      }
+    }
+    return Array.from(map.values())
+  }, [orgAdmins.data, orgEmployees.data, departmentId, currentUser])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return items.filter((t) =>
-      (assignee === 'ALL' || t.assignee_name === assignee) &&
-      (q === '' || t.task_name.toLowerCase().includes(q) || taskCodeLabel(t).toLowerCase().includes(q) || t.assignee_name.toLowerCase().includes(q)),
+    return tabBaseItems.filter((t) =>
+      (assignee === 'ALL' || t.assigned_to_employee_id === assignee) &&
+      (filterReporter === 'ALL' || (filterReporter === 'MINE' ? t.reporter_user_id === currentUser?.id : t.reporter_user_id === filterReporter)) &&
+      (filterStatus === 'ALL' || t.status === filterStatus) &&
+      (filterPriority === 'ALL' || t.priority === filterPriority) &&
+      (q === '' ||
+        t.task_name.toLowerCase().includes(q) ||
+        taskCodeLabel(t).toLowerCase().includes(q) ||
+        t.task_code.toLowerCase().includes(q) ||
+        t.assignee_name.toLowerCase().includes(q) ||
+        (t.reporter_name ?? '').toLowerCase().includes(q)),
     )
-  }, [items, query, assignee])
+  }, [tabBaseItems, query, assignee, filterReporter, currentUser?.id, filterStatus, filterPriority])
 
   const refresh = () => { list.reload(); summary.reload() }
   const s = summary.data
-  const showControls = tab !== 'summary'
+  const myDisplayName = (currentUser as { full_name?: string | null } | null)?.full_name || 'Admin'
 
   return (
-    <div className="space-y-6">
-      <Link to="/tasks/projects" className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink">
-        <ArrowLeft size={16} aria-hidden /> Back to Projects
-      </Link>
-      <PageHeader title={projectLabel} description={`${deptName} · ${s?.total ?? 0} task${(s?.total ?? 0) === 1 ? '' : 's'}`} />
+    <div className="task-form-typography task-trello-scroll w-full min-w-0 overflow-x-auto">
+    <div className="min-h-[calc(112vh-11rem)] w-full space-y-5 rounded-xl bg-white p-5 md:p-7">
+      {departmentMode ? <div className="flex flex-wrap items-center gap-3 text-sm text-ink-muted"><Link to={departmentsPath} className="inline-flex items-center gap-2 font-semibold text-ink-muted hover:text-[#D14E9A]"><ArrowLeft size={16} />Back</Link><span>/</span><Link to={departmentsPath} className="hover:text-ink">Departments</Link><span>&gt;</span><span>{deptName}</span><span className={cn('rounded-md px-2.5 py-1 text-xs font-semibold', mode === 'normal' ? 'bg-blue-50 text-blue-700' : 'bg-green-50 text-green-700')}>{mode === 'normal' ? 'Normal Mode' : 'Recurring Mode'}</span></div> : <Link to="/tasks/projects" className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink"><ArrowLeft size={16} />Back</Link>}
+      {/* header follows the HRMS workspace breadcrumb and task-mode pattern */}
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={cn('grid h-10 w-10 place-items-center rounded-xl text-white shadow-sm', mode === 'recurring' && departmentMode ? 'bg-emerald-500' : 'bg-[#D14E9A]')}>{mode === 'recurring' && departmentMode ? <Repeat2 size={19} /> : <ClipboardList size={19} />}</span>
+        <h1 className="text-xl font-bold text-[#172b4d]">{departmentMode ? (mode === 'normal' ? `${deptName} Tasks` : 'Recurring Tasks') : projectLabel}</h1>
+        <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"><Users size={14} />{assignees.length}</span>
+      </div>
 
       <nav className="flex flex-wrap items-center gap-1 overflow-x-auto border-b border-line" aria-label="Board views">
         {TABS.map(({ key, label, icon: Icon }) => (
-          <button key={key} type="button" onClick={() => setTab(key)}
+          <button key={key} type="button" onClick={() => setWorkspaceTab(key)}
             className={cn('-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-              tab === key ? 'border-brand-600 text-brand-700' : 'border-transparent text-ink-muted hover:border-line hover:text-ink')}>
+              tab === key ? 'border-[#D14E9A] text-[#D14E9A]' : 'border-transparent text-ink-muted hover:border-line hover:text-ink')}>
             <Icon size={16} aria-hidden /> {label}
           </button>
         ))}
       </nav>
 
-      {showControls && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[16rem] flex-1">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" aria-hidden />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search task, code, assignee…"
-              className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-faint focus:border-brand-400 focus:outline-none" />
-          </div>
-          <select value={assignee} onChange={(e) => setAssignee(e.target.value)}
-            className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand-400">
-            <option value="ALL">All team members</option>
-            {assignees.map((a) => <option key={a} value={a}>{a}</option>)}
-          </select>
-        </div>
-      )}
+      <BoardToolbar
+        query={query}
+        onQueryChange={setQuery}
+        assignees={assignees}
+        assignee={assignee}
+        onAssigneeChange={setAssignee}
+        reporters={reporterOptions}
+        filterReporter={filterReporter}
+        onFilterReporterChange={setFilterReporter}
+        filterPriority={filterPriority}
+        onFilterPriorityChange={setFilterPriority}
+        filterStatus={filterStatus}
+        onFilterStatusChange={setFilterStatus}
+        groupBy={groupBy}
+        onGroupByChange={setGroupBy}
+        showCreateButton={tab === 'list'}
+        onCreateClick={() => setCreating(true)}
+        showSummaryScope={tab === 'summary'}
+        refreshing={list.loading}
+        onRefresh={refresh}
+        myDisplayName={myDisplayName}
+        hasCurrentUser={Boolean(currentUser)}
+      />
 
-      {(tab === 'summary' ? summary.loading && !summary.data : list.loading && !list.data) ? (
-        <p className="px-6 py-10 text-center text-sm text-ink-muted">Loading…</p>
+      {(tab === 'summary' ? summary.loading : list.loading) ? (
+        <div className="flex justify-center py-20">
+          <HrmsSpinner tip="Loading workspace..." />
+        </div>
       ) : (tab === 'summary' ? summary.error : list.error) ? (
         <p className="px-6 py-10 text-center text-sm text-rose-600">{tab === 'summary' ? summary.error : list.error}</p>
       ) : (
         <>
-          {tab === 'summary' && s && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <Stat label="Total Work Items" value={String(s.total)} tone="" />
-                <Stat label="Completed Items" value={String(s.completed)} tone="bg-emerald-50/60" />
-                <Stat label="Active In-Flight" value={String(s.active)} tone="bg-blue-50/60" />
-                <Stat label="Completion Percentage" value={`${s.completion_percentage}%`} tone="bg-violet-50/60" />
-              </div>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                <Breakdown title="Status breakdown" subtitle="Current work item status across the project."
-                  rows={s.by_status.map((r) => ({ label: TASK_STATUS_LABELS[r.status], count: r.count }))} empty="No tasks to summarize yet." />
-                <Breakdown title="Priority distribution" subtitle="Task count by priority for the same scope."
-                  rows={PRIORITY_ORDER.map((p) => ({ label: TASK_PRIORITY_LABELS[p], count: s.by_priority.find((r) => r.priority === p)?.count ?? 0, badge: TASK_PRIORITY_BADGE[p] }))} empty="No tasks to summarize yet." />
-                <Breakdown title="Quality rating distribution" subtitle="Admin review ratings for the same scope."
-                  rows={s.by_quality.map((r) => ({ label: QUALITY_LABELS[r.quality], count: r.count }))} empty="No rated tasks in this scope yet." />
-              </div>
-            </div>
+          {tab === 'summary' && s && <BoardSummarySection summary={s} />}
+
+          {tab === 'board' && <BoardKanbanView items={filtered} onOpen={setDetailId} emptyDescription="Assign tasks to this department to populate the board." />}
+
+          {tab === 'trello' && (
+            <TrelloView
+              tasks={filtered}
+              projects={projectCatalog.data?.map((project) => project.project_name) ?? (projectName ? [projectName] : [])}
+              onOpen={setDetailId}
+              showAssignee
+              onAddCard={async (project, title) => {
+                await taskService.create({
+                  task_name: title,
+                  department_id: departmentId,
+                  project_name: project || projectName,
+                  assigned_to_employee_id: ['EMPLOYEE', 'TEAM_LEAD'].includes(currentUser?.role ?? '') ? currentUser?.employee_id ?? null : null,
+                  priority: 'MEDIUM',
+                })
+                refresh()
+              }}
+              onCreateProject={async (name) => {
+                await taskService.createProject({ project_name: name, department_id: departmentId, ...(departmentMode ? { mode: mode === 'normal' ? 'NORMAL' : 'RECURRING' } : {}) })
+                projectCatalog.reload()
+              }}
+            />
           )}
 
-          {tab === 'board' && (
-            filtered.length === 0 ? <Card><EmptyState icon={ClipboardList} title="No tasks" description="Assign tasks to this project to populate the board." /></Card> : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-                {COLUMNS.map((col) => {
-                  const cards = filtered.filter((t) => col.statuses.includes(t.status))
-                  return (
-                    <div key={col.label} className="rounded-2xl border border-line bg-slate-50/60 p-3">
-                      <div className="mb-3 flex items-center justify-between px-1">
-                        <span className="text-sm font-semibold text-ink">{col.label}</span>
-                        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-ink-muted">{cards.length}</span>
-                      </div>
-                      <div className="space-y-2">
-                        {cards.map((t) => (
-                          <button key={t.id} type="button" onClick={() => setDetailId(t.id)}
-                            className="w-full rounded-xl border border-line bg-white p-3 text-left shadow-sm transition-shadow hover:shadow-card">
-                            <p className="font-mono text-[11px] text-ink-faint">{taskCodeLabel(t)}</p>
-                            <p className="mt-0.5 line-clamp-2 text-sm text-ink">{t.task_name}</p>
-                            <div className="mt-2 flex items-center justify-between">
-                              <span className="truncate text-xs text-ink-muted">{t.assignee_name}</span>
-                              <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', TASK_PRIORITY_BADGE[t.priority])}>{TASK_PRIORITY_LABELS[t.priority]}</span>
-                            </div>
-                          </button>
-                        ))}
-                        {cards.length === 0 && <p className="px-1 py-2 text-xs text-ink-faint">—</p>}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )
-          )}
+          {tab === 'backlog' && <BacklogTaskList items={filtered} onOpen={setDetailId} onAssign={setEditing} />}
 
-          {(tab === 'list' || tab === 'backlog' || tab === 'review' || tab === 'completed') && (
-            <TaskRowList items={filtered} onOpen={setDetailId} />
-          )}
-
-          {tab === 'timeline' && (
-            filtered.filter((t) => t.due_date).length === 0
-              ? <Card><EmptyState icon={ListChecks} title="No dated tasks" description="Tasks need a due date to appear on the timeline." /></Card>
-              : (
-                <Card className="p-5">
-                  <ol className="relative space-y-4 border-l border-line pl-5">
-                    {[...filtered].filter((t) => t.due_date).sort((a, b) => (a.due_date! < b.due_date! ? -1 : 1)).map((t) => (
-                      <li key={t.id} className="relative">
-                        <span className="absolute -left-[22px] top-1.5 h-2.5 w-2.5 rounded-full bg-brand-500" />
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-medium text-ink-muted">{t.due_date}</span>
-                          <TaskStatusBadge status={t.status} />
-                          <button type="button" onClick={() => setDetailId(t.id)} className="text-sm text-ink hover:text-brand-700">{t.task_name}</button>
-                          <span className="text-xs text-ink-faint">· {t.assignee_name}</span>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                </Card>
-              )
-          )}
-
-          {tab === 'calendar' && (() => {
-            const year = monthCursor.getFullYear(); const month = monthCursor.getMonth()
-            const firstDow = new Date(year, month, 1).getDay()
-            const days = new Date(year, month + 1, 0).getDate()
-            const byDay = new Map<number, Task[]>()
-            filtered.forEach((t) => {
-              if (!t.due_date) return
-              const d = new Date(t.due_date)
-              if (d.getFullYear() === year && d.getMonth() === month) {
-                const k = d.getDate(); byDay.set(k, [...(byDay.get(k) ?? []), t])
+          {(tab === 'list' || tab === 'review' || tab === 'completed') && (
+            <HrmsBoardTable
+              view={tab}
+              items={filtered}
+              totalCount={tabBaseItems.length}
+              employees={departmentMode ? departmentEmployees : (orgEmployees.data ?? [])}
+              reporters={reporterOptions}
+              groupBy={groupBy}
+              currentEmployeeId={currentUser?.employee_id}
+              canDeleteTask={(task) => Boolean(currentUser?.id && task.created_by_user_id === currentUser.id)}
+              busy={list.loading}
+              onOpenTask={setDetailId}
+              onChanged={refresh}
+              onRefresh={refresh}
+              onCreateTask={tab === 'list' ? () => setCreating(true) : undefined}
+              onQuickInlineCreate={
+                tab === 'list'
+                  ? async (draft: QuickInlineTaskInput) => {
+                      const today = new Date().toISOString().slice(0, 10)
+                      if (mode === 'recurring') {
+                        await taskService.createRecurring({
+                          task_name: draft.task_name,
+                          department_id: departmentId,
+                          project_name: projectName,
+                          assigned_to_employee_id: draft.assigned_to_employee_id,
+                          reporter_user_id: draft.reporter_user_id,
+                          priority: draft.priority,
+                          due_date: draft.due_date,
+                          due_time: draft.due_time,
+                          allotted_time: draft.allotted_time,
+                          start_date: today,
+                          weekdays: [0, 1, 2, 3, 4, 5, 6],
+                        })
+                      } else {
+                        await taskService.create({
+                          task_name: draft.task_name,
+                          department_id: departmentId,
+                          project_name: projectName,
+                          assigned_to_employee_id: draft.assigned_to_employee_id,
+                          reporter_user_id: draft.reporter_user_id,
+                          priority: draft.priority,
+                          due_date: draft.due_date,
+                          due_time: draft.due_time,
+                          allotted_time: draft.allotted_time,
+                        })
+                      }
+                      refresh()
+                    }
+                  : undefined
               }
-            })
-            const cells: (number | null)[] = [...Array(firstDow).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)]
-            const monthName = monthCursor.toLocaleString('default', { month: 'long', year: 'numeric' })
-            return (
-              <Card className="p-5">
-                <div className="mb-4 flex items-center justify-between">
-                  <h3 className="text-base font-semibold text-ink">{monthName}</h3>
-                  <div className="flex items-center gap-1">
-                    <button type="button" onClick={() => setMonthCursor(new Date(year, month - 1, 1))} className="rounded-lg p-1.5 text-ink-muted hover:bg-slate-100"><ChevronLeft size={16} /></button>
-                    <button type="button" onClick={() => setMonthCursor(new Date(year, month + 1, 1))} className="rounded-lg p-1.5 text-ink-muted hover:bg-slate-100"><ChevronRight size={16} /></button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-ink-faint">
-                  {WEEKDAYS.map((d) => <div key={d} className="py-1">{d}</div>)}
-                </div>
-                <div className="mt-1 grid grid-cols-7 gap-1">
-                  {cells.map((day, i) => (
-                    <div key={i} className={cn('min-h-[84px] rounded-lg border border-line/70 p-1.5', day ? 'bg-white' : 'bg-slate-50/50')}>
-                      {day && <p className="text-xs font-medium text-ink-muted">{day}</p>}
-                      <div className="mt-1 space-y-1">
-                        {(byDay.get(day ?? -1) ?? []).slice(0, 3).map((t) => (
-                          <button key={t.id} type="button" onClick={() => setDetailId(t.id)}
-                            className="block w-full truncate rounded bg-brand-50 px-1.5 py-0.5 text-left text-[11px] text-brand-700 hover:bg-brand-100">{t.task_name}</button>
-                        ))}
-                        {(byDay.get(day ?? -1)?.length ?? 0) > 3 && <p className="px-1 text-[11px] text-ink-faint">+{(byDay.get(day ?? -1)!.length - 3)} more</p>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            )
-          })()}
+            />
+          )}
+
+          {tab === 'calendar' && (
+            <BoardCalendarView items={filtered} monthCursor={monthCursor} onChangeMonth={setMonthCursor} onOpen={setDetailId} />
+          )}
         </>
       )}
 
@@ -330,6 +348,8 @@ export default function ProjectBoardPage() {
           onEdit={(t) => { setDetailId(null); setEditing(t) }} />
       )}
       {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh() }} />}
+      {creating && <TaskFormModal defaults={{ project_name: creatingTaskProject || projectName, department_id: departmentId }} recurring={departmentMode && mode === 'recurring'} onClose={() => { setCreating(false); setCreatingTaskProject('') }} onSaved={() => { setCreating(false); setCreatingTaskProject(''); refresh() }} />}
+    </div>
     </div>
   )
 }

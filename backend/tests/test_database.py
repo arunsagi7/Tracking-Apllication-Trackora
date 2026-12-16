@@ -48,6 +48,9 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "mfa_reset_audit_events",  # Admin MFA reset audit (Phase C4)
         "leave_requests",  # Leave / permission requests
         "tasks", "timer_sessions", "task_pause_logs", "task_attachments",  # Tasks (HRMS port, Phases B1-B3)
+        "recurring_task_definitions",  # Task recurrence rules; generated occurrences live in tasks
+        "tasks_taskproject", "tasks_taskrequest", "tasks_taskrequestround",  # HRMS projects + task requests
+        "tasks_taskrequestattachment",
         "task_activity_logs", "task_corrections",  # Task audit + corrections (HRMS port, Phases B5/B7)
         "notifications", "rooms", "chat_messages", "presence",  # In-app notifications (HRMS port, Phase B10)
         "sso_handoff_codes",  # Desktop -> web single sign-on

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Integer,
     Index,
     String,
     UniqueConstraint,
@@ -52,6 +53,7 @@ class Employee(TimestampMixin, Base):
         Index("ix_employees_org_department", "organization_id", "department_id"),
         Index("ix_employees_org_status", "organization_id", "employment_status"),
         Index("ix_employees_org_reports_to", "organization_id", "reports_to_user_id"),
+        Index("uq_employees_department_tl_order", "organization_id", "department_id", "team_lead_order", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -59,6 +61,7 @@ class Employee(TimestampMixin, Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     department_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     reports_to_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    team_lead_order: Mapped[int | None] = mapped_column(Integer)
     employee_code: Mapped[str] = mapped_column(String(50))
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str | None] = mapped_column(String(100))
@@ -90,3 +93,8 @@ class Employee(TimestampMixin, Base):
     @property
     def reports_to_role(self) -> UserRole | None:
         return self.reports_to_user.role if self.reports_to_user is not None else None
+
+    @property
+    def reports_to_team_lead_order(self) -> int | None:
+        reporter = self.reports_to_user
+        return reporter.employee.team_lead_order if reporter is not None and reporter.employee is not None else None

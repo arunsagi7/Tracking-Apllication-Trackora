@@ -170,7 +170,7 @@ export default function LoginPage() {
         </div>
 
         <p className="mt-5 flex items-center justify-center gap-1.5 text-xs text-ink-faint">
-          <ShieldCheck size={14} aria-hidden /> Your session is kept in memory only and ends when you close or reload this tab.
+          <ShieldCheck size={14} aria-hidden /> Your session stays signed in after refreshing this tab. Sign out to end it.
         </p>
       </div>
     </div>

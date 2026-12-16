@@ -1,6 +1,6 @@
 /** Shapes returned by the Trackora FastAPI auth endpoints (see backend app/schemas/auth.py). */
 
-export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'EMPLOYEE'
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'
 
 export interface OrganizationSummary {
   id: string

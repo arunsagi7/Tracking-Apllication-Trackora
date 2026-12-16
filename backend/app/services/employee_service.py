@@ -54,15 +54,41 @@ class EmployeeService:
         reporter = self.users.get_in_org(self.organization_id, reports_to_user_id)
         if reporter is None:
             raise BusinessRuleError("reports_to_user_id does not exist in this organization")
-        if reporter.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPER_ADMIN):
-            raise BusinessRuleError("Reporting manager must be an ADMIN or MANAGER")
-        if target_role == UserRole.MANAGER and reporter.role == UserRole.MANAGER:
-            raise BusinessRuleError("Team leads / managers must report to an ADMIN")
+        if reporter.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.TEAM_LEAD, UserRole.SUPER_ADMIN):
+            raise BusinessRuleError("Reporting lead must be an ADMIN, MANAGER or TEAM_LEAD")
+        if target_role in (UserRole.MANAGER, UserRole.TEAM_LEAD) and reporter.role in (UserRole.MANAGER, UserRole.TEAM_LEAD):
+            raise BusinessRuleError("Managers and team leads must report to an ADMIN")
+
+    def _ensure_team_lead_order(
+        self,
+        department_id: uuid.UUID | None,
+        role: UserRole,
+        team_lead_order: int | None,
+        exclude_employee_id: uuid.UUID | None = None,
+    ) -> None:
+        if role is not UserRole.TEAM_LEAD:
+            if team_lead_order is not None:
+                raise BusinessRuleError("Only team leads can have a team lead order")
+            return
+        if department_id is None:
+            raise BusinessRuleError("A department is required for a team lead")
+        if team_lead_order not in (1, 2, 3):
+            raise BusinessRuleError("Select TL-1, TL-2, or TL-3 for this department")
+        query = self.db.query(Employee.id).filter(
+            Employee.organization_id == self.organization_id,
+            Employee.department_id == department_id,
+            Employee.team_lead_order == team_lead_order,
+        )
+        if exclude_employee_id is not None:
+            query = query.filter(Employee.id != exclude_employee_id)
+        if query.first() is not None:
+            raise ConflictError(f"TL-{team_lead_order} is already assigned in this department")
 
     def _create_in_session(self, data: EmployeeCreate) -> Employee:
         self._ensure_department(data.department_id)
         self._ensure_code_free(data.employee_code)
         self._ensure_reports_to(data.reports_to_user_id, data.role)
+        self._ensure_team_lead_order(data.department_id, data.role, data.team_lead_order)
         if self.users.get_by_email(self.organization_id, data.email):
             raise ConflictError(f"A user with email '{data.email}' already exists in this organization")
 
@@ -70,7 +96,7 @@ class EmployeeService:
             organization_id=self.organization_id,
             email=data.email,
             password_hash=hash_password(data.password.get_secret_value()) if data.password else None,
-            role=data.role,  # schema allows only EMPLOYEE or MANAGER
+            role=data.role,
         )
         fields = data.model_dump(exclude={"email", "role", "password"})
         self.users.add(user)
@@ -117,6 +143,7 @@ class EmployeeService:
                         last_name=item.last_name,
                         department_id=dept_id,
                         reports_to_user_id=item.reports_to_user_id,
+                        team_lead_order=item.team_lead_order,
                         designation=item.designation,
                         phone=item.phone,
                         date_of_joining=item.date_of_joining,
@@ -179,8 +206,11 @@ class EmployeeService:
         department_id: uuid.UUID | None = None,
         employment_status: EmploymentStatus | None = None,
         search: str | None = None,
+        reports_to_user_id: uuid.UUID | None = None,
     ) -> tuple[Sequence[Employee], int]:
-        return self.employees.list(self.organization_id, offset, limit, department_id, employment_status, search)
+        return self.employees.list(
+            self.organization_id, offset, limit, department_id, employment_status, search, reports_to_user_id
+        )
 
     def update(self, employee_id: uuid.UUID, data: EmployeeUpdate) -> Employee:
         employee = self.get(employee_id)
@@ -203,6 +233,15 @@ class EmployeeService:
             )
             self._ensure_reports_to(effective_reporter, effective_role, employee.user_id)
 
+        effective_department = changes.get("department_id", employee.department_id)
+        effective_team_lead_order = changes.get("team_lead_order", employee.team_lead_order)
+        if new_role is not None and new_role is not UserRole.TEAM_LEAD:
+            effective_team_lead_order = None
+            changes["team_lead_order"] = None
+        self._ensure_team_lead_order(
+            effective_department, effective_role, effective_team_lead_order, employee.id
+        )
+
         if new_role is not None:
             employee.user.role = new_role
 
@@ -212,7 +251,7 @@ class EmployeeService:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise ConflictError("Employee code already exists in this organization") from exc
+            raise ConflictError("Employee code or TL order is already in use in this organization/department") from exc
         self.db.expire(employee)  # reload relationships (department / reporter may have changed)
         return self.get(employee_id)
 
@@ -223,7 +262,7 @@ class EmployeeService:
         try:
             self.employees.clear_reports_to(self.organization_id, user.id)
             self.employees.delete(employee)
-            if user.role in (UserRole.EMPLOYEE, UserRole.MANAGER):
+            if user.role in (UserRole.EMPLOYEE, UserRole.MANAGER, UserRole.TEAM_LEAD):
                 self.users.delete(user)
             self.db.commit()
         except IntegrityError:

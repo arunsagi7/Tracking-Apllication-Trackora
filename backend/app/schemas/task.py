@@ -8,12 +8,16 @@ from app.models.task import TaskPriority, TaskQuality, TaskStatus
 from app.models.task_timer import PauseType
 from app.models.task_activity import TaskActivityAction
 from app.models.task_correction import CorrectionStatus
+from app.models.task_collaboration import TaskProjectMode, TaskRequestAttachmentKind, TaskRequestStatus
+from app.models.enums import UserRole
 from app.schemas.common import InputModel, ORMModel
 
 
 class TaskCreate(InputModel):
     task_name: Annotated[str, Field(min_length=1, max_length=255)]
-    assigned_to_employee_id: uuid.UUID
+    assigned_to_employee_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    reporter_user_id: uuid.UUID | None = None
     project_name: Annotated[str, Field(max_length=255)] = ""
     task_details: Annotated[str, Field(max_length=5000)] = ""
     priority: TaskPriority = TaskPriority.MEDIUM
@@ -21,6 +25,41 @@ class TaskCreate(InputModel):
     due_date: date | None = None
     due_time: time | None = None
     allotted_time: Annotated[float, Field(ge=0, le=100000)] | None = None
+    status: TaskStatus | None = None
+
+
+class RecurringTaskCreate(TaskCreate):
+    assigned_to_employee_id: uuid.UUID | None = None
+    start_date: date
+    end_date: date | None = None
+    weekdays: list[Annotated[int, Field(ge=0, le=6)]] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5])
+
+
+class RecurringTaskResponse(ORMModel):
+    id: uuid.UUID
+    task_name: str
+    project_name: str
+    task_details: str
+    assigned_to_employee_id: uuid.UUID | None
+    department_id: uuid.UUID | None = None
+    reporter_user_id: uuid.UUID | None = None
+    created_by_user_id: uuid.UUID | None = None
+    priority: TaskPriority
+    allotted_time: float | None
+    start_date: date
+    end_date: date | None
+    weekdays: list[int]
+    excluded_dates: list[str]
+    is_active: bool
+    created_at: datetime
+
+
+class TaskReporterOption(InputModel):
+    user_id: uuid.UUID
+    name: str
+    role: UserRole
+    department_name: str | None = None
+    team_lead_order: int | None = None
 
 
 class TaskUpdate(InputModel):
@@ -28,6 +67,8 @@ class TaskUpdate(InputModel):
 
     task_name: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     assigned_to_employee_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    reporter_user_id: uuid.UUID | None = None
     project_name: Annotated[str, Field(max_length=255)] | None = None
     task_details: Annotated[str, Field(max_length=5000)] | None = None
     priority: TaskPriority | None = None
@@ -35,6 +76,7 @@ class TaskUpdate(InputModel):
     due_date: date | None = None
     due_time: time | None = None
     allotted_time: Annotated[float, Field(ge=0, le=100000)] | None = None
+    status: TaskStatus | None = None
 
 
 class TaskSubmit(InputModel):
@@ -56,20 +98,43 @@ class TaskCancel(InputModel):
     cancel_reason: Annotated[str, Field(max_length=2000)] = ""
 
 
+class DepartmentTaskDecision(InputModel):
+    decision: Literal["APPROVE", "REJECT"]
+    assigned_to_employee_id: uuid.UUID | None = None
+
+
+class TaskAttachmentResponse(ORMModel):
+    id: uuid.UUID
+    task_id: uuid.UUID
+    filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_by_user_id: uuid.UUID | None
+    uploaded_by_name: str | None
+    is_creation_attachment: bool
+    created_at: datetime
+
+
 class TaskResponse(ORMModel):
     id: uuid.UUID
     task_code: str
     sub_task_code: str | None
     department_id: uuid.UUID | None
+    department: str
     department_name: str | None
     project_name: str
     task_name: str
     task_details: str
-    assigned_to_employee_id: uuid.UUID
+    assigned_to_employee_id: uuid.UUID | None
+    assigned_to_admin_user_id: uuid.UUID | None
     assignee_name: str
     assignee_code: str
     assigned_by_user_id: uuid.UUID | None
     assigned_by_name: str | None
+    created_by_user_id: uuid.UUID | None = None
+    created_by_name: str | None = None
+    reporter_user_id: uuid.UUID | None
+    reporter_name: str | None
     priority: TaskPriority
     start_date: date | None
     assigned_date: date | None
@@ -88,8 +153,18 @@ class TaskResponse(ORMModel):
     admin_remarks: str
     reviewed_date: datetime | None
     reviewed_by_user_id: uuid.UUID | None
+    approved_by_name: str | None = None
     rework_count: int
     cancel_reason: str
+    department_request_status: str
+    department_request_decided_by_user_id: uuid.UUID | None
+    department_request_recipient_employee_id: uuid.UUID | None
+    department_request_decided_at: datetime | None
+    task_creation_attachments: list[dict]
+    attachments: list[TaskAttachmentResponse] = []
+    last_activity: datetime | None
+    recurring_source_id: uuid.UUID | None
+    generated_for_date: date | None
     created_at: datetime
     updated_at: datetime
 
@@ -141,23 +216,29 @@ class TaskAttachmentCreate(InputModel):
     is_creation_attachment: bool = False
 
 
-class TaskAttachmentResponse(ORMModel):
-    id: uuid.UUID
-    task_id: uuid.UUID
-    filename: str
-    content_type: str
-    size_bytes: int
-    uploaded_by_user_id: uuid.UUID | None
-    uploaded_by_name: str | None
-    is_creation_attachment: bool
-    created_at: datetime
-
-
 class TaskActivityResponse(ORMModel):
     id: uuid.UUID
     task_id: uuid.UUID
     actor_user_id: uuid.UUID | None
     actor_name: str | None
+    action: TaskActivityAction
+    from_status: TaskStatus | None
+    to_status: TaskStatus | None
+    note: str
+    created_at: datetime
+
+
+class TaskAuditHistoryResponse(ORMModel):
+    """Task-level activity row for an employee's own audit history."""
+
+    id: uuid.UUID
+    task_id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None
+    task_name: str
+    actor_user_id: uuid.UUID | None
+    actor_name: str | None
+    actor_role: UserRole | None
     action: TaskActivityAction
     from_status: TaskStatus | None
     to_status: TaskStatus | None
@@ -206,6 +287,106 @@ class TaskCommentResponse(ORMModel):
     created_at: datetime
 
 
+class TaskProjectCreate(InputModel):
+    project_name: Annotated[str, Field(min_length=1, max_length=255)]
+    department_id: uuid.UUID | None = None
+    mode: TaskProjectMode = TaskProjectMode.NORMAL
+
+
+class TaskProjectResponse(ORMModel):
+    id: uuid.UUID
+    project_name: str
+    department_id: uuid.UUID | None
+    department_name: str | None
+    mode: TaskProjectMode
+    created_by_user_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TaskRequestCreate(InputModel):
+    content: Annotated[str, Field(min_length=1, max_length=10000)]
+    recipient_department_id: uuid.UUID | None = None
+    recipient_user_id: uuid.UUID | None = None
+    recipient_employee_id: uuid.UUID | None = None
+
+
+class TaskRequestDecision(InputModel):
+    decision: Literal["ACCEPT", "REJECT"]
+    rejection_reason: Annotated[str, Field(max_length=2000)] = ""
+
+
+class TaskRequestResponseInput(InputModel):
+    content: Annotated[str, Field(max_length=10000)] = ""
+
+
+class TaskRequestRoundCreate(InputModel):
+    rework_content: Annotated[str, Field(min_length=1, max_length=10000)]
+
+
+class TaskRequestAttachmentCreate(InputModel):
+    filename: Annotated[str, Field(min_length=1, max_length=255)]
+    content_type: Annotated[str, Field(max_length=100)] = "application/octet-stream"
+    content_base64: Annotated[str, Field(min_length=1, max_length=14000000)]
+    kind: TaskRequestAttachmentKind = TaskRequestAttachmentKind.REQUEST
+    round_id: uuid.UUID | None = None
+
+
+class TaskRequestAttachmentResponse(ORMModel):
+    id: uuid.UUID
+    task_request_id: uuid.UUID
+    round_id: uuid.UUID | None
+    kind: TaskRequestAttachmentKind
+    filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_by_user_id: uuid.UUID | None
+    created_at: datetime
+
+
+class TaskRequestRoundResponse(ORMModel):
+    id: uuid.UUID
+    task_request_id: uuid.UUID
+    round_number: int
+    rework_content: str
+    response_content: str
+    responded_at: datetime | None
+    created_at: datetime
+
+
+class TaskRequestResponseModel(ORMModel):
+    id: uuid.UUID
+    task_id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None = None
+    task_name: str
+    created_by_user_id: uuid.UUID | None
+    created_by_name: str
+    created_by_department: str = ""
+    recipient_department_id: uuid.UUID | None
+    recipient_user_id: uuid.UUID | None
+    recipient_employee_id: uuid.UUID | None
+    recipient_name: str
+    recipient_department: str = ""
+    decision_status: TaskRequestStatus
+    rejection_reason: str
+    decided_by_user_id: uuid.UUID | None
+    decided_at: datetime | None
+    content: str
+    attachment: str
+    attachment_name: str
+    attachment_size: int | None
+    response_content: str
+    response_attachment: str
+    response_attachment_name: str
+    response_attachment_size: int | None
+    responded_at: datetime | None
+    attachments: list[TaskRequestAttachmentResponse] = Field(default_factory=list)
+    rounds: list[TaskRequestRoundResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
 class ReportStatusCount(InputModel):
     status: TaskStatus
     count: int
@@ -249,25 +430,65 @@ class AdminReportSummary(CapacityMetrics):
     avg_rating: float | None
 
 
+class AdminReportTask(InputModel):
+    id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None
+    task_name: str
+    assigned_to_name: str | None
+    assigned_by_name: str | None
+    priority: TaskPriority
+    status: TaskStatus
+    total_time_taken: float
+    allotted_time: float | None
+    assigned_date: date | None
+    quality_of_task: TaskQuality | None
+    rating: int | None
+
+
+class WeeklyAllocationEmployeeOption(InputModel):
+    id: uuid.UUID
+    name: str
+    department: str | None
+
+
 class AdminReport(InputModel):
     summary: AdminReportSummary
     by_status: list[ReportStatusCount]
     by_employee: list[ReportEmployeeStat]
     by_department: list[ReportDepartmentStat]
+    employees: list[WeeklyAllocationEmployeeOption] = Field(default_factory=list)
+    tasks: list[AdminReportTask] = Field(default_factory=list)
 
 
 class MyReportSummary(CapacityMetrics):
     total_tasks: int
     completed: int
     completion_rate: float
+    overdue: int
     total_hours: float
     avg_rating: float | None
+
+
+class MyReportTask(InputModel):
+    id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None
+    task_name: str
+    priority: TaskPriority
+    status: TaskStatus
+    total_time_taken: float
+    allotted_time: float | None
+    assigned_date: date | None
+    quality_of_task: TaskQuality | None
+    rating: int | None
 
 
 class MyReport(InputModel):
     summary: MyReportSummary
     by_status: list[ReportStatusCount]
     by_quality: list[ReportQualityCount]
+    tasks: list[MyReportTask] = Field(default_factory=list)
 
 
 class TimelinePoint(InputModel):
@@ -284,6 +505,71 @@ class AllocationPoint(InputModel):
     date: date
     assigned_hours: float
     capacity_hours: float
+
+
+class WeeklyAllocationTask(InputModel):
+    id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None
+    task_name: str
+    allotted_time: float
+    assignee_name: str
+    priority: TaskPriority
+    status: TaskStatus
+
+
+class WeeklyAllocationEmployeeDay(InputModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    department: str
+    date: date
+    day_name: str
+    full_day_name: str
+    is_working_day: bool
+    assigned_hours: float
+    target_hours: float
+    task_count: int
+    tasks: list[WeeklyAllocationTask]
+
+
+class WeeklyAllocationDay(InputModel):
+    date: date
+    day_name: str
+    full_day_name: str
+    is_working_day: bool
+    target_hours: float
+    team_target_hours: float
+    assigned_hours: float
+    average_assigned_hours: float
+    available_hours: float
+    overtime_hours: float
+    task_count: int
+    tasks: list[WeeklyAllocationTask]
+
+
+class WeeklyAllocationReport(InputModel):
+    actor_name: str
+    selected_employee_id: uuid.UUID | None
+    is_aggregate: bool
+    active_employee_count: int
+    employees: list[WeeklyAllocationEmployeeOption]
+    week_start: date
+    week_end: date
+    week_label: str
+    total_week_assigned_hours: float
+    average_week_assigned_hours: float
+    total_week_capacity_hours: float
+    week_capacity_percentage: float
+    total_working_days: int
+    days_meeting_target: int
+    month_name: str
+    month_assigned_hours: float
+    month_capacity_hours: float
+    month_capacity_percentage: float
+    month_remaining_hours: float
+    month_working_days: int
+    days: list[WeeklyAllocationDay]
+    employee_days: list[WeeklyAllocationEmployeeDay]
 
 
 # ---- Task Management · Projects/Boards overview (org-scoped department→project rollup) ----
@@ -365,3 +651,71 @@ class ProjectSummary(InputModel):
     by_status: list[ProjectStatusCount]
     by_priority: list[ProjectPriorityCount]
     by_quality: list[ProjectQualityCount]
+
+
+class WorkTimelineEvent(InputModel):
+    id: str
+    type: Literal["work", "break", "another_reason"]
+    task_id: uuid.UUID
+    task_code: str
+    sub_task_code: str | None = None
+    task_name: str
+    start_time: datetime
+    end_time: datetime
+    duration_seconds: int
+    duration_minutes: float
+    label: str
+    break_option: str = ""
+    break_duration_minutes: int | None = None
+    reason: str = ""
+    is_active: bool = False
+
+
+class WorkTimelineDayData(InputModel):
+    date: date
+    day_name: str
+    actor_id: uuid.UUID
+    actor_name: str
+    department: str
+    work_hours: float
+    work_minutes: int
+    break_hours: float
+    break_minutes: int
+    another_reason_hours: float
+    another_reason_minutes: int
+    untracked_hours: float
+    untracked_minutes: int
+    total_logged_hours: float
+    work_target_met: bool
+    break_exceeded: bool
+    break_allowance_remaining_minutes: int
+    events: list[WorkTimelineEvent] = Field(default_factory=list)
+
+
+class WorkTimelineStandardBreak(InputModel):
+    name: str
+    start: str
+    end: str
+    alt_start: str | None = None
+    alt_end: str | None = None
+    duration_minutes: int
+
+
+class WorkTimelineOfficeSchedule(InputModel):
+    start_time: str
+    end_time: str
+    total_office_hours: float
+    target_work_hours: float
+    break_allowance_hours: float
+    standard_breaks: list[WorkTimelineStandardBreak]
+
+
+class WorkTimelineReport(InputModel):
+    view_type: Literal["all_employees", "day", "week"]
+    date: date
+    office_schedule: WorkTimelineOfficeSchedule
+    employees_options: list[WeeklyAllocationEmployeeOption] = Field(default_factory=list)
+    employees: list[WorkTimelineDayData] = Field(default_factory=list)
+    days: list[WorkTimelineDayData] = Field(default_factory=list)
+    data: WorkTimelineDayData | None = None
+    current_day: WorkTimelineDayData | None = None

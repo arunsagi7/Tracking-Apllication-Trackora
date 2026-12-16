@@ -4,9 +4,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.api.deps import CurrentUserDep, ManagerDep, PaginationDep, TaskReportServiceDep, TaskServiceDep
+from app.api.deps import (
+    CurrentUserDep, TeamLeadDep, TaskCreatorDep, TaskManagerDep, PaginationDep,
+    TaskCollaborationServiceDep, TaskReportServiceDep, TaskServiceDep,
+)
 from app.models.task import TaskPriority, TaskStatus
+from app.models.task_activity import TaskActivityAction
 from app.models.task_correction import CorrectionStatus
+from app.models.task_collaboration import TaskProjectMode
 from app.schemas.common import Page
 from app.schemas.task import (
     AdminReport,
@@ -20,6 +25,7 @@ from app.schemas.task import (
     CorrectionDecision,
     CorrectionResponse,
     TaskActivityResponse,
+    TaskAuditHistoryResponse,
     TaskApprove,
     TaskCommentCreate,
     TaskCommentResponse,
@@ -27,12 +33,28 @@ from app.schemas.task import (
     TaskAttachmentResponse,
     TaskCancel,
     TaskCreate,
+    DepartmentTaskDecision,
     TaskPauseInput,
     TaskResponse,
+    TaskReporterOption,
     TaskRework,
     TaskSubmit,
     TaskUpdate,
     TimerSessionResponse,
+    WeeklyAllocationReport,
+    WorkTimelineReport,
+    RecurringTaskCreate,
+    RecurringTaskResponse,
+    TaskProjectCreate,
+    TaskProjectResponse,
+    TaskRequestAttachmentCreate,
+    TaskRequestAttachmentResponse,
+    TaskRequestCreate,
+    TaskRequestDecision,
+    TaskRequestResponseInput,
+    TaskRequestResponseModel,
+    TaskRequestRoundCreate,
+    TaskRequestRoundResponse,
 )
 
 router = APIRouter()
@@ -51,31 +73,150 @@ _BUCKETS: dict[str, list[TaskStatus]] = {
 Bucket = Literal["all", "backlog", "active", "review", "completed"]
 
 
+@router.get("/projects", response_model=list[TaskProjectResponse], summary="List task projects")
+def list_task_projects(
+    _: CurrentUserDep,
+    service: TaskCollaborationServiceDep,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    mode: Annotated[TaskProjectMode | None, Query()] = None,
+):
+    return service.list_projects(department_id=department_id, mode=mode)
+
+
+@router.get("/reporter-options", response_model=list[TaskReporterOption], summary="Admins and department team leads available as task reporters")
+def task_reporter_options(
+    _: TaskCreatorDep,
+    service: TaskServiceDep,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+):
+    return service.reporter_options(department_id)
+
+
+@router.post("/projects", response_model=TaskProjectResponse, status_code=status.HTTP_201_CREATED,
+             summary="Create a task project")
+def create_task_project(data: TaskProjectCreate, _: TaskManagerDep, service: TaskCollaborationServiceDep):
+    return service.create_project(data)
+
+
+@router.get("/requests/inbox", response_model=list[TaskRequestResponseModel], summary="List task requests sent or received")
+def task_request_inbox(
+    _: CurrentUserDep,
+    service: TaskCollaborationServiceDep,
+    direction: Annotated[Literal["sent", "received"], Query()] = "received",
+):
+    return service.list_inbox(sent=direction == "sent")
+
+
+@router.post("/requests/{request_id}/decision", response_model=TaskRequestResponseModel,
+             summary="Accept or reject a received task request")
+def decide_task_request(request_id: uuid.UUID, data: TaskRequestDecision, _: CurrentUserDep,
+                        service: TaskCollaborationServiceDep):
+    return service.decide_request(request_id, data)
+
+
+@router.post("/requests/{request_id}/respond", response_model=TaskRequestResponseModel,
+             summary="Submit a response to an accepted task request")
+def respond_task_request(request_id: uuid.UUID, data: TaskRequestResponseInput, _: CurrentUserDep,
+                         service: TaskCollaborationServiceDep):
+    return service.respond(request_id, data)
+
+
+@router.post("/requests/{request_id}/rounds", response_model=TaskRequestResponseModel,
+             summary="Request follow-up work on a task request")
+def add_task_request_round(request_id: uuid.UUID, data: TaskRequestRoundCreate, _: CurrentUserDep,
+                           service: TaskCollaborationServiceDep):
+    return service.add_round(request_id, data)
+
+
+@router.post("/requests/{request_id}/attachments", response_model=TaskRequestAttachmentResponse,
+             status_code=status.HTTP_201_CREATED, summary="Attach a file to a task request")
+def add_task_request_attachment(request_id: uuid.UUID, data: TaskRequestAttachmentCreate, _: CurrentUserDep,
+                                service: TaskCollaborationServiceDep):
+    return service.add_attachment(request_id, data)
+
+
+@router.get("/requests/{request_id}/attachments/{attachment_id}/download", summary="Download a task request file")
+def download_task_request_attachment(request_id: uuid.UUID, attachment_id: uuid.UUID, _: CurrentUserDep,
+                                     service: TaskCollaborationServiceDep):
+    attachment = service.get_attachment(request_id, attachment_id)
+    filename = attachment.filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
+    return Response(
+        content=attachment.data,
+        media_type=attachment.content_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.post("/", response_model=TaskResponse, status_code=status.HTTP_201_CREATED,
-             summary="Create and assign a task (ADMIN, MANAGER)")
-def create_task(data: TaskCreate, _: ManagerDep, service: TaskServiceDep):
+             summary="Create and assign a task (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def create_task(data: TaskCreate, _: TaskCreatorDep, service: TaskServiceDep):
     return service.create(data)
 
 
+@router.post("/recurring", response_model=RecurringTaskResponse, status_code=status.HTTP_201_CREATED)
+def create_recurring_task(data: RecurringTaskCreate, _: TaskCreatorDep, service: TaskServiceDep):
+    return service.create_recurring(data)
+
+
+@router.get("/recurring", response_model=list[RecurringTaskResponse])
+def list_recurring_tasks(_: TaskManagerDep, service: TaskServiceDep):
+    return service.list_recurring_definitions()
+
+
+@router.post("/recurring/{definition_id}/stop", status_code=status.HTTP_204_NO_CONTENT)
+def stop_recurring_task(definition_id: uuid.UUID, _: TaskManagerDep, service: TaskServiceDep):
+    service.stop_recurring(definition_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/", response_model=Page[TaskResponse],
-            summary="Tasks to manage (ADMIN: whole org; MANAGER: own department)")
-def list_tasks(_: ManagerDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None):
+            summary="Tasks to manage (ADMIN: whole org; MANAGER: own department; TEAM_LEAD: direct reports)")
+def list_tasks(_: TaskManagerDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None,
+               mode: Annotated[Literal["normal", "recurring"], Query()] = "normal",
+               unassigned: Annotated[bool, Query()] = False):
     statuses = [status_filter] if status_filter else None
-    items, total = service.list_for_review(pagination.offset, pagination.page_size, statuses)
+    items, total = service.list_for_review(pagination.offset, pagination.page_size, statuses, recurring=mode == "recurring", unassigned_only=unassigned)
     return Page.build(items, total, pagination.page, pagination.page_size)
 
 
-@router.get("/mine", response_model=Page[TaskResponse], summary="My assigned tasks")
-def my_tasks(_: CurrentUserDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None):
+@router.get("/team", response_model=Page[TaskResponse], summary="Team Lead tasks for direct reports")
+def list_team_tasks(_: TeamLeadDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None,
+                    mode: Annotated[Literal["normal", "recurring"], Query()] = "normal",
+                    unassigned: Annotated[bool, Query()] = False):
     statuses = [status_filter] if status_filter else None
-    items, total = service.list_mine(pagination.offset, pagination.page_size, statuses)
+    items, total = service.list_for_review(pagination.offset, pagination.page_size, statuses, recurring=mode == "recurring", unassigned_only=unassigned)
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/department-requests", response_model=Page[TaskResponse], summary="List incoming cross-department task requests")
+def department_task_requests(
+    _: TeamLeadDep,
+    service: TaskServiceDep,
+    pagination: PaginationDep,
+    request_status: Annotated[Literal["pending", "approved", "rejected"], Query(alias="status")] = "pending",
+    mode: Annotated[Literal["normal", "recurring"], Query()] = "normal",
+):
+    items, total = service.list_department_requests(request_status, pagination.offset, pagination.page_size, recurring=mode == "recurring")
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.post("/{task_id}/department-decision", response_model=TaskResponse, summary="Approve or reject an incoming department task")
+def decide_department_task(task_id: uuid.UUID, data: DepartmentTaskDecision, _: TeamLeadDep, service: TaskServiceDep):
+    return service.decide_department_request(task_id, data)
+
+
+@router.get("/mine", response_model=Page[TaskResponse], summary="My assigned tasks")
+def my_tasks(_: CurrentUserDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None,
+             mode: Annotated[Literal["normal", "recurring"], Query()] = "normal"):
+    statuses = [status_filter] if status_filter else None
+    items, total = service.list_mine(pagination.offset, pagination.page_size, statuses, recurring=mode == "recurring")
     return Page.build(items, total, pagination.page, pagination.page_size)
 
 
 @router.get("/reports", response_model=AdminReport,
-            summary="Task report (ADMIN: whole org; MANAGER: own department)")
+            summary="Task report (ADMIN: whole org; MANAGER: own department; TEAM_LEAD: direct reports)")
 def task_report(
-    _: ManagerDep,
+    _: TaskManagerDep,
     service: TaskReportServiceDep,
     employee_id: Annotated[uuid.UUID | None, Query()] = None,
     status_filter: Annotated[TaskStatus | None, Query(alias="status")] = None,
@@ -115,29 +256,60 @@ def assigned_hours(
     return service.assigned_hours(employee_id=employee_id, days=days)
 
 
+@router.get("/reports/weekly-allocation", response_model=WeeklyAllocationReport,
+            summary="Week and month assigned task hours vs organization capacity")
+def weekly_allocation(
+    _: CurrentUserDep,
+    service: TaskReportServiceDep,
+    week_date: Annotated[date, Query(description="Any date within the requested week")],
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+):
+    return service.weekly_allocation(week_date=week_date, employee_id=employee_id)
+
+
+@router.get("/reports/work-timeline", response_model=WorkTimelineReport,
+            summary="Daily/weekly work, break, and pause timeline from task timer sessions and pause logs")
+def work_timeline_detail(
+    _: CurrentUserDep,
+    service: TaskReportServiceDep,
+    target_date: Annotated[date | None, Query(alias="date")] = None,
+    mode: Annotated[Literal["day", "week"], Query()] = "day",
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+    tz_offset: Annotated[int | None, Query(ge=-840, le=840)] = None,
+):
+    return service.detailed_work_timeline(
+        target_date=target_date, mode=mode, employee_id=employee_id, tz_offset=tz_offset
+    )
+
+
 @router.get("/overview", response_model=TaskOverview,
-            summary="Projects/Boards overview — department→project task rollup (ADMIN: org; MANAGER: own dept)")
-def task_overview(_: ManagerDep, service: TaskReportServiceDep):
+            summary="Projects/Boards overview (ADMIN: org; MANAGER: own dept; TEAM_LEAD: direct reports)")
+def task_overview(_: TaskManagerDep, service: TaskReportServiceDep):
     return service.task_overview()
 
 
 @router.get("/project-tasks", response_model=Page[TaskResponse],
             summary="Tasks in one department+project (board view). Omit department_id for the No-department bucket.")
 def project_tasks(
-    _: ManagerDep,
+    _: TaskManagerDep,
     service: TaskServiceDep,
     pagination: PaginationDep,
     department_id: Annotated[uuid.UUID | None, Query()] = None,
     project_name: Annotated[str, Query(max_length=255)] = "",
     bucket: Annotated[Bucket, Query(description="Board bucket: all | backlog | active | review | completed")] = "all",
     status_filter: StatusFilter = None,
+    mode: Annotated[Literal["normal", "recurring"] | None, Query()] = None,
+    all_projects: Annotated[bool, Query()] = False,
+    unassigned_only: Annotated[bool, Query()] = False,
 ):
     if bucket != "all":
         statuses: list[TaskStatus] | None = _BUCKETS[bucket]
     else:
         statuses = [status_filter] if status_filter else None
     items, total = service.list_project(
-        department_id, project_name, statuses, pagination.offset, pagination.page_size
+        department_id, project_name, statuses, pagination.offset, pagination.page_size,
+        recurring=None if mode is None else mode == "recurring", all_projects=all_projects,
+        unassigned_only=unassigned_only,
     )
     return Page.build(items, total, pagination.page, pagination.page_size)
 
@@ -145,25 +317,39 @@ def project_tasks(
 @router.get("/project-summary", response_model=ProjectSummary,
             summary="Accurate per-project aggregates (status/priority/quality/totals) for the board Summary tab")
 def project_summary(
-    _: ManagerDep,
+    _: TaskManagerDep,
     service: TaskReportServiceDep,
     department_id: Annotated[uuid.UUID | None, Query()] = None,
     project_name: Annotated[str, Query(max_length=255)] = "",
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+    reporter_user_id: Annotated[uuid.UUID | None, Query()] = None,
+    priority: Annotated[TaskPriority | None, Query()] = None,
+    task_status: Annotated[TaskStatus | None, Query(alias="status")] = None,
+    all_projects: Annotated[bool, Query()] = False,
+    mode: Annotated[Literal["normal", "recurring"] | None, Query()] = None,
 ):
-    return service.project_summary(department_id, project_name)
+    return service.project_summary(
+        department_id, project_name, employee_id, all_projects=all_projects,
+        reporter_user_id=reporter_user_id, priority=priority, status=task_status,
+        recurring=None if mode is None else mode == "recurring",
+    )
 
 
 @router.get("/department-tasks", response_model=Page[TaskResponse],
             summary="All of a department's tasks across projects (Trello projects-as-columns view)")
 def department_tasks(
-    _: ManagerDep,
+    _: TaskManagerDep,
     service: TaskServiceDep,
     pagination: PaginationDep,
     department_id: Annotated[uuid.UUID | None, Query()] = None,
     bucket: Annotated[Bucket, Query(description="Board bucket: all | backlog | active | review | completed")] = "all",
+    mode: Annotated[Literal["normal", "recurring"] | None, Query()] = None,
 ):
     statuses = _BUCKETS[bucket] if bucket != "all" else None
-    items, total = service.list_department(department_id, statuses, pagination.offset, pagination.page_size)
+    items, total = service.list_department(
+        department_id, statuses, pagination.offset, pagination.page_size,
+        recurring=None if mode is None else mode == "recurring",
+    )
     return Page.build(items, total, pagination.page, pagination.page_size)
 
 
@@ -174,7 +360,7 @@ def request_correction(data: CorrectionCreate, _: CurrentUserDep, service: TaskS
 
 
 @router.get("/corrections", response_model=list[CorrectionResponse],
-            summary="Correction requests (ADMIN: all; MANAGER: own dept; EMPLOYEE: own)")
+            summary="Correction requests (ADMIN: all; MANAGER: own dept; TEAM_LEAD: direct reports; EMPLOYEE: own)")
 def list_corrections(
     _: CurrentUserDep,
     service: TaskServiceDep,
@@ -184,8 +370,8 @@ def list_corrections(
 
 
 @router.post("/corrections/{correction_id}/decision", response_model=CorrectionResponse,
-             summary="Approve or reject a correction request (ADMIN, MANAGER)")
-def decide_correction(correction_id: uuid.UUID, data: CorrectionDecision, _: ManagerDep, service: TaskServiceDep):
+             summary="Approve or reject a correction request (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def decide_correction(correction_id: uuid.UUID, data: CorrectionDecision, _: TaskManagerDep, service: TaskServiceDep):
     return service.decide_correction(correction_id, data)
 
 
@@ -194,13 +380,57 @@ def active_session(_: CurrentUserDep, service: TaskServiceDep):
     return service.active_session()
 
 
+@router.get("/audit-history", response_model=Page[TaskAuditHistoryResponse], summary="My task audit history")
+def task_audit_history(
+    _: CurrentUserDep,
+    service: TaskServiceDep,
+    pagination: PaginationDep,
+    action: Annotated[TaskActivityAction | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+):
+    items, total = service.list_audit_history(
+        pagination.offset,
+        pagination.page_size,
+        action=action,
+        search=search,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
+@router.get("/audit-history/admin", response_model=Page[TaskAuditHistoryResponse], summary="Task audit history within the manager's task scope")
+def task_admin_audit_history(
+    _: TaskManagerDep,
+    service: TaskServiceDep,
+    pagination: PaginationDep,
+    action: Annotated[TaskActivityAction | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+    actor_user_id: Annotated[uuid.UUID | None, Query()] = None,
+):
+    items, total = service.list_audit_history_admin(
+        pagination.offset,
+        pagination.page_size,
+        action=action,
+        search=search,
+        date_from=date_from,
+        date_to=date_to,
+        actor_user_id=actor_user_id,
+    )
+    return Page.build(items, total, pagination.page, pagination.page_size)
+
+
 @router.get("/{task_id}", response_model=TaskResponse, summary="One task (assignee or a manager/admin)")
 def get_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
     return service.get_one(task_id)
 
 
-@router.patch("/{task_id}", response_model=TaskResponse, summary="Edit or reassign a task (ADMIN, MANAGER)")
-def update_task(task_id: uuid.UUID, data: TaskUpdate, _: ManagerDep, service: TaskServiceDep):
+@router.patch("/{task_id}", response_model=TaskResponse, summary="Edit or reassign a task (assignee may update status)")
+def update_task(task_id: uuid.UUID, data: TaskUpdate, _: CurrentUserDep, service: TaskServiceDep):
     return service.update(task_id, data)
 
 
@@ -245,34 +475,47 @@ def list_comments(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep
     return service.list_comments(task_id)
 
 
-@router.post("/{task_id}/review/approve", response_model=TaskResponse, summary="Approve a submitted task (ADMIN, MANAGER)")
-def approve_task(task_id: uuid.UUID, data: TaskApprove, _: ManagerDep, service: TaskServiceDep):
+@router.post("/{task_id}/requests", response_model=TaskRequestResponseModel, status_code=status.HTTP_201_CREATED,
+             summary="Create a request associated with a task")
+def create_task_request(task_id: uuid.UUID, data: TaskRequestCreate, _: CurrentUserDep,
+                        service: TaskCollaborationServiceDep):
+    return service.create_request(task_id, data)
+
+
+@router.get("/{task_id}/requests", response_model=list[TaskRequestResponseModel],
+            summary="List requests associated with a task")
+def list_task_requests(task_id: uuid.UUID, _: CurrentUserDep, service: TaskCollaborationServiceDep):
+    return service.list_task_requests(task_id)
+
+
+@router.post("/{task_id}/review/approve", response_model=TaskResponse, summary="Approve a submitted task (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def approve_task(task_id: uuid.UUID, data: TaskApprove, _: TaskManagerDep, service: TaskServiceDep):
     return service.approve(task_id, data)
 
 
-@router.post("/{task_id}/review/rework", response_model=TaskResponse, summary="Send a task back for rework (ADMIN, MANAGER)")
-def rework_task(task_id: uuid.UUID, data: TaskRework, _: ManagerDep, service: TaskServiceDep):
+@router.post("/{task_id}/review/rework", response_model=TaskResponse, summary="Send a task back for rework (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def rework_task(task_id: uuid.UUID, data: TaskRework, _: TaskManagerDep, service: TaskServiceDep):
     return service.request_rework(task_id, data)
 
 
-@router.post("/{task_id}/hold", response_model=TaskResponse, summary="Put a task on hold (ADMIN, MANAGER)")
-def hold_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep):
+@router.post("/{task_id}/hold", response_model=TaskResponse, summary="Put a task on hold (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def hold_task(task_id: uuid.UUID, _: TaskManagerDep, service: TaskServiceDep):
     return service.hold(task_id)
 
 
-@router.post("/{task_id}/release-hold", response_model=TaskResponse, summary="Release a held task (ADMIN, MANAGER)")
-def release_hold_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep):
+@router.post("/{task_id}/release-hold", response_model=TaskResponse, summary="Release a held task (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def release_hold_task(task_id: uuid.UUID, _: TaskManagerDep, service: TaskServiceDep):
     return service.release_hold(task_id)
 
 
-@router.post("/{task_id}/cancel", response_model=TaskResponse, summary="Cancel a task (ADMIN, MANAGER)")
-def cancel_task(task_id: uuid.UUID, data: TaskCancel, _: ManagerDep, service: TaskServiceDep):
+@router.post("/{task_id}/cancel", response_model=TaskResponse, summary="Cancel a task (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def cancel_task(task_id: uuid.UUID, data: TaskCancel, _: TaskManagerDep, service: TaskServiceDep):
     return service.cancel(task_id, data)
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT,
-               summary="Delete a task that has no logged time (ADMIN, MANAGER)")
-def delete_task(task_id: uuid.UUID, _: ManagerDep, service: TaskServiceDep):
+               summary="Delete a task that has no logged time (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
+def delete_task(task_id: uuid.UUID, _: TaskManagerDep, service: TaskServiceDep):
     service.delete(task_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

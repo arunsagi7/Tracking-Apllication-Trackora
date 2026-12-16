@@ -8,6 +8,7 @@ import { employeeService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
 import { parseTaskRows } from '@/utils/taskBulkUpload'
 import { addDays, parseCsv, todayIso } from '@/utils/taskWorkspace'
+import { useAuthStore } from '@/stores/authStore'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task } from '@/types/task'
 
@@ -18,6 +19,8 @@ vi.mock('@/services/taskService', () => ({
     activeSession: vi.fn(),
     reportMine: vi.fn(),
     reportAdmin: vi.fn(),
+    reporterOptions: vi.fn(),
+    listProjects: vi.fn(),
     create: vi.fn(),
     remove: vi.fn(),
     start: vi.fn(),
@@ -26,7 +29,7 @@ vi.mock('@/services/taskService', () => ({
     get: vi.fn(),
   },
 }))
-vi.mock('@/services/employeeService', () => ({ employeeService: { list: vi.fn() } }))
+vi.mock('@/services/employeeService', () => ({ employeeService: { list: vi.fn(), get: vi.fn() } }))
 
 const mockTask = vi.mocked(taskService)
 const mockEmp = vi.mocked(employeeService)
@@ -63,10 +66,13 @@ const EMPLOYEES = [employee('e1', 'Asha', 'E1', 'asha@x.test'), employee('e2', '
 
 beforeEach(() => {
   vi.resetAllMocks()
+  useAuthStore.setState({ user: null })
   mockTask.listForReview.mockResolvedValue(page(TASKS))
   mockTask.listMine.mockResolvedValue(page(TASKS))
   mockTask.activeSession.mockResolvedValue({ active: false, task_id: null, task_code: null, task_name: null, session: null })
-  mockTask.reportMine.mockResolvedValue({ summary: { total_tasks: 5, completed: 1, completion_rate: 20, total_hours: 4, avg_rating: 4 }, by_status: [], by_quality: [] })
+  mockTask.reportMine.mockResolvedValue({ summary: { total_tasks: 5, completed: 1, completion_rate: 20, overdue: 1, total_hours: 4, avg_rating: 4 }, by_status: [], by_quality: [], tasks: [] })
+  mockTask.reporterOptions.mockResolvedValue([])
+  mockTask.listProjects.mockResolvedValue([])
   mockTask.get.mockReturnValue(new Promise(() => {}))
   mockEmp.list.mockResolvedValue({ items: EMPLOYEES, total: 2, page: 1, page_size: 100, pages: 1 } as never)
 })
@@ -74,14 +80,15 @@ beforeEach(() => {
 const renderAt = (ui: React.ReactNode, path = '/') => render(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>)
 
 describe('Admin task workspace', () => {
-  it('shows every Superbae view as a tab and hides closed tasks from the List', async () => {
+  it('shows the task workspace views, keeps Calendar, removes Timeline, and hides closed tasks from the List', async () => {
     renderAt(<TasksPage />)
     expect(await screen.findByText('Build hero')).toBeInTheDocument()
-    for (const name of ['List', 'Board', 'Trello', 'Timeline', 'Calendar', 'Upcoming', 'Review', 'Completed', 'Summary']) {
+    for (const name of ['List', 'Board', 'Trello', 'Calendar', 'Review', 'Completed', 'Summary']) {
       expect(screen.getByRole('tab', { name: new RegExp(name) })).toBeInTheDocument()
     }
+    expect(screen.queryByRole('tab', { name: /Timeline/ })).not.toBeInTheDocument()
     expect(screen.queryByText('Write docs')).not.toBeInTheDocument()
-    expect(screen.getByText('2 days overdue')).toBeInTheDocument()
+    expect(screen.getByText('2 overdue')).toBeInTheDocument()
   })
 
   it('filters by search, assignee and priority', async () => {
@@ -100,7 +107,7 @@ describe('Admin task workspace', () => {
     expect(screen.queryByText('Plan sprint')).not.toBeInTheDocument()
   })
 
-  it('Review, Completed and Upcoming tabs show the right tasks', async () => {
+  it('Review and Completed tabs show the right tasks', async () => {
     const user = userEvent.setup()
     renderAt(<TasksPage />)
     await screen.findByText('Build hero')
@@ -111,9 +118,6 @@ describe('Admin task workspace', () => {
     await user.click(screen.getByRole('tab', { name: /Completed/ }))
     expect(screen.getByText('Write docs')).toBeInTheDocument()
     expect(screen.getByText('4/5')).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: /Upcoming/ }))
-    expect(screen.getByText('Plan sprint')).toBeInTheDocument()
-    expect(screen.queryByText('Build hero')).not.toBeInTheDocument()
   })
 
   it('Board groups by status and Trello groups by project', async () => {
@@ -121,8 +125,8 @@ describe('Admin task workspace', () => {
     renderAt(<TasksPage />)
     await screen.findByText('Build hero')
     await user.click(screen.getByRole('tab', { name: /Board/ }))
-    expect(within(screen.getByRole('region', { name: 'Submitted' })).getByText('Fix login bug')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Done' })).getByText('Write docs')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'SUBMITTED' })).getByText('Fix login bug')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'DONE' })).getByText('Write docs')).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /Trello/ }))
     expect(within(screen.getByRole('region', { name: 'HRMS' })).getByText('Fix login bug')).toBeInTheDocument()
     expect(within(screen.getByRole('region', { name: 'Website' })).getAllByRole('button', { name: /Add a card/ })).toHaveLength(1)
@@ -133,6 +137,7 @@ describe('Admin task workspace', () => {
     mockTask.create.mockResolvedValue(task({ id: 'new' }))
     renderAt(<TasksPage />)
     await screen.findByText('Build hero')
+    await user.click(screen.getByRole('button', { name: /Quick Inline/ }))
     await waitFor(() => expect(screen.getByLabelText('New task assignee')).toHaveTextContent('Ravi'))
     await user.type(screen.getByLabelText('New task name'), 'Ship release')
     await user.selectOptions(screen.getByLabelText('New task assignee'), 'e2')
@@ -154,7 +159,7 @@ describe('Admin task workspace', () => {
 
   it('opens the tab from the URL', async () => {
     renderAt(<TasksPage />, '/?tab=summary')
-    expect(await screen.findByText('Hours logged')).toBeInTheDocument()
+    expect(await screen.findByText('Total Work Items')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Summary/ })).toHaveAttribute('aria-selected', 'true')
   })
 })
@@ -162,8 +167,11 @@ describe('Admin task workspace', () => {
 describe('Employee task workspace', () => {
   it('shows the same views with Submitted instead of Review, and row timer actions', async () => {
     const user = userEvent.setup()
+    useAuthStore.setState({ user: { id: 'u1', organization_id: 'o1', email: 'asha@x.test', role: 'EMPLOYEE', is_active: true, created_at: '', updated_at: '', organization: { id: 'o1', name: 'Org', slug: 'org' }, employee_id: 'e1', department_id: null } as never })
+    mockEmp.get.mockResolvedValue(EMPLOYEES[0])
     mockTask.start.mockResolvedValue(task({ status: 'IN_PROGRESS' }))
-    renderAt(<MyTasksPage />)
+    mockTask.listMine.mockResolvedValue(page(TASKS.filter((t) => t.status !== 'IN_PROGRESS'))) // a running task blocks Start
+    renderAt(<MyTasksPage />, '/?tab=list')
     expect(await screen.findByText('Build hero')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Submitted/ })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Review/ })).not.toBeInTheDocument()

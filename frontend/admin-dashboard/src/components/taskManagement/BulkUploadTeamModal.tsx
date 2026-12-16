@@ -32,7 +32,7 @@ interface BulkRow {
   email: string
   department_name: string
   designation: string
-  role: 'EMPLOYEE' | 'MANAGER'
+  role: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
   reports_to_user_id: string
   password: string
   is_active: boolean
@@ -160,7 +160,7 @@ export function BulkUploadTeamModal({
     [existingMembers],
   )
   const teamLeads = useMemo(
-    () => existingMembers.filter((m) => m.user.role === 'MANAGER'),
+    () => existingMembers.filter((m) => m.user.role === 'TEAM_LEAD' || m.user.role === 'MANAGER'),
     [existingMembers],
   )
   const reporterNameLookup = useMemo(() => {
@@ -220,9 +220,9 @@ export function BulkUploadTeamModal({
       ) {
         isValid = false
         errorMsg = 'Password needs 8+ chars with a letter & digit'
-      } else if (row.role === 'MANAGER' && row.reports_to_user_id && tlIds.has(row.reports_to_user_id)) {
+      } else if (row.role !== 'EMPLOYEE' && row.reports_to_user_id && tlIds.has(row.reports_to_user_id)) {
         isValid = false
-        errorMsg = 'Team Leads must report to an Admin'
+        errorMsg = 'Managers and Team Leads must report to an Admin'
       }
 
       if (code) seenCodes.add(code.toLowerCase())
@@ -314,10 +314,12 @@ export function BulkUploadTeamModal({
       }
 
       const cleanRole = roleRaw.trim().toUpperCase()
-      const role: 'EMPLOYEE' | 'MANAGER' =
-        cleanRole === 'MANAGER' || cleanRole === 'TL' || cleanRole === 'TEAM LEAD'
-          ? 'MANAGER'
-          : 'EMPLOYEE'
+      const role: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER' =
+        cleanRole === 'TL' || cleanRole === 'TEAM_LEAD' || cleanRole.includes('TEAM LEAD')
+          ? 'TEAM_LEAD'
+          : cleanRole === 'MANAGER'
+            ? 'MANAGER'
+            : 'EMPLOYEE'
       const reporterId =
         reporterNameLookup.get(reporterRaw.trim().toLowerCase()) ?? defaultAdminId
       const isActive = !['false', '0', 'no', 'inactive'].includes((activeRaw || 'true').toLowerCase())
@@ -754,11 +756,11 @@ export function BulkUploadTeamModal({
                         <select
                           value={row.role}
                           onChange={(e) => {
-                            const nextRole = e.target.value as 'EMPLOYEE' | 'MANAGER'
+                            const nextRole = e.target.value as 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
                             updateRow(row.key, {
                               role: nextRole,
                               reports_to_user_id:
-                                nextRole === 'MANAGER' &&
+                                nextRole !== 'EMPLOYEE' &&
                                 teamLeads.some((t) => t.user_id === row.reports_to_user_id)
                                   ? defaultAdminId
                                   : row.reports_to_user_id,
@@ -767,7 +769,8 @@ export function BulkUploadTeamModal({
                           className={inputCls}
                         >
                           <option value="EMPLOYEE">Employee</option>
-                          <option value="MANAGER">TL / Manager</option>
+                          <option value="TEAM_LEAD">Team Lead (TL)</option>
+                          <option value="MANAGER">Manager</option>
                         </select>
                       </td>
                       <td className="p-1.5">
@@ -782,10 +785,10 @@ export function BulkUploadTeamModal({
                               Admin: {a.full_name || a.email}
                             </option>
                           ))}
-                          {row.role !== 'MANAGER' &&
+                          {row.role === 'EMPLOYEE' &&
                             teamLeads.map((tl) => (
                               <option key={tl.user_id} value={tl.user_id}>
-                                TL: {fullName(tl)}
+                                {tl.user.role === 'TEAM_LEAD' ? 'TL' : 'Manager'}: {fullName(tl)}
                               </option>
                             ))}
                         </select>
@@ -882,7 +885,7 @@ export function BulkUploadTeamModal({
                         {row.department_name || 'None'}
                       </td>
                       <td className="px-2.5 py-2.5 text-[#8B5CF6]">
-                        {row.role === 'MANAGER' ? 'TL / Manager' : 'Employee'}
+                        {row.role === 'TEAM_LEAD' ? 'Team Lead (TL)' : row.role === 'MANAGER' ? 'Manager' : 'Employee'}
                       </td>
                       <td className="px-2.5 py-2.5">
                         {row.serverOutcome?.status === 'created' ? (

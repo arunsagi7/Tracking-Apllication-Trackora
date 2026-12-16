@@ -175,7 +175,7 @@ Secrets are held as `SecretStr`, and database URLs are masked in logs. Error res
 | Table | Purpose | Key constraints |
 |-------|---------|-----------------|
 | `organizations` | Tenants | `slug` unique |
-| `users` | Login identities (no passwords yet) | unique `(organization_id, email)`; role enum `SUPER_ADMIN/ADMIN/MANAGER/EMPLOYEE` |
+| `users` | Login identities (no passwords yet) | unique `(organization_id, email)`; role enum `SUPER_ADMIN/ADMIN/MANAGER/TEAM_LEAD/EMPLOYEE` |
 | `departments` | Org departments | unique `(organization_id, name)` |
 | `employees` | Employee profiles | unique `(organization_id, employee_code)`, unique `user_id`; status enum `ACTIVE/INACTIVE/ON_LEAVE` |
 
@@ -287,7 +287,8 @@ The organization of every request is **`current_user.organization_id`**, taken f
 
 * A SUPER_ADMIN is a user of the `platform` organization: it gets the ADMIN powers inside that organization plus the platform-wide organization list. It cannot act inside customer organizations by sending their ids.
 * A MANAGER's department is the department on their own employee profile. A manager with no department sees nothing.
-* Roles can only be granted by an ADMIN creating a user, and only `EMPLOYEE` or `MANAGER`. `ADMIN`/`SUPER_ADMIN` are refused, and no endpoint changes a role afterwards.
+* A TEAM_LEAD is an employee with a login and a reporting chain. In task workflows, a team lead can create, assign, edit and review tasks in their own department; a task created for another department waits for that department's team lead to approve it. They do not inherit MANAGER access to attendance, leave, or organization-wide features.
+* Roles can only be granted by an ADMIN creating or updating an employee, and only `EMPLOYEE`, `TEAM_LEAD` or `MANAGER`. `ADMIN`/`SUPER_ADMIN` are refused.
 * Out-of-scope records return `404` (not `403`) so ids cannot be probed.
 
 ## API (all under `/api/v1`)
@@ -309,8 +310,8 @@ The organization of every request is **`current_user.organization_id`**, taken f
 | POST | `/departments/` | ADMIN | 201 |
 | GET | `/departments/`, `/departments/{id}` | ADMIN, MANAGER | Managers: own department. List supports `search` (name or description). Every department includes `employee_count` |
 | PUT, DELETE | `/departments/{id}` | ADMIN | DELETE is **refused with 409 while employees are assigned**. Add `?unassign_employees=true` to confirm explicitly: the department is deleted, employees are kept and become unassigned (never deleted). Department names are unique per organization, case-insensitively |
-| POST | `/employees/` | ADMIN | Creates the employee **and** its user. Optional `role` (`EMPLOYEE`/`MANAGER`) and `password` (so they can log in) |
-| GET | `/employees/` | ADMIN, MANAGER | `page`, `page_size`, `department_id`, `employment_status`, `search` (contains-match on name or employee code) |
+| POST | `/employees/` | ADMIN | Creates the employee **and** its user. Optional `role` (`EMPLOYEE`/`TEAM_LEAD`/`MANAGER`) and `password` (so they can log in) |
+| GET | `/employees/` | ADMIN, MANAGER, TEAM_LEAD | `page`, `page_size`, `department_id`, `employment_status`, `search`; team leads see the whole organization, for cross-department tasks |
 | GET | `/employees/me` | any user with a profile | |
 | GET | `/employees/{id}` | per matrix | |
 | PUT | `/employees/{id}` | ADMIN, MANAGER (limited) | Only sent fields change |

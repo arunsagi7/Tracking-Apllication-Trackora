@@ -1,10 +1,10 @@
-import { type ReactNode, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { type FormEvent, type ReactNode, useMemo, useState } from 'react'
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, MoreVertical, Plus, Zap } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { cn } from '@/utils/cn'
 import {
-  formatHours, taskCodeLabel, TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_ORDER,
+  taskCodeLabel, TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_ORDER,
 } from '@/utils/task'
 import {
   addDays, daysBetween, daysLeft, isOverdue, isoDate, parseIsoDate, projectLabel, REVIEW_STATUSES,
@@ -53,9 +53,9 @@ function TaskCard({ task, onOpen, showAssignee }: { task: Task; onOpen: (id: str
     <button
       type="button"
       onClick={() => onOpen(task.id)}
-      className="w-full rounded-xl border border-line bg-white p-3 text-left shadow-card transition hover:border-brand-200 hover:shadow-pop"
+      className="task-form-typography w-full rounded-lg border border-[#dbe1e8] bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
     >
-      <p className="text-sm font-medium text-ink">{task.task_name}</p>
+      <p className="text-[13px] font-medium leading-[18px] text-[#172b4d]">{task.task_name}</p>
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="font-mono text-[11px] text-brand-700">{taskCodeLabel(task)}</span>
@@ -72,30 +72,29 @@ function TaskCard({ task, onOpen, showAssignee }: { task: Task; onOpen: (id: str
 
 // ---- Board (Kanban by status) --------------------------------------------------------------------
 
-const BOARD_COLUMNS: { title: string; statuses: TaskStatus[]; border: string }[] = [
-  { title: 'To Do', statuses: ['NOT_STARTED'], border: 'border-t-slate-300' },
-  { title: 'In Progress', statuses: ['IN_PROGRESS'], border: 'border-t-sky-500' },
-  { title: 'Paused', statuses: ['PAUSED'], border: 'border-t-amber-500' },
-  { title: 'Submitted', statuses: ['SUBMITTED', 'RESUBMITTED'], border: 'border-t-violet-500' },
-  { title: 'Rework', statuses: ['REWORK_NEEDED'], border: 'border-t-rose-500' },
-  { title: 'Done', statuses: ['COMPLETED'], border: 'border-t-emerald-500' },
-  { title: 'On Hold', statuses: ['ON_HOLD'], border: 'border-t-slate-400' },
+const BOARD_COLUMNS: { title: string; statuses: TaskStatus[]; color: string }[] = [
+  { title: 'TO DO', statuses: ['NOT_STARTED'], color: '#cbd5e1' },
+  { title: 'IN PROGRESS', statuses: ['IN_PROGRESS'], color: '#0284c7' },
+  { title: 'PAUSED', statuses: ['PAUSED', 'ON_HOLD'], color: '#f59e0b' },
+  { title: 'SUBMITTED', statuses: ['SUBMITTED', 'RESUBMITTED'], color: '#8b5cf6' },
+  { title: 'REWORK', statuses: ['REWORK_NEEDED'], color: '#ef4444' },
+  { title: 'DONE', statuses: ['COMPLETED'], color: '#10b981' },
 ]
 
 export function BoardView({ tasks, onOpen, showAssignee }: { tasks: Task[]; onOpen: (id: string) => void; showAssignee: boolean }) {
   return (
-    <div className="flex gap-3 overflow-x-auto pb-3" aria-label="Board">
+    <div className="task-form-typography flex gap-4 overflow-x-auto pb-4" aria-label="Board">
       {BOARD_COLUMNS.map((col) => {
         const list = tasks.filter((t) => col.statuses.includes(t.status))
         return (
-          <section key={col.title} aria-label={col.title} className={cn('flex w-64 shrink-0 flex-col rounded-xl border border-t-4 border-line bg-slate-50 p-3', col.border)}>
+          <section key={col.title} aria-label={col.title} className="flex min-h-[470px] w-[288px] shrink-0 flex-col rounded-xl border-t-[3px] bg-[#f3f4f6] p-3" style={{ borderTopColor: col.color }}>
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{col.title}</h3>
-              <span className="rounded-full bg-white px-2 text-xs font-semibold text-ink-muted">{list.length}</span>
+              <h3 className="text-[13px] font-bold text-[#64748b]">{col.title}</h3>
+              <span className="rounded-full bg-[#e2e8f0] px-2.5 py-0.5 text-xs font-bold text-[#475569]">{list.length}</span>
             </div>
             <div className="space-y-2">
               {list.map((t) => <TaskCard key={t.id} task={t} onOpen={onOpen} showAssignee={showAssignee} />)}
-              {list.length === 0 && <p className="py-4 text-center text-xs text-ink-faint">No tasks</p>}
+              {list.length === 0 && <p className="py-4 text-center text-xs text-[#94a3b8]">No tasks</p>}
             </div>
           </section>
         )
@@ -107,71 +106,133 @@ export function BoardView({ tasks, onOpen, showAssignee }: { tasks: Task[]; onOp
 // ---- Trello (one column per project, with an "add a card" composer) -----------------------------
 
 export function TrelloView({
-  tasks, onOpen, showAssignee, onAddCard,
+  tasks, onOpen, showAssignee, onAddCard, projects: projectNames = [], onCreateProject,
 }: {
   tasks: Task[]
   onOpen: (id: string) => void
   showAssignee: boolean
+  projects?: string[]
   /** When set, each column shows "+ Add a card" and calls this with the project name. */
-  onAddCard?: (project: string) => void
+  onAddCard?: (project: string, title: string) => Promise<void>
+  onCreateProject?: (project: string) => Promise<void>
 }) {
   const [newProject, setNewProject] = useState('')
   const [extraProjects, setExtraProjects] = useState<string[]>([])
+  const [addingProject, setAddingProject] = useState(false)
+  const [savingProject, setSavingProject] = useState(false)
+  const [projectError, setProjectError] = useState('')
+  const [addingCardTo, setAddingCardTo] = useState<string | null>(null)
+  const [newCardTitle, setNewCardTitle] = useState('')
+  const [savingCard, setSavingCard] = useState(false)
+  const [cardError, setCardError] = useState('')
   const projects = useMemo(() => {
-    const names = new Set(tasks.map((t) => projectLabel(t.project_name)))
+    const names = new Set([...tasks.map((t) => projectLabel(t.project_name)), ...projectNames.map(projectLabel)])
     extraProjects.forEach((p) => names.add(p))
     return [...names].sort((a, b) => (a === 'General' ? -1 : b === 'General' ? 1 : a.localeCompare(b)))
-  }, [tasks, extraProjects])
+  }, [tasks, projectNames, extraProjects])
+  const palette = [
+    { color: '#7c3aed', tint: '#f5f3ff' },
+    { color: '#f97316', tint: '#fff7ed' },
+    { color: '#2563eb', tint: '#eff6ff' },
+    { color: '#059669', tint: '#ecfdf5' },
+    { color: '#d9469b', tint: '#fdf2f8' },
+  ]
+
+  const saveProject = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const name = newProject.trim()
+    if (!name) return
+    setSavingProject(true)
+    setProjectError('')
+    try {
+      if (onCreateProject) await onCreateProject(name)
+      else setExtraProjects((current) => current.includes(name) ? current : [...current, name])
+      setNewProject('')
+      setAddingProject(false)
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : 'Could not create project.')
+    } finally {
+      setSavingProject(false)
+    }
+  }
+
+  const saveCard = async (event: FormEvent<HTMLFormElement>, project: string) => {
+    event.preventDefault()
+    const title = newCardTitle.trim()
+    if (!title || !onAddCard) return
+    setSavingCard(true)
+    setCardError('')
+    try {
+      await onAddCard(project === 'General' ? '' : project, title)
+      setNewCardTitle('')
+      setAddingCardTo(null)
+    } catch (error) {
+      setCardError(error instanceof Error ? error.message : 'Could not add this card.')
+    } finally {
+      setSavingCard(false)
+    }
+  }
 
   return (
-    <div className="flex gap-3 overflow-x-auto pb-3" aria-label="Projects board">
-      {projects.map((p) => {
-        const list = tasks.filter((t) => projectLabel(t.project_name) === p)
+    <div className="task-form-typography task-trello-scroll flex items-start gap-5 overflow-x-auto pb-4" aria-label="Projects board">
+      {projects.map((project, index) => {
+        const list = tasks.filter((task) => projectLabel(task.project_name) === project)
+        const theme = palette[index % palette.length]
         return (
-          <section key={p} aria-label={p} className="flex w-72 shrink-0 flex-col rounded-xl bg-slate-100 p-3">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="truncate text-sm font-semibold text-ink">{p}</h3>
-              <span className="rounded-full bg-white px-2 text-xs font-semibold text-ink-muted">{list.length}</span>
+          <section key={project} aria-label={project} className="flex max-h-[calc(100vh-14rem)] min-h-[260px] w-[340px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#e2e8f0] border-t-[5px] p-3.5 shadow-sm" style={{ backgroundColor: theme.tint, borderTopColor: theme.color }}>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="truncate text-[13px] font-extrabold uppercase tracking-wide text-[#172b4d]">{project}</h3>
+              <span className="rounded-full border border-white bg-white/80 px-2 py-0.5 text-[11px] font-bold" style={{ color: theme.color }}>{list.length}</span>
+              <MoreVertical size={15} className="shrink-0 text-[#64748b]" aria-hidden />
             </div>
-            <div className="space-y-2">
+            <div className="task-trello-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
               {list.map((t) => (
-                <div key={t.id}>
-                  <TaskCard task={t} onOpen={onOpen} showAssignee={showAssignee} />
-                </div>
+                <button key={t.id} type="button" onClick={() => onOpen(t.id)} className="w-full overflow-hidden rounded-lg border border-[#dbe1e8] bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+                  <span className="block h-2" style={{ backgroundColor: theme.color }} />
+                  <span className="block px-3.5 pt-3 text-sm font-medium leading-5 text-[#172b4d]">{t.task_name}</span>
+                  <span className="flex items-center justify-between gap-2 px-3.5 pb-3 pt-3">
+                    <span className="flex min-w-0 items-center gap-2 text-[11px] font-medium">
+                      {t.status === 'COMPLETED' ? <CheckCircle2 size={13} className="shrink-0 text-emerald-600" /> : <Zap size={13} className="shrink-0 text-orange-500" />}
+                      <span className="shrink-0 text-blue-600">{taskCodeLabel(t)}</span>
+                      <span className={cn('truncate', t.priority === 'HIGH' ? 'text-red-600' : t.priority === 'MEDIUM' ? 'text-amber-600' : 'text-blue-600')}>{t.priority === 'HIGH' ? '↑' : t.priority === 'LOW' ? '↓' : '▪'} {TASK_PRIORITY_LABELS[t.priority]}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-[#64748b]">
+                      {t.due_date && <><CalendarDays size={12} className="text-indigo-500" />{t.due_date}</>}
+                      {showAssignee && <span title={t.assignee_name} className="flex h-6 w-6 items-center justify-center rounded-full bg-[#6750c8] text-[9px] font-bold text-white">{initials(t.assignee_name)}</span>}
+                    </span>
+                  </span>
+                </button>
               ))}
+              {list.length === 0 && <p className="px-2 py-8 text-center text-xs italic text-[#94a3b8]">No tasks in this project yet.</p>}
+              {addingCardTo === project && onAddCard && (
+                <form className="rounded-lg border border-[#D14E9A] bg-white p-2 shadow-sm" onSubmit={(event) => void saveCard(event, project)}>
+                  <textarea autoFocus aria-label={`New card in ${project}`} value={newCardTitle} onChange={(event) => setNewCardTitle(event.target.value)} maxLength={255} placeholder="Enter a title for this card..." className="min-h-[76px] w-full resize-y border-0 px-1 py-1 text-sm text-[#172b4d] outline-none placeholder:text-[#98a2b3]" />
+                  {cardError && <p role="alert" className="px-1 pb-1 text-xs text-rose-600">{cardError}</p>}
+                  <div className="flex items-center gap-2 px-1 pt-1">
+                    <Button type="submit" variant="primary" disabled={savingCard || !newCardTitle.trim()} className="bg-[#D14E9A] px-3 py-1.5 text-xs hover:bg-[#B83681]">{savingCard ? 'Adding...' : 'Add Card'}</Button>
+                    <button type="button" disabled={savingCard} aria-label="Cancel adding card" onClick={() => { setAddingCardTo(null); setNewCardTitle(''); setCardError('') }} className="rounded p-1 text-[#64748b] hover:bg-slate-100"><span aria-hidden>×</span></button>
+                  </div>
+                </form>
+              )}
             </div>
             {onAddCard && (
               <button
                 type="button"
-                onClick={() => onAddCard(p === 'General' ? '' : p)}
-                className="mt-2 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-ink-muted hover:bg-white hover:text-ink"
+                onClick={() => { setAddingCardTo(project); setNewCardTitle(''); setCardError('') }}
+                className="mt-2 flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-2 text-[13px] font-medium text-[#526078] hover:bg-white/80 hover:text-[#172b4d]"
               >
-                <Plus size={14} aria-hidden /> Add a card
+                <Plus size={15} aria-hidden /> Add a card <ClipboardList size={14} className="ml-auto text-[#cbd5e1]" aria-hidden />
               </button>
             )}
           </section>
         )
       })}
       {onAddCard && (
-        <form
-          className="w-72 shrink-0 rounded-xl border border-dashed border-line p-3"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const name = newProject.trim()
-            if (!name) return
-            setExtraProjects((x) => (x.includes(name) ? x : [...x, name]))
-            setNewProject('')
-          }}
-        >
-          <input
-            aria-label="New project name"
-            value={newProject}
-            onChange={(e) => setNewProject(e.target.value)}
-            maxLength={255}
-            placeholder="+ Add another project"
-            className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-brand-400"
-          />
-        </form>
+        addingProject ? <form className="w-[340px] shrink-0 space-y-2 rounded-xl border border-dashed border-[#cbd5e1] bg-white p-3.5" onSubmit={saveProject}>
+          <input autoFocus aria-label="New project name" value={newProject} onChange={(event) => setNewProject(event.target.value)} maxLength={255} placeholder="Project name" className="h-9 w-full rounded-lg border border-[#e2e8f0] bg-white px-3 text-sm outline-none focus:border-[#D14E9A]" />
+          {projectError && <p role="alert" className="text-xs text-rose-600">{projectError}</p>}
+          <div className="flex items-center gap-2"><Button type="submit" variant="primary" disabled={savingProject || !newProject.trim()} className="bg-[#D14E9A] text-xs hover:bg-[#B83681]">{savingProject ? 'Adding…' : 'Add project'}</Button><button type="button" onClick={() => { setAddingProject(false); setProjectError('') }} className="text-xs text-[#64748b]">Cancel</button></div>
+        </form> : <button type="button" onClick={() => setAddingProject(true)} className="flex h-[68px] w-[340px] shrink-0 items-center gap-2 rounded-xl border border-dashed border-[#cbd5e1] bg-white/60 px-4 text-[13px] font-semibold text-[#526078] hover:border-[#D14E9A] hover:bg-white hover:text-[#D14E9A]"><Plus size={17} />Add another project</button>
       )}
     </div>
   )
@@ -331,80 +392,82 @@ const QUALITY_LABELS: Record<TaskQuality, string> = {
   EXCELLENT: 'Excellent', GOOD: 'Good', NEEDS_IMPROVEMENT: 'Needs improvement', REWORK_NEEDED: 'Rework needed', REJECTED: 'Rejected',
 }
 
-function Bars({ title, rows }: { title: string; rows: { label: string; count: number }[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.count))
-  const shown = rows.filter((r) => r.count > 0)
-  return (
-    <Card className="p-5">
-      <h3 className="text-sm font-semibold text-ink">{title}</h3>
-      {shown.length === 0 ? <p className="py-6 text-center text-sm text-ink-faint">Nothing yet</p> : (
-        <ul className="mt-3 space-y-2">
-          {shown.map((r) => (
-            <li key={r.label} className="flex items-center gap-3 text-sm">
-              <span className="w-36 shrink-0 truncate text-ink-muted">{r.label}</span>
-              <span className="h-2 flex-1 rounded-full bg-slate-100">
-                <span className="block h-2 rounded-full bg-brand-500" style={{ width: `${(r.count / max) * 100}%` }} />
-              </span>
-              <span className="w-8 text-right font-medium text-ink">{r.count}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  )
+const STATUS_COLORS: Partial<Record<TaskStatus, string>> = {
+  COMPLETED: '#16a34a', IN_PROGRESS: '#d9469b', PAUSED: '#d97706', ON_HOLD: '#f59e0b',
+  SUBMITTED: '#e8790c', RESUBMITTED: '#e8790c', NOT_STARTED: '#94a3b8', REWORK_NEEDED: '#ef4444', CANCELLED: '#64748b',
 }
 
-function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
-  return (
-    <Card className="px-4 py-3">
-      <p className="text-xs text-ink-faint">{label}</p>
-      <p className={cn('mt-1 text-2xl font-semibold text-ink', tone)}>{value}</p>
-    </Card>
-  )
+function DistributionChart({ title, subtitle, rows, kind }: {
+  title: string; subtitle: string; rows: { label: string; count: number; color: string }[]; kind: 'donut' | 'bars'
+}) {
+  const total = rows.reduce((sum, row) => sum + row.count, 0)
+  const max = Math.max(1, ...rows.map((row) => row.count))
+  const percentBefore = (index: number) => total ? rows.slice(0, index).reduce((sum, row) => sum + row.count, 0) / total * 100 : 0
+  const gradient = rows.map((row, index) => {
+    const start = percentBefore(index)
+    const end = percentBefore(index + 1)
+    return `${row.color} ${start}% ${end}%`
+  }).join(', ')
+  const legendRows = rows.filter((row) => row.count > 0)
+
+  return <Card className="min-h-[330px] p-5">
+    <h3 className="text-base font-bold text-[#172b4d]">{title}</h3>
+    <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>
+    {kind === 'bars' ? <div className="mt-5 flex h-[245px] items-end justify-around border-b border-slate-300 px-3">
+      {rows.map((row) => <div key={row.label} className="flex h-full w-1/4 flex-col items-center justify-end gap-2">
+        <span className="text-xs text-slate-500">{row.count}</span>
+        <div className="w-4/5 rounded-t-lg" style={{ height: `${Math.max(row.count ? 3 : 0, row.count / max * 78)}%`, backgroundColor: row.color }} />
+        <span className="pb-1 text-xs text-slate-500">{row.label}</span>
+      </div>)}
+    </div> : total === 0 ? <p className="grid min-h-[260px] place-items-center text-sm text-slate-400">{title.startsWith('Quality') ? 'No rated tasks in this scope yet.' : 'No tasks to summarize yet.'}</p> : <>
+      <div className="flex min-h-[235px] items-center justify-center">
+        <div className="h-44 w-44 rounded-full" style={{ background: `conic-gradient(${gradient})`, mask: 'radial-gradient(circle, transparent 0 48%, #000 49%)', WebkitMask: 'radial-gradient(circle, transparent 0 48%, #000 49%)' }} />
+      </div>
+      <div className="flex flex-wrap justify-center gap-x-4 gap-y-2">
+        {legendRows.map((row) => <span key={row.label} className="inline-flex items-center gap-1.5 text-xs text-slate-600"><i className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: row.color }} />{row.label}</span>)}
+      </div>
+    </>}
+  </Card>
 }
 
-export function SummaryView({ tasks, showAssignee }: { tasks: Task[]; showAssignee: boolean }) {
+function Stat({ label, value, tone }: { label: string; value: ReactNode; tone: 'slate' | 'green' | 'blue' | 'purple' }) {
+  const style = {
+    slate: { background: '#f7f9fc', border: '#dbe3ef', label: '#64748b', value: '#172033' },
+    green: { background: '#f0fdf4', border: '#a7f3c4', label: '#15803d', value: '#16a34a' },
+    blue: { background: '#eff6ff', border: '#b7d4ff', label: '#1d4ed8', value: '#2563eb' },
+    purple: { background: '#faf5ff', border: '#e5c9ff', label: '#7e22ce', value: '#7c3aed' },
+  }[tone]
+  return <section className="rounded-2xl border px-6 py-5" style={{ backgroundColor: style.background, borderColor: style.border }}>
+    <p className="text-sm font-semibold" style={{ color: style.label }}>{label}</p>
+    <p className="mt-1 text-3xl font-bold" style={{ color: style.value }}>{value}</p>
+  </section>
+}
+
+export function SummaryView({ tasks }: { tasks: Task[]; showAssignee: boolean }) {
   const count = (fn: (t: Task) => boolean) => tasks.filter(fn).length
   const completed = count((t) => t.status === 'COMPLETED')
   const cancelled = count((t) => t.status === 'CANCELLED')
   const countable = tasks.length - cancelled
-  const logged = tasks.reduce((s, t) => s + (t.total_time_taken ?? 0), 0)
-  const allotted = tasks.reduce((s, t) => s + (t.allotted_time ?? 0), 0)
-  const byAssignee = new Map<string, number>()
-  tasks.forEach((t) => byAssignee.set(t.assignee_name, (byAssignee.get(t.assignee_name) ?? 0) + 1))
-  const byProject = new Map<string, number>()
-  tasks.forEach((t) => byProject.set(projectLabel(t.project_name), (byProject.get(projectLabel(t.project_name)) ?? 0) + 1))
   const qualities = Object.keys(QUALITY_LABELS) as TaskQuality[]
+  const qualityColors: Record<TaskQuality, string> = { EXCELLENT: '#0d9488', GOOD: '#14b8a6', NEEDS_IMPROVEMENT: '#f59e0b', REWORK_NEEDED: '#d9469b', REJECTED: '#ef4444' }
+  const priorityColors: Record<TaskPriority, string> = { HIGH: '#f97316', MEDIUM: '#6366f1', LOW: '#16a34a' }
+  const priorityOrder: TaskPriority[] = ['HIGH', 'MEDIUM', 'LOW']
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-        <Stat label="Total" value={tasks.length} />
-        <Stat label="To do" value={count((t) => t.status === 'NOT_STARTED')} />
-        <Stat label="Active" value={count((t) => ['IN_PROGRESS', 'PAUSED', 'REWORK_NEEDED'].includes(t.status))} />
-        <Stat label="In review" value={count((t) => REVIEW_STATUSES.includes(t.status))} />
-        <Stat label="Completed" value={completed} tone="text-emerald-700" />
-        <Stat label="Overdue" value={count((t) => isOverdue(t))} tone="text-rose-600" />
-        <Stat label="Completion" value={`${countable ? Math.round((completed / countable) * 100) : 0}%`} />
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Total Work Items" value={tasks.length} tone="slate" />
+        <Stat label="Completed Items" value={completed} tone="green" />
+        <Stat label="Active In-Flight" value={count((task) => task.status === 'IN_PROGRESS')} tone="blue" />
+        <Stat label="Completion Percentage" value={`${countable ? Math.round((completed / countable) * 100) : 0}%`} tone="purple" />
       </div>
-      <Card className="flex flex-wrap items-center gap-6 px-5 py-4 text-sm">
-        <span className="text-ink-muted">Hours logged <strong className="ml-1 text-ink">{formatHours(logged)}</strong></span>
-        <span className="text-ink-muted">Hours allotted <strong className="ml-1 text-ink">{formatHours(allotted)}</strong></span>
-        {allotted > 0 && (
-          <span className="flex flex-1 items-center gap-2">
-            <span className="h-2 flex-1 rounded-full bg-slate-100">
-              <span className={cn('block h-2 rounded-full', logged > allotted ? 'bg-rose-500' : 'bg-emerald-500')} style={{ width: `${Math.min(100, (logged / allotted) * 100)}%` }} />
-            </span>
-            <span className="text-xs text-ink-muted">{Math.round((logged / allotted) * 100)}%</span>
-          </span>
-        )}
-      </Card>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Bars title="By status" rows={TASK_STATUS_ORDER.map((s) => ({ label: TASK_STATUS_LABELS[s], count: count((t) => t.status === s) }))} />
-        <Bars title="By priority" rows={(['HIGH', 'MEDIUM', 'LOW'] as TaskPriority[]).map((p) => ({ label: TASK_PRIORITY_LABELS[p], count: count((t) => t.priority === p) }))} />
-        {showAssignee && <Bars title="By assignee" rows={[...byAssignee.entries()].map(([label, n]) => ({ label, count: n })).sort((a, b) => b.count - a.count)} />}
-        <Bars title="By project" rows={[...byProject.entries()].map(([label, n]) => ({ label, count: n })).sort((a, b) => b.count - a.count)} />
-        <Bars title="Review quality" rows={qualities.map((q) => ({ label: QUALITY_LABELS[q], count: count((t) => t.quality_of_task === q) }))} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <DistributionChart title="Status breakdown" subtitle="Current work item status across the team." kind="donut"
+          rows={TASK_STATUS_ORDER.map((status) => ({ label: TASK_STATUS_LABELS[status], count: count((task) => task.status === status), color: STATUS_COLORS[status] ?? '#94a3b8' }))} />
+        <DistributionChart title="Priority distribution" subtitle="Task count by priority for the same scope." kind="bars"
+          rows={priorityOrder.map((priority) => ({ label: TASK_PRIORITY_LABELS[priority], count: count((task) => task.priority === priority), color: priorityColors[priority] }))} />
+        <DistributionChart title="Quality rating distribution" subtitle="Admin review ratings for the same scope." kind="donut"
+          rows={qualities.map((quality) => ({ label: QUALITY_LABELS[quality], count: count((task) => task.quality_of_task === quality), color: qualityColors[quality] }))} />
       </div>
     </div>
   )

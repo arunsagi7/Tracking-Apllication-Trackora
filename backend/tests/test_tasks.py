@@ -29,7 +29,7 @@ def test_admin_creates_and_assigns(client, org):
     assert r.status_code == 201, r.text
     b = r.json()
     assert b["status"] == "NOT_STARTED"
-    assert b["task_code"] == "TASK-1"
+    assert b["task_code"] == "NTASK-1"
     assert b["assignee_code"] == "W-1"
     assert b["assignee_name"]
     assert b["priority"] == "HIGH"
@@ -42,9 +42,9 @@ def test_task_codes_increment_and_sub_code_from_department(client, org):
     w2 = make_staff(client, org, "EMPLOYEE", code="F-2", department_id=dept)
     b1 = create_task(client, org_headers(org), w1["id"]).json()
     b2 = create_task(client, org_headers(org), w2["id"]).json()
-    assert b1["task_code"] == "TASK-1" and b2["task_code"] == "TASK-2"
+    assert b1["task_code"] == "NTASK-1" and b2["task_code"] == "NTASK-2"
     assert b1["department_name"] == "Finance"
-    assert b1["sub_task_code"] == "F-1" and b2["sub_task_code"] == "F-2"
+    assert b1["sub_task_code"] == "NF-1" and b2["sub_task_code"] == "NF-2"
 
 
 def test_employee_without_department_has_no_sub_code(client, org):
@@ -148,9 +148,11 @@ def test_cancel(client, org):
 
 # ---- RBAC ------------------------------------------------------------------------------
 
-def test_employee_cannot_create(client, org):
+def test_employee_can_create_only_for_themselves(client, org):
     worker = make_staff(client, org, "EMPLOYEE", code="W-1")
-    assert create_task(client, worker["headers"], worker["id"]).status_code == 403
+    other = make_staff(client, org, "EMPLOYEE", code="W-2")
+    assert create_task(client, worker["headers"], worker["id"]).status_code == 201
+    assert create_task(client, worker["headers"], other["id"]).status_code == 403
 
 
 def test_employee_cannot_review(client, org):

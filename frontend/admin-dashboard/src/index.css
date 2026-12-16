@@ -1,4 +1,27 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
 @import "tailwindcss";
+
+.task-form-typography,
+.task-form-typography input,
+.task-form-typography select,
+.task-form-typography textarea,
+.task-form-typography button {
+  font-family: 'Poppins', sans-serif;
+}
+
+.task-form-select-popup,
+.task-form-calendar {
+  font-family: 'Poppins', sans-serif;
+}
+
+.task-trello-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.task-trello-scroll::-webkit-scrollbar {
+  display: none;
+}
 
 @theme {
   --color-canvas: #f3f5f9;

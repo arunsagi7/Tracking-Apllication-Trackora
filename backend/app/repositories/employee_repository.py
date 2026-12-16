@@ -51,6 +51,7 @@ class EmployeeRepository:
         department_id: uuid.UUID | None = None,
         employment_status: EmploymentStatus | None = None,
         search: str | None = None,
+        reports_to_user_id: uuid.UUID | None = None,
     ) -> tuple[Sequence[Employee], int]:
         stmt = select(Employee).where(Employee.organization_id == organization_id)
         term = (search or "").strip()
@@ -67,6 +68,8 @@ class EmployeeRepository:
             )
         if department_id is not None:
             stmt = stmt.where(Employee.department_id == department_id)
+        if reports_to_user_id is not None:
+            stmt = stmt.where(Employee.reports_to_user_id == reports_to_user_id)
         if employment_status is not None:
             stmt = stmt.where(Employee.employment_status == employment_status)
         total = count_rows(self.db, stmt)

@@ -1,19 +1,20 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EmployeeFormModal } from '@/components/employees/EmployeeFormModal'
-import { employeeService } from '@/services/employeeService'
+import { adminService, employeeService } from '@/services/employeeService'
 import type { Department, EmployeeRecord } from '@/types/employee'
 
 vi.mock('@/services/employeeService', () => ({
-  employeeService: { create: vi.fn(), update: vi.fn() },
+  employeeService: { create: vi.fn(), update: vi.fn(), list: vi.fn() },
+  adminService: { list: vi.fn() },
 }))
 
 const design: Department = { id: 'd1', organization_id: 'o1', name: 'Design', description: null, created_at: '2026-01-01T00:00:00Z', employee_count: 1 }
 
 const cara: EmployeeRecord = {
   id: 'e1', organization_id: 'o1', user_id: 'u1', department_id: 'd1', employee_code: 'DSN-001',
-  first_name: 'Cara', last_name: 'Singh', designation: 'Tester', phone: null, date_of_joining: null,
+  first_name: 'Cara', last_name: 'Singh', designation: 'Tester', reports_to_user_id: 'a1', phone: null, date_of_joining: null,
   employment_status: 'ACTIVE', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
   user: { id: 'u1', email: 'cara@example.com' } as EmployeeRecord['user'], department: design,
 }
@@ -29,6 +30,10 @@ function renderForm(props: { employee?: EmployeeRecord; onSaved?: (e: EmployeeRe
   return { ...view, parentRerender: (loading = false) => view.rerender(ui(loading)), onSaved }
 }
 
+beforeEach(() => {
+  vi.mocked(adminService.list).mockResolvedValue([{ id: 'a1', full_name: 'Divya', email: 'divya@example.com', is_active: true }] as never)
+  vi.mocked(employeeService.list).mockResolvedValue({ items: [cara], total: 1, page: 1, page_size: 100, pages: 1 })
+})
 afterEach(() => vi.clearAllMocks())
 
 describe('Employee form focus', () => {
@@ -75,6 +80,8 @@ describe('Employee form focus', () => {
     await user.type(screen.getByLabelText('Designation'), 'QA Bot')
     parentRerender(false)
     await user.type(screen.getByLabelText('Phone number'), '+91 98765 43210')
+    await screen.findByRole('option', { name: 'Admin: Divya' })
+    await user.selectOptions(screen.getByLabelText('Reporting to *'), 'a1')
     await user.click(screen.getByRole('button', { name: /^(save|create|add)/i }))
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     expect(employeeService.create).toHaveBeenCalledWith(expect.objectContaining({

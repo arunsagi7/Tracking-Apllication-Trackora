@@ -23,6 +23,9 @@ interface AuthState {
 }
 
 const SIGNED_OUT = { user: null, organization: null, status: 'unauthenticated' as const, isLoading: false }
+interface AuthRuntime { initialization: Promise<void> | null }
+const authRuntimeHost = globalThis as typeof globalThis & { __trackoraAuthRuntime?: AuthRuntime }
+const authRuntime = authRuntimeHost.__trackoraAuthRuntime ??= { initialization: null }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
@@ -90,20 +93,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  /**
-   * Called once on app start. Tokens live only in memory, so after a page load there is normally
-   * nothing to validate and the user is sent to the login page. If a token somehow exists it is
-   * verified with GET /auth/me rather than trusted.
-   */
+  /** Restore a reloaded tab by rotating its refresh token, then verify identity with /auth/me. */
   async initializeAuth() {
-    if (!tokenStore.getAccessToken()) {
-      set({ ...SIGNED_OUT })
+    if (authRuntime.initialization) {
+      await authRuntime.initialization
+      // A Vite module replacement can create a new Zustand store while the old store's
+      // initialization is still running. Verify the session against this store as well.
+      if (get().status !== 'authenticated' && tokenStore.getAccessToken()) {
+        try { await get().fetchCurrentUser() } catch { /* fetchCurrentUser clears invalid tokens */ }
+      }
       return
     }
+    const initialization = (async () => {
+      if (!tokenStore.getAccessToken()) {
+        const refresh = tokenStore.getRefreshToken()
+        if (!refresh) {
+          set({ ...SIGNED_OUT })
+          return
+        }
+        try {
+          const tokens = await authService.refreshSession(refresh)
+          tokenStore.set(tokens.access_token, tokens.refresh_token)
+        } catch {
+          tokenStore.clear()
+          set({ ...SIGNED_OUT })
+          return
+        }
+      }
+      try {
+        await get().fetchCurrentUser()
+      } catch {
+        /* fetchCurrentUser already reset the state */
+      }
+    })()
+    authRuntime.initialization = initialization
     try {
-      await get().fetchCurrentUser()
-    } catch {
-      /* fetchCurrentUser already reset the state */
+      await initialization
+    } finally {
+      if (authRuntime.initialization === initialization) authRuntime.initialization = null
     }
   },
 

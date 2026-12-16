@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.api.deps import AdminDep, AuthServiceDep, CurrentUserDep, EmployeeServiceDep, ManagerDep, PaginationDep
+from app.api.deps import AdminDep, AuthServiceDep, CurrentUserDep, EmployeeServiceDep, ManagerDep, TeamDirectoryDep, PaginationDep
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.enums import EmploymentStatus, UserRole
 from app.schemas.auth import MessageResponse, SetPasswordRequest
@@ -29,9 +29,9 @@ def bulk_create_employees(data: EmployeeBulkRequest, _: AdminDep, service: Emplo
     return service.bulk_create(data)
 
 
-@router.get("/", response_model=Page[EmployeeResponse], summary="List employees (ADMIN, MANAGER)")
+@router.get("/", response_model=Page[EmployeeResponse], summary="List employees (scoped by role)")
 def list_employees(
-    user: ManagerDep,
+    user: TeamDirectoryDep,
     service: EmployeeServiceDep,
     pagination: PaginationDep,
     department_id: Annotated[uuid.UUID | None, Query(description="Filter by department")] = None,
@@ -40,7 +40,12 @@ def list_employees(
         str | None, Query(max_length=100, description="Contains-match on employee name or employee code")
     ] = None,
 ):
-    """ADMIN: the whole organization. MANAGER: only their own department."""
+    """ADMIN/TEAM_LEAD: organization; MANAGER: own department."""
+    if user.role == UserRole.TEAM_LEAD:
+        items, total = service.list(
+            pagination.offset, pagination.page_size, department_id, employment_status, search,
+        )
+        return Page.build(list(items), total, pagination.page, pagination.page_size)
     if user.role == UserRole.MANAGER:
         own = manager_department_id(user)
         if own is None:

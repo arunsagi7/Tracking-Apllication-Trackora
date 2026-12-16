@@ -43,6 +43,7 @@ export interface NavItem {
   label: string
   path: string
   icon: LucideIcon
+  section?: string
   /** If set, only these roles see the item (the backend still enforces access). */
-  roles?: Array<'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'EMPLOYEE'>
+  roles?: Array<'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'>
 }

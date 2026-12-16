@@ -22,7 +22,7 @@ class EmployeeCreate(InputModel):
     """Creates the employee profile together with its login identity.
 
     Without ``password`` the person has a profile but cannot log in yet. ``role`` may only be
-    EMPLOYEE or MANAGER: ADMIN and SUPER_ADMIN can never be granted through this endpoint.
+    EMPLOYEE, TEAM_LEAD or MANAGER: ADMIN and SUPER_ADMIN can never be granted through this endpoint.
     """
 
     email: EmailStr
@@ -31,6 +31,7 @@ class EmployeeCreate(InputModel):
     last_name: Name | None = None
     department_id: uuid.UUID | None = None
     reports_to_user_id: uuid.UUID | None = None
+    team_lead_order: int | None = Field(default=None, ge=1, le=3)
     designation: Designation | None = None
     phone: Phone | None = None
     date_of_joining: date | None = None
@@ -46,8 +47,8 @@ class EmployeeCreate(InputModel):
     @field_validator("role")
     @classmethod
     def _role_is_not_privileged(cls, value: UserRole) -> UserRole:
-        if value not in (UserRole.EMPLOYEE, UserRole.MANAGER):
-            raise ValueError("role must be EMPLOYEE or MANAGER")
+        if value not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.MANAGER):
+            raise ValueError("role must be EMPLOYEE, TEAM_LEAD or MANAGER")
         return value
 
     @model_validator(mode="after")
@@ -65,6 +66,7 @@ class EmployeeUpdate(InputModel):
     last_name: Name | None = None
     department_id: uuid.UUID | None = None
     reports_to_user_id: uuid.UUID | None = None
+    team_lead_order: int | None = Field(default=None, ge=1, le=3)
     role: UserRole | None = None
     designation: Designation | None = None
     phone: Phone | None = None
@@ -74,8 +76,8 @@ class EmployeeUpdate(InputModel):
     @field_validator("role")
     @classmethod
     def _role_is_not_privileged(cls, value: UserRole | None) -> UserRole | None:
-        if value is not None and value not in (UserRole.EMPLOYEE, UserRole.MANAGER):
-            raise ValueError("role must be EMPLOYEE or MANAGER")
+        if value is not None and value not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.MANAGER):
+            raise ValueError("role must be EMPLOYEE, TEAM_LEAD or MANAGER")
         return value
 
     @model_validator(mode="after")
@@ -94,6 +96,8 @@ class EmployeeResponse(ORMModel):
     reports_to_user_id: uuid.UUID | None = None
     reports_to_name: str | None = None
     reports_to_role: UserRole | None = None
+    reports_to_team_lead_order: int | None = None
+    team_lead_order: int | None = None
     employee_code: str
     first_name: str
     last_name: str | None
@@ -117,6 +121,7 @@ class EmployeeBulkItem(InputModel):
     department_id: uuid.UUID | None = None
     department_name: str | None = None
     reports_to_user_id: uuid.UUID | None = None
+    team_lead_order: int | None = Field(default=None, ge=1, le=3)
     designation: Designation | None = None
     phone: Phone | None = None
     date_of_joining: date | None = None
@@ -132,8 +137,8 @@ class EmployeeBulkItem(InputModel):
     @field_validator("role")
     @classmethod
     def _role_is_not_privileged(cls, value: UserRole) -> UserRole:
-        if value not in (UserRole.EMPLOYEE, UserRole.MANAGER):
-            raise ValueError("role must be EMPLOYEE or MANAGER")
+        if value not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.MANAGER):
+            raise ValueError("role must be EMPLOYEE, TEAM_LEAD or MANAGER")
         return value
 
     @model_validator(mode="after")

@@ -1,17 +1,21 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Building2, Columns3, FolderKanban, LayoutGrid, Rows3 } from 'lucide-react'
+import { Building2, Columns3, FolderKanban, LayoutGrid, Plus, Rows3 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Card } from '@/components/common/Card'
+import { Button } from '@/components/common/Button'
 import { EmptyState } from '@/components/common/EmptyState'
+import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
 import { PageHeader } from '@/components/common/PageHeader'
 import { TaskDetailModal } from '@/components/tasks/TaskDetailModal'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
+import { Modal } from '@/components/common/Modal'
+import { departmentService } from '@/services/employeeService'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import { cn } from '@/utils/cn'
 import { formatHours, taskCodeLabel, TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS } from '@/utils/task'
-import type { DepartmentOverview, ProjectOverview, Task } from '@/types/task'
+import type { DepartmentOverview, ProjectOverview, Task, TaskProjectMode } from '@/types/task'
 
 type BucketKey = 'not_started' | 'in_progress' | 'in_review' | 'on_hold' | 'completed'
 
@@ -54,7 +58,7 @@ function TrelloBoard({ dept, onOpenTask }: { dept: DepartmentOverview; onOpenTas
     taskService.departmentTasks({ department_id: dept.department_id ?? undefined, page: 1, page_size: 100 }))
   const items = tasks.data?.items ?? []
 
-  if (tasks.loading && !tasks.data) return <p className="px-5 py-8 text-center text-sm text-ink-muted">Loading…</p>
+  if (tasks.loading) return <div className="flex justify-center py-12"><HrmsSpinner tip="Loading tasks..." /></div>
   if (tasks.error) return <p className="px-5 py-8 text-center text-sm text-rose-600">{tasks.error}</p>
 
   return (
@@ -136,14 +140,53 @@ export default function ProjectsPage() {
   const data = overview.data
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [createProjectOpen, setCreateProjectOpen] = useState(false)
+  const [projectName, setProjectName] = useState('')
+  const [projectDepartment, setProjectDepartment] = useState('')
+  const [projectMode, setProjectMode] = useState<TaskProjectMode>('NORMAL')
+  const [projectBusy, setProjectBusy] = useState(false)
+  const [projectError, setProjectError] = useState<string | null>(null)
+  const catalog = useRemote('task-project-catalog', () => taskService.listProjects())
+  const departments = useRemote('task-project-departments', () => departmentService.listAll())
   const refresh = () => overview.reload()
+  const createProject = async () => {
+    setProjectError(null)
+    if (!projectName.trim()) { setProjectError('Enter a project name.'); return }
+    setProjectBusy(true)
+    try {
+      await taskService.createProject({ project_name: projectName.trim(), department_id: projectDepartment || null, mode: projectMode })
+      setProjectName(''); setProjectDepartment(''); setProjectMode('NORMAL')
+      catalog.reload(); setCreateProjectOpen(false)
+    } catch (err) { setProjectError(err instanceof Error ? err.message : 'Could not create project.') }
+    finally { setProjectBusy(false) }
+  }
 
   return (
     <>
-      <PageHeader title="Projects" description="Work grouped by department and project across your organization." />
+      <PageHeader title="Projects" description="Work grouped by department and project across your organization."
+        actions={<><Button variant="secondary" className="border-[#E9A8CF] text-[#B83681] hover:bg-[#FDF2F8]" onClick={() => { setCatalogOpen(true); catalog.reload() }}><FolderKanban size={15} /> Project catalog</Button><Button variant="primary" className="bg-[#D14E9A] hover:bg-[#B83681]" onClick={() => setCreateProjectOpen(true)}><Plus size={15} /> Create project</Button></>} />
 
-      {overview.loading && !data ? (
-        <p className="px-6 py-10 text-center text-sm text-ink-muted">Loading…</p>
+      {catalogOpen && <Modal title="Task project catalog" description="Projects available to normal and recurring tasks." onClose={() => setCatalogOpen(false)}>
+        <div className="max-h-[65vh] space-y-4 overflow-y-auto p-5">
+          <div className="flex justify-end"><Button variant="primary" className="bg-[#D14E9A] hover:bg-[#B83681]" onClick={() => { setProjectName(''); setProjectDepartment(''); setProjectMode('NORMAL'); setCatalogOpen(false); setCreateProjectOpen(true) }}><Plus size={14} /> New project</Button></div>
+          {catalog.loading ? <div className="flex justify-center py-10"><HrmsSpinner tip="Loading project catalog..." /></div> : catalog.error ? <p className="text-sm text-rose-600">{catalog.error}</p> : (catalog.data ?? []).length === 0 ? <EmptyState icon={FolderKanban} title="No catalog projects" description="Create a project to make it available in the task workspace." /> : <div className="overflow-x-auto rounded-xl border border-[#F3E8EE]"><table className="w-full min-w-[620px] text-sm"><thead className="bg-[#FFFBFE] text-left text-xs uppercase tracking-wide text-ink-faint"><tr>{['Project name', 'Department', 'Mode', 'Created'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead><tbody>{catalog.data?.map((project) => <tr key={project.id} className="border-t border-line/70"><td className="px-4 py-3 font-semibold text-ink">{project.project_name}</td><td className="px-4 py-3 text-ink-muted">{project.department_name || 'Organization wide'}</td><td className="px-4 py-3"><span className="rounded-full bg-[#FDF2F8] px-2 py-1 text-xs font-semibold text-[#B83681]">{project.mode === 'NORMAL' ? 'Normal' : 'Recurring'}</span></td><td className="px-4 py-3 text-ink-muted">{new Date(project.created_at).toLocaleDateString()}</td></tr>)}</tbody></table></div>}
+        </div>
+      </Modal>}
+
+      {createProjectOpen && <Modal title="Create task project" description="Add a project to the catalog." busy={projectBusy} onClose={() => { setCreateProjectOpen(false); setProjectError(null) }}>
+        <form className="space-y-4 px-6 py-5" onSubmit={(e) => { e.preventDefault(); void createProject() }}>
+          <div><label htmlFor="catalog-project-name" className="mb-1 block text-xs font-medium text-ink-muted">Project name</label><input id="catalog-project-name" required maxLength={255} autoFocus className="w-full rounded-lg border border-line px-3 py-2 text-sm outline-none focus:border-[#D14E9A]" value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="e.g. Website redesign" /></div>
+          <div className="grid gap-4 sm:grid-cols-2"><div><label htmlFor="catalog-project-dept" className="mb-1 block text-xs font-medium text-ink-muted">Department</label><select id="catalog-project-dept" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm" value={projectDepartment} onChange={(e) => setProjectDepartment(e.target.value)}><option value="">Organization wide</option>{(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div><div><label htmlFor="catalog-project-mode" className="mb-1 block text-xs font-medium text-ink-muted">Task mode</label><select id="catalog-project-mode" className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm" value={projectMode} onChange={(e) => setProjectMode(e.target.value as TaskProjectMode)}><option value="NORMAL">Normal tasks</option><option value="RECURRING">Recurring tasks</option></select></div></div>
+          {departments.error && <p className="text-xs text-rose-600">{departments.error}</p>}{projectError && <p role="alert" className="text-sm text-rose-600">{projectError}</p>}
+          <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setCreateProjectOpen(false)}>Cancel</Button><Button type="submit" variant="primary" className="bg-[#D14E9A] hover:bg-[#B83681]" disabled={projectBusy}>{projectBusy ? 'Saving…' : 'Create project'}</Button></div>
+        </form>
+      </Modal>}
+
+      {overview.loading ? (
+        <div className="flex justify-center py-16">
+          <HrmsSpinner tip="Loading projects..." />
+        </div>
       ) : overview.error ? (
         <p className="px-6 py-10 text-center text-sm text-rose-600">{overview.error}</p>
       ) : !data || data.task_count === 0 ? (

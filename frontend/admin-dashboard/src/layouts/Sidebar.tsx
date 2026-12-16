@@ -47,6 +47,7 @@ export function Sidebar() {
             <NavLink
               key={path}
               to={path}
+              end={path === '/tasks'}
               onClick={close}
               className={({ isActive }) =>
                 cn(
