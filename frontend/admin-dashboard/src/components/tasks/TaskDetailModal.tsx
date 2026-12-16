@@ -19,7 +19,6 @@ import { useRemote } from '@/hooks/useRemote'
 import { adminService, departmentService, employeeService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
-import { REVIEW_OUTCOMES } from '@/utils/task'
 import { toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
 import { fileToBase64, formatBytes, taskCodeLabel } from '@/utils/task'
@@ -321,7 +320,6 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     ? (recurringRemote.data ?? []).find((d) => d.id === task.recurring_source_id) ?? null
     : null
 
-  const isMyTask = Boolean(currentUser?.employee_id && task?.assigned_to_employee_id === currentUser.employee_id)
   const statusMeta = STATUS_OPTIONS.find((s) => s.value === task?.status) ?? STATUS_OPTIONS[0]
   const priorityMeta = PRIORITY_OPTIONS.find((p) => p.value === task?.priority) ?? PRIORITY_OPTIONS[1]
   const allottedHours = Number(task?.allotted_time || 0)
@@ -427,7 +425,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                 </button>
                 {openDropdown === 'status' && (
                   <div className="absolute right-0 top-9 z-40 w-44 rounded-lg border border-[#e2e8f0] bg-white py-1 shadow-lg">
-                    {STATUS_OPTIONS.filter((opt) => !isMyTask || !REVIEW_OUTCOMES.includes(opt.value)).map((opt) => (
+                    {STATUS_OPTIONS.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"

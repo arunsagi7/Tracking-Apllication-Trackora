@@ -14,7 +14,7 @@ const design: Department = { id: 'd1', organization_id: 'o1', name: 'Design', de
 
 const cara: EmployeeRecord = {
   id: 'e1', organization_id: 'o1', user_id: 'u1', department_id: 'd1', employee_code: 'DSN-001',
-  first_name: 'Cara', last_name: 'Singh', designation: 'Tester', phone: null, date_of_joining: null,
+  first_name: 'Cara', last_name: 'Singh', designation: 'Tester', reports_to_user_id: 'a1', phone: null, date_of_joining: null,
   employment_status: 'ACTIVE', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
   user: { id: 'u1', email: 'cara@example.com' } as EmployeeRecord['user'], department: design,
 }

@@ -62,8 +62,6 @@ _STOPWORDS = {"and", "of", "the"}
 # Statuses a submitted task can be in when it reaches review.
 _REVIEWABLE = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
 _CLOSED = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
-# Outcomes of a review: the person doing the task can never set these on it.
-_REVIEW_OUTCOMES = (TaskStatus.COMPLETED, TaskStatus.REWORK_NEEDED)
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".m4v", ".3gp"}
@@ -788,16 +786,6 @@ class TaskService:
 
         if "assigned_to_employee_id" in data.model_fields_set and data.assigned_to_employee_id != task.assigned_to_employee_id:
             employee = self._resolve_assignee(data.assigned_to_employee_id) if data.assigned_to_employee_id else None
-            if self.user.role == UserRole.TEAM_LEAD:
-                # Other departments are reached only through the approval flow in create().
-                if task.department_request_status == "pending":
-                    raise ForbiddenError("This task is waiting for the other department's approval")
-                if employee is not None and employee.department_id != (
-                    self.user.employee.department_id if self.user.employee else None
-                ):
-                    raise ForbiddenError(
-                        "To give work to another department, create the task for that department so its lead can approve it"
-                    )
             if (
                 self.user.role == UserRole.TEAM_LEAD
                 and task.department_request_status == "approved"
@@ -844,10 +832,6 @@ class TaskService:
         if data.allotted_time is not None:
             task.allotted_time = Decimal(str(data.allotted_time))
         if data.status is not None and data.status != task.status:
-            if data.status in _REVIEW_OUTCOMES and (
-                self.user.role == UserRole.EMPLOYEE or (self.user.role == UserRole.TEAM_LEAD and is_assignee)
-            ):
-                raise ForbiddenError("Submit the task for review; only a reviewer can complete it or send it back")
             previous = task.status
             if previous in (TaskStatus.IN_PROGRESS, TaskStatus.PAUSED):
                 # Leaving a worked state stops its clock, or the timer would run on and block other tasks.

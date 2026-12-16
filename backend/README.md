@@ -287,7 +287,7 @@ The organization of every request is **`current_user.organization_id`**, taken f
 
 * A SUPER_ADMIN is a user of the `platform` organization: it gets the ADMIN powers inside that organization plus the platform-wide organization list. It cannot act inside customer organizations by sending their ids.
 * A MANAGER's department is the department on their own employee profile. A manager with no department sees nothing.
-* A TEAM_LEAD is an employee with a login and a reporting chain. In task workflows, a team lead can create, assign, edit and review tasks in their own department; a task for another department waits for that department's team lead to approve it. They do not inherit MANAGER access to attendance, leave, or organization-wide features.
+* A TEAM_LEAD is an employee with a login and a reporting chain. In task workflows, a team lead can create, assign, edit and review tasks in their own department; a task created for another department waits for that department's team lead to approve it. They do not inherit MANAGER access to attendance, leave, or organization-wide features.
 * Roles can only be granted by an ADMIN creating or updating an employee, and only `EMPLOYEE`, `TEAM_LEAD` or `MANAGER`. `ADMIN`/`SUPER_ADMIN` are refused.
 * Out-of-scope records return `404` (not `403`) so ids cannot be probed.
 
@@ -311,7 +311,7 @@ The organization of every request is **`current_user.organization_id`**, taken f
 | GET | `/departments/`, `/departments/{id}` | ADMIN, MANAGER | Managers: own department. List supports `search` (name or description). Every department includes `employee_count` |
 | PUT, DELETE | `/departments/{id}` | ADMIN | DELETE is **refused with 409 while employees are assigned**. Add `?unassign_employees=true` to confirm explicitly: the department is deleted, employees are kept and become unassigned (never deleted). Department names are unique per organization, case-insensitively |
 | POST | `/employees/` | ADMIN | Creates the employee **and** its user. Optional `role` (`EMPLOYEE`/`TEAM_LEAD`/`MANAGER`) and `password` (so they can log in) |
-| GET | `/employees/` | ADMIN, MANAGER, TEAM_LEAD | `page`, `page_size`, `department_id`, `employment_status`, `search`; team leads see the organization's names for cross-department tasks, with phone numbers only for direct reports |
+| GET | `/employees/` | ADMIN, MANAGER, TEAM_LEAD | `page`, `page_size`, `department_id`, `employment_status`, `search`; team leads see the whole organization, for cross-department tasks |
 | GET | `/employees/me` | any user with a profile | |
 | GET | `/employees/{id}` | per matrix | |
 | PUT | `/employees/{id}` | ADMIN, MANAGER (limited) | Only sent fields change |

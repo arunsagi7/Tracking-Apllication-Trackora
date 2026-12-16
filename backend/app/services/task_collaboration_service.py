@@ -305,9 +305,6 @@ class TaskCollaborationService:
         is_requester = request.created_by_user_id == self.user.id
         if not is_requester and not self._can_receive(request):
             raise NotFoundError("Task request not found")
-        # The requester may close their own request (REJECT), but never accept it on the recipient's behalf.
-        if is_requester and data.decision == "ACCEPT":
-            raise ForbiddenError("You cannot accept a request you sent")
         if request.decision_status != TaskRequestStatus.PENDING:
             raise ConflictError("This task request has already been decided")
         request.decision_status = TaskRequestStatus.ACCEPTED if data.decision == "ACCEPT" else TaskRequestStatus.REJECTED
@@ -322,8 +319,6 @@ class TaskCollaborationService:
         request = self._request(request_id)
         if not self._can_receive(request):
             raise NotFoundError("Task request not found")
-        if request.created_by_user_id == self.user.id:
-            raise ForbiddenError("You cannot respond to a request you sent")
         if request.decision_status == TaskRequestStatus.REJECTED:
             raise ConflictError("This task request has already been closed")
         pending_round = self.db.scalar(select(TaskRequestRound).where(

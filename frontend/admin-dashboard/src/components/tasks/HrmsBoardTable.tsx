@@ -32,7 +32,7 @@ import { formatDisplayDate } from '@/utils/allocationDates'
 import { avatarColorFor, avatarInitials } from '@/utils/taskAvatar'
 import { taskService } from '@/services/taskService'
 import { toUserMessage } from '@/utils/apiError'
-import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel, REVIEW_OUTCOMES } from '@/utils/task'
+import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel } from '@/utils/task'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskAttachment, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
 
@@ -1065,7 +1065,7 @@ export function HrmsBoardTable({
                                 aria-label="Status options"
                                 className="w-44 rounded-lg border border-[#dfe1e6] bg-white py-1.5 shadow-[0_10px_30px_rgba(9,30,66,0.16)]"
                               >
-                                {STATUS_MENU_ITEMS.filter((item) => !isMyTask || !REVIEW_OUTCOMES.includes(item.value)).map((item) => {
+                                {STATUS_MENU_ITEMS.map((item) => {
                                   const active = task.status === item.value
                                   return (
                                     <button
