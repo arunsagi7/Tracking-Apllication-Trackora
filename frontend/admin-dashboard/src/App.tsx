@@ -78,7 +78,7 @@ export default function App() {
               <Route path="/me/task-requests" element={<TaskRequestsPage />} />
               <Route path="/me/departments" element={<TasksDepartmentsPage />} />
               <Route path="/me/departments/board" element={<ProjectBoardPage />} />
-              <Route path="/me/team-tasks" element={<Navigate to="/me/tasks?scope=team" replace />} />
+              <Route path="/me/team-tasks" element={<Navigate to="/me/departments" replace />} />
               <Route path="/me/activity" element={<MyActivityPage />} />
               <Route path="/me/apps" element={<MyAppsPage />} />
               <Route path="/me/history" element={<MyHistoryPage />} />

@@ -1,4 +1,4 @@
-import { Building2, ChartColumn, ClipboardList, History, Inbox, LayoutDashboard, Maximize, Minimize, UsersRound } from 'lucide-react'
+import { Building2, ChartColumn, ClipboardList, History, Inbox, LayoutDashboard, Maximize, Minimize } from 'lucide-react'
 import { NavLink, useLocation, useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
@@ -6,7 +6,6 @@ import { cn } from '@/utils/cn'
 const links = [
   { label: 'Dashboard', path: '/me/task-dashboard', icon: LayoutDashboard },
   { label: 'Tasks', path: '/me/tasks', icon: ClipboardList },
-  { label: 'Team Tasks', path: '/me/tasks?scope=team', icon: UsersRound, teamLeadOnly: true },
   { label: 'Task Requests', path: '/me/task-requests', icon: Inbox },
   { label: 'Departments', path: '/me/departments', icon: Building2, teamLeadOnly: true },
   { label: 'Reports', path: '/me/reports', icon: ChartColumn },
@@ -61,9 +60,9 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
         {links.filter((link) => !link.teamLeadOnly || role === 'TEAM_LEAD').map(({ label, path, icon: Icon }) => (
           <NavLink key={path} to={path} end className={({ isActive }) => cn(
             'inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors',
-            // /me/tasks and /me/tasks?scope=team share a path, so the query decides which one is current.
-            (path.startsWith('/me/tasks')
-              ? pathname === '/me/tasks' && (path.includes('scope=team') === (params.get('scope') === 'team'))
+            // Team work lives in the Departments tab; /me/tasks?scope=team is not "Tasks".
+            (path === '/me/tasks'
+              ? pathname === '/me/tasks' && params.get('scope') !== 'team'
               : isActive) ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526078] hover:bg-[#FDF2F8] hover:text-[#D14E9A]',
           )}>
             <Icon size={17} strokeWidth={1.9} aria-hidden />{label}
