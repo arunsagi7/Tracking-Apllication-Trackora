@@ -1,6 +1,9 @@
 """Per-task comments (HRMS port, Phase B8): threaded discussion, access-scoped."""
 
 from tests.conftest import make_org, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 BASE = "/api/v1/tasks"
 

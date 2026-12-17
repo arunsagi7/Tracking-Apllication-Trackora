@@ -7,6 +7,7 @@ import { taskService } from '@/services/taskService'
 import type { TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '@/utils/task'
 import { formatReportDate, formatReportHours } from '@/utils/taskReport'
+import { QUALITY_LABELS } from '@/utils/taskQuality'
 
 export function TaskCodePill({ code }: { code: string }) {
   return (
@@ -53,20 +54,13 @@ export function StatusPill({ status }: { status: TaskStatus }) {
   )
 }
 
-const QUALITY_LABELS: Record<TaskQuality, string> = {
-  EXCELLENT: 'Excellent',
-  GOOD: 'Good',
-  NEEDS_IMPROVEMENT: 'Needs Improvement',
-  REWORK_NEEDED: 'Rework Needed',
-  REJECTED: 'Rejected',
-}
 
 export function QualityPill({ quality }: { quality: TaskQuality | null | undefined }) {
   if (!quality) return <span className="text-xs text-[#9CA3AF]">—</span>
   const cls =
     quality === 'EXCELLENT' || quality === 'GOOD'
       ? 'bg-emerald-50 text-emerald-700'
-      : quality === 'NEEDS_IMPROVEMENT'
+      : quality === 'NEEDS_IMPROVEMENT' || quality === 'SATISFACTORY' || quality === 'BELOW_EXPECTATIONS'
         ? 'bg-amber-50 text-amber-700'
         : 'bg-rose-50 text-rose-700'
   return (

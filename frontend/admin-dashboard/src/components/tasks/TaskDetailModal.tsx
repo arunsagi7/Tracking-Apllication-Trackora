@@ -29,6 +29,7 @@ import type {
   TaskStatus,
   TaskUpdateInput,
 } from '@/types/task'
+import { QUALITY_LABELS } from '@/utils/taskQuality'
 
 interface Props {
   taskId: string
@@ -510,6 +511,55 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                     )
                   )}
                 </div>
+
+                {/* Inter-team workflow step (HRMS ITASK) */}
+                {task.inter_team_workflow_id && (
+                  <div className="rounded-xl border border-[#c7d2fe] bg-[#f5f3ff] p-4 text-[#4338ca]">
+                    <h3 className="mb-1 text-[13px] font-bold">
+                      {task.inter_team_code} · Series {task.inter_team_sequence} of {task.inter_team_total_steps}
+                    </h3>
+                    <p className="text-[12px] text-[#5b5b83]">
+                      {task.inter_team_is_active
+                        ? 'This series is active.'
+                        : 'This series unlocks when the previous series is submitted.'}{' '}
+                      Workflow status: {(task.inter_team_status ?? '').replaceAll('_', ' ') || '—'}
+                      {task.inter_team_current_step ? ` · current series ${task.inter_team_current_step}` : ''}
+                    </p>
+                  </div>
+                )}
+
+                {/* Multi-assignee task: each person's hours, status and review (HRMS TaskAssignment) */}
+                {(task.assignees?.length ?? 0) > 0 && (
+                  <div className="rounded-xl border border-[#e2e8f0] bg-white p-4">
+                    <h3 className="mb-3 text-[13px] font-bold text-[#172b4d]">Assignees ({task.assignees!.length})</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[480px] text-left text-[12px]">
+                        <thead className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748b]">
+                          <tr>
+                            <th className="py-1.5 pr-3">Person</th>
+                            <th className="py-1.5 pr-3">Allotted</th>
+                            <th className="py-1.5 pr-3">Logged</th>
+                            <th className="py-1.5 pr-3">Status</th>
+                            <th className="py-1.5">Quality</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#f1f5f9] text-[#334155]">
+                          {task.assignees!.map((a) => (
+                            <tr key={a.assignment_id}>
+                              <td className="py-2 pr-3 font-medium">{a.name}</td>
+                              <td className="py-2 pr-3">{Number(a.allotted_time || 0).toFixed(2)}h</td>
+                              <td className="py-2 pr-3">{Number(a.total_time_taken || 0).toFixed(2)}h</td>
+                              <td className="py-2 pr-3">{a.status.replaceAll('_', ' ')}</td>
+                              <td className="py-2">
+                                {a.quality_of_task ? `${QUALITY_LABELS[a.quality_of_task]}${a.rating ? ` · ${a.rating}/5` : ''}` : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {/* Recurring Schedule Card (Screenshots 6 & 7) */}
                 {isRecurring && (

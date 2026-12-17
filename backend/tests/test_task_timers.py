@@ -1,6 +1,9 @@
 """Task timers & pause logs (HRMS port, Phase B2): sessions, pause/resume, totals, single active timer."""
 
 from tests.conftest import make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 BASE = "/api/v1/tasks"
 

@@ -45,7 +45,7 @@ export function loadLogo(app: ApplicationActivity): Promise<HTMLImageElement | n
   return p
 }
 
-const FONT = '"Inter Variable", Inter, "Segoe UI", system-ui, sans-serif'
+const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif'
 
 function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath()

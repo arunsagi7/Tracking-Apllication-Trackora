@@ -8,6 +8,9 @@ derived from the organization's attendance settings (default: Monâ€“Fri, 09:00â€
 from datetime import datetime, timezone
 
 from tests.conftest import make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 TASKS = "/api/v1/tasks"
 

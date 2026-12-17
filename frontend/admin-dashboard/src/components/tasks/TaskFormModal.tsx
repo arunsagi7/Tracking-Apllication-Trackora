@@ -9,7 +9,8 @@ import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import { toUserMessage } from '@/utils/apiError'
 import type { EmployeeRecord } from '@/types/employee'
-import type { Task, TaskCreateInput, TaskPriority } from '@/types/task'
+import type { Task, TaskCreateInput, TaskPriority, WorkspaceScope } from '@/types/task'
+import { reporterLabel } from '@/utils/taskReporters'
 
 const INPUT = 'h-11 w-full rounded-lg border border-[#e5e7eb] bg-[#f3f4f6] px-3 text-sm text-ink outline-none transition focus:border-[#D14E9A] focus:ring-2 focus:ring-pink-100'
 const LABEL = 'mb-1.5 block text-[11.5px] font-bold uppercase tracking-[0.05em] text-[#1e293b]'
@@ -321,6 +322,8 @@ interface Props {
   defaults?: { project_name?: string; assigned_to_employee_id?: string; department_id?: string | null }
   extraEmployees?: EmployeeRecord[]
   recurring?: boolean
+  /** Which workspace the task is created from (HRMS rules differ for team and department boards). */
+  workspaceScope?: WorkspaceScope
   onClose: () => void
   onSaved: (task?: Task) => void
 }
@@ -343,7 +346,7 @@ function deadlineFromDuration(startDate: string, hours: string, minutes: string)
   }
 }
 
-export function TaskFormModal({ task, defaults, extraEmployees = [], recurring = false, onClose, onSaved }: Props) {
+export function TaskFormModal({ task, defaults, extraEmployees = [], recurring = false, workspaceScope, onClose, onSaved }: Props) {
   const editing = Boolean(task)
   const currentUser = useAuthStore((s) => s.user)
   const defaultSelfAssignee = ['EMPLOYEE', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
@@ -357,7 +360,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
     }
     return { ...firstPage, items: allEmployees }
   }, true, { live: false })
-  const departments = useRemote('task-departments', () => departmentService.listAll(), true, { live: false })
+  const departments = useRemote('task-departments', () => departmentService.listAll().catch(() => taskService.departmentOptions()), true, { live: false })
   const projects = useRemote(`task-project-options-${defaults?.department_id ?? task?.department_id ?? 'all'}-${recurring ? 'RECURRING' : 'NORMAL'}`, () =>
     taskService.listProjects({ department_id: defaults?.department_id ?? task?.department_id ?? undefined, mode: recurring ? 'RECURRING' : 'NORMAL' }),
     true,
@@ -381,6 +384,12 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   }))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // HRMS "Assign to multiple people": admins, managers and team leads, new normal tasks only.
+  const canMultiAssign = !editing && !recurring && ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
+  const [multiAssign, setMultiAssign] = useState(false)
+  const [multiIds, setMultiIds] = useState<string[]>([])
+  const [multiHours, setMultiHours] = useState<Record<string, string>>({})
+  const multiTotalHours = multiIds.reduce((sum, id) => sum + (Number(multiHours[id]) || 0), 0)
   const canLoadReporterOptions = ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
   const reporters = useRemote(
     `task-reporter-options-${form.department_id || 'none'}`,
@@ -424,20 +433,35 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
     }
     return { value: employee.id, label: `${name} (${employee.employee_code})` }
   })
-  const reporterOptions = (reporters.data ?? []).map((reporter) => {
-    if (reporter.role === 'TEAM_LEAD') {
-      const department = reporter.department_name ? `(${reporter.department_name})` : ''
-      return {
-        value: reporter.user_id,
-        label: reporter.team_lead_order != null ? `TL - ${reporter.team_lead_order}: ${reporter.name}${department}` : `TL: ${reporter.name}${department}`,
-      }
-    }
-    return { value: reporter.user_id, label: `${reporter.name} (Admin)` }
-  })
+  const reporterOptions = (reporters.data ?? []).map((reporter) => ({ value: reporter.user_id, label: reporterLabel(reporter) }))
 
   const updateDuration = (hours: string, minutes: string, startDate = form.start_date) => {
     const due = deadlineFromDuration(startDate, hours, minutes)
     set({ allotted_hours: hours, allotted_minutes: minutes, ...(due ? due : {}) })
+  }
+
+  const toggleMultiAssign = (enabled: boolean) => {
+    setMultiAssign(enabled)
+    if (enabled) {
+      const first = form.assigned_to_employee_id
+      const existing = Number(form.allotted_hours || 0) + Number(form.allotted_minutes || 0) / 60
+      setMultiIds(first ? [first] : [])
+      setMultiHours(first && existing > 0 ? { [first]: String(Math.round(existing * 100) / 100) } : {})
+    } else {
+      const first = multiIds[0] ?? ''
+      const hours = Number(multiHours[first] || 0)
+      set({
+        assigned_to_employee_id: first,
+        allotted_hours: String(Math.floor(hours)),
+        allotted_minutes: String(Math.round((hours % 1) * 60)),
+      })
+      setMultiIds([])
+      setMultiHours({})
+    }
+  }
+  const toggleMultiPerson = (employeeId: string, on: boolean) => {
+    setMultiIds((ids) => (on ? [...ids, employeeId] : ids.filter((id) => id !== employeeId)))
+    if (!on) setMultiHours((hours) => Object.fromEntries(Object.entries(hours).filter(([id]) => id !== employeeId)))
   }
 
   const submit = async (event: FormEvent) => {
@@ -445,6 +469,31 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
     setError(null)
     const taskName = form.task_name.trim()
     if (!taskName) return setError('Task name is required.')
+    if (multiAssign) {
+      if (multiIds.length < 2) return setError('Select at least two assignees for a multi-assignee task.')
+      const hoursEach = multiIds.map((id) => Number(multiHours[id] || 0))
+      if (hoursEach.some((h) => !Number.isFinite(h) || h <= 0)) return setError("Enter each person's allotted hours.")
+      setBusy(true)
+      try {
+        onSaved(await taskService.create({
+          task_name: taskName,
+          assignees: multiIds.map((employee_id, index) => ({ employee_id, allotted_time: Math.round(hoursEach[index]! * 100) / 100 })),
+          workspace_scope: workspaceScope,
+          reporter_user_id: form.reporter_user_id || null,
+          department_id: form.department_id || null,
+          project_name: form.project_name.trim(),
+          task_details: form.task_details.trim(),
+          priority: form.priority,
+          start_date: form.start_date || null,
+          due_date: form.due_date || null,
+          due_time: form.due_time || null,
+        }))
+      } catch (submitError) {
+        setError(toUserMessage(submitError))
+        setBusy(false)
+      }
+      return
+    }
     const hours = Number(form.allotted_hours || 0)
     const minutes = Number(form.allotted_minutes || 0)
     if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || minutes < 0 || minutes > 59) {
@@ -468,6 +517,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
       due_date: recurring && !editing ? null : form.due_date || null,
       due_time: recurring && !editing ? null : form.due_time || null,
       allotted_time: Math.round((hours + minutes / 60) * 100) / 100,
+      ...(editing ? {} : { workspace_scope: workspaceScope }),
     }
     setBusy(true)
     try {
@@ -491,7 +541,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   const title = editing ? 'Edit Task' : recurring ? 'Create Recurring Task' : 'Create Task'
 
   return (
-    <Modal title={<span className="flex items-center gap-2"><Sparkles size={17} className="text-[#D14E9A]" aria-hidden />{title}</span>} ariaLabel={title} titleClassName="font-[Poppins] text-base font-bold text-[#1f2937]" onClose={onClose} busy={busy} panelClassName="max-w-3xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl">
+    <Modal title={<span className="flex items-center gap-2"><Sparkles size={17} className="text-[#D14E9A]" aria-hidden />{title}</span>} ariaLabel={title} titleClassName="font-sans text-base font-bold text-[#1f2937]" onClose={onClose} busy={busy} panelClassName="max-w-3xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl">
       <form className="task-form-typography space-y-4 px-6 py-5 text-sm sm:px-8" onSubmit={(event) => void submit(event)}>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -517,17 +567,53 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className={LABEL} htmlFor="t-assignee">Assignee</label>
-            <TaskSelect id="t-assignee" value={form.assigned_to_employee_id} placeholder={recurring ? 'Assign now or later' : 'Unassigned (Backlog)'} options={assigneeOptions} onChange={(assigneeId) => {
-              const assignee = options.find((employee) => employee.id === assigneeId)
-              set({ assigned_to_employee_id: assigneeId, ...(assignee ? { department_id: assignee.department_id ?? '' } : {}) })
-            }} />
+            <label className={LABEL} htmlFor="t-assignee">{multiAssign ? 'Assignees' : 'Assignee'}</label>
+            {multiAssign ? (
+              <div id="t-assignee" role="group" aria-label="Assignees" className="max-h-44 overflow-y-auto rounded-lg border border-[#f3c5e0] bg-white p-1.5">
+                {assigneeOptions.map((option) => (
+                  <label key={option.value} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-[13.5px] text-[#344054] hover:bg-[#fbf1f7]">
+                    <input type="checkbox" className="h-4 w-4 accent-[#D14E9A]" checked={multiIds.includes(option.value)} onChange={(event) => toggleMultiPerson(option.value, event.target.checked)} />
+                    {option.label}
+                  </label>
+                ))}
+                {!assigneeOptions.length && <p className="px-2 py-2 text-xs text-[#98a2b3]">No options available</p>}
+              </div>
+            ) : (
+              <TaskSelect id="t-assignee" value={form.assigned_to_employee_id} placeholder={recurring ? 'Assign now or later' : 'Unassigned (Backlog)'} options={assigneeOptions} onChange={(assigneeId) => {
+                const assignee = options.find((employee) => employee.id === assigneeId)
+                set({ assigned_to_employee_id: assigneeId, ...(assignee ? { department_id: assignee.department_id ?? '' } : {}) })
+              }} />
+            )}
+            {canMultiAssign && (
+              <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-[13px] text-[#334155]">
+                <input type="checkbox" className="h-4 w-4 accent-[#D14E9A]" checked={multiAssign} onChange={(event) => toggleMultiAssign(event.target.checked)} />
+                Assign to multiple people
+              </label>
+            )}
             {employees.error && <p className="mt-1 text-xs text-rose-600">{employees.error}</p>}
           </div>
           <div>
             <label className={LABEL} htmlFor="t-priority"><span className="mr-1 text-rose-500">*</span>Priority</label>
             <TaskSelect id="t-priority" value={form.priority} placeholder="Select priority" options={PRIORITIES.map((priority) => ({ value: priority, label: priority[0] + priority.slice(1).toLowerCase() }))} onChange={(priority) => set({ priority: priority as TaskPriority })} />
           </div>
+          {multiAssign && (
+            <div className="rounded-lg border border-[#f0d2e3] bg-[#fffafd] p-3 sm:col-span-2">
+              <p className="mb-2.5 text-xs text-[#475569]">Set each person's allotted hours. The task total is calculated automatically.</p>
+              {multiIds.map((id) => {
+                const label = assigneeOptions.find((option) => option.value === id)?.label ?? id
+                return (
+                  <div key={id} className="mt-2 grid grid-cols-[1fr_150px] items-center gap-3">
+                    <span className="truncate text-[13px] text-[#1e293b]">{label}</span>
+                    <label className="flex items-center">
+                      <input aria-label={`Allotted hours for ${label}`} type="number" min="0" max="999999" step="0.25" className={`${INPUT} h-9 rounded-r-none bg-white`} value={multiHours[id] ?? ''} placeholder="0" onChange={(event) => setMultiHours((hours) => ({ ...hours, [id]: event.target.value }))} />
+                      <span className="flex h-9 items-center rounded-r-lg border border-l-0 border-[#f3c5e0] bg-white px-2.5 text-xs">hrs</span>
+                    </label>
+                  </div>
+                )
+              })}
+              {!multiIds.length && <p className="text-xs text-[#94a3b8]">Select one or more people above to set their hours.</p>}
+            </div>
+          )}
         </div>
 
         <div>
@@ -539,11 +625,11 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
           <label className={LABEL}><span className="mr-1 text-rose-500">*</span>Allotted time</label>
           <div className="grid max-w-md grid-cols-2 gap-4">
             <label className="flex min-w-0 items-center">
-              <input aria-label="Allotted hours" type="number" min="0" max="100000" step="1" placeholder="0" className={`${INPUT} rounded-r-none`} value={form.allotted_hours} onChange={(event) => updateDuration(event.target.value, form.allotted_minutes)} />
+              <input aria-label="Allotted hours" type="number" min="0" max="100000" step="1" placeholder="0" disabled={multiAssign} className={`${INPUT} rounded-r-none disabled:opacity-70`} value={multiAssign ? String(Math.floor(multiTotalHours)) : form.allotted_hours} onChange={(event) => updateDuration(event.target.value, form.allotted_minutes)} />
               <span className="flex h-11 items-center rounded-r-lg border border-l-0 border-[#f3c5e0] bg-white px-3 text-sm">hrs</span>
             </label>
             <label className="flex min-w-0 items-center">
-              <input aria-label="Allotted minutes" type="number" min="0" max="59" step="5" placeholder="0" className={`${INPUT} rounded-r-none`} value={form.allotted_minutes} onChange={(event) => updateDuration(form.allotted_hours, event.target.value)} />
+              <input aria-label="Allotted minutes" type="number" min="0" max="59" step="5" placeholder="0" disabled={multiAssign} className={`${INPUT} rounded-r-none disabled:opacity-70`} value={multiAssign ? String(Math.round((multiTotalHours % 1) * 60)) : form.allotted_minutes} onChange={(event) => updateDuration(form.allotted_hours, event.target.value)} />
               <span className="flex h-11 items-center rounded-r-lg border border-l-0 border-[#f3c5e0] bg-white px-3 text-sm">mins</span>
             </label>
           </div>

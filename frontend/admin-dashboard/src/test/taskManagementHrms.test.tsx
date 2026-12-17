@@ -13,8 +13,11 @@ import MyTasksPage from '@/pages/Employee/MyTasksPage'
 import { TaskReportPanel } from '@/components/tasks/TaskReportPanel'
 import { departmentService, employeeService, adminService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
+import { attendanceService } from '@/services/attendanceService'
 import { useAuthStore } from '@/stores/authStore'
+import type { Task } from '@/types/task'
 
+vi.mock('@/services/attendanceService', () => ({ attendanceService: { myStatus: vi.fn() } }))
 vi.mock('@/services/taskService', () => ({
   taskService: {
     reportAdmin: vi.fn(),
@@ -31,6 +34,9 @@ vi.mock('@/services/taskService', () => ({
     reporterOptions: vi.fn(),
     listDepartmentRequests: vi.fn(),
     listMine: vi.fn(),
+    workspace: vi.fn(),
+    reviewQueue: vi.fn(),
+    listRecurring: vi.fn(),
     start: vi.fn(),
     pause: vi.fn(),
     resume: vi.fn(),
@@ -69,12 +75,44 @@ vi.mock('@/services/employeeService', () => ({
 }))
 
 const mockTask = vi.mocked(taskService)
+const mockAttendance = vi.mocked(attendanceService)
+
+// MyTasksPage reads the HRMS workspace endpoint; serve it from each test's listMine data so the tests keep
+// describing their tasks in one place. Approved cross-department requests belong to the External bucket.
+function bridgeWorkspace() {
+  mockTask.workspace.mockImplementation(async (params) => {
+    const mode = params?.mode === 'recurring' ? 'recurring' : 'normal'
+    const result = await mockTask.listMine({ page: 1, page_size: 100, mode })
+    const items = (result?.items ?? []) as Task[]
+    return params?.bucket === 'external'
+      ? items.filter((t) => t.department_request_status === 'approved')
+      : items.filter((t) => t.department_request_status !== 'approved')
+  })
+  mockTask.reviewQueue.mockResolvedValue([])
+  mockTask.reporterOptions.mockResolvedValue([])
+  mockAttendance.myStatus.mockResolvedValue({ active_session: { id: 's1' } } as never)
+}
 const mockEmp = vi.mocked(employeeService)
 const mockDept = vi.mocked(departmentService)
 const mockAdmin = vi.mocked(adminService)
 
+// An empty department board (TasksDepartmentsPage now opens the board in place).
+function mockEmptyBoard() {
+  mockTask.projectSummary.mockResolvedValue({
+    total: 0, backlog: 0, active: 0, in_review: 0, completed: 0, cancelled: 0, completion_percentage: 0,
+    total_hours: 0, allotted_hours: 0, by_status: [], by_priority: [], by_quality: [],
+  })
+  mockTask.projectTasks.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, pages: 0 })
+  mockTask.listProjects.mockResolvedValue([])
+  mockTask.listRecurring.mockResolvedValue([])
+  mockTask.workspace.mockResolvedValue([])
+  mockEmp.list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, pages: 1 })
+  mockAdmin.list.mockResolvedValue([])
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
+  bridgeWorkspace()
   useAuthStore.setState({
     user: {
       id: 'u-admin',
@@ -419,6 +457,7 @@ describe('HRMS Tasks workspace integration', () => {
         employee_count: 8,
       },
     ])
+    mockEmptyBoard()
 
     render(
       <MemoryRouter>
@@ -430,8 +469,16 @@ describe('HRMS Tasks workspace integration', () => {
     expect(screen.getByText('Total Departments')).toBeInTheDocument()
 
     await userEvent.click(screen.getByText('Engineering'))
-    expect(await screen.findByText('Engineering Department')).toBeInTheDocument()
-    expect(screen.getByText('2 Modes')).toBeInTheDocument()
+    // The department opens straight into its HRMS board, with the three task modes.
+    expect(await screen.findByRole('heading', { name: 'Engineering Tasks' })).toBeInTheDocument()
+    for (const label of ['Normal Tasks', 'Recurring Tasks', 'Inter-Team Tasks']) {
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Recurring Tasks' }))
+    expect(await screen.findByRole('button', { name: /Schedule/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Inter-Team Tasks' }))
+    expect(await screen.findByText(/Inter-team workflows run their series one after another/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Schedule/ })).not.toBeInTheDocument()
   })
 
   it('renders Team Access with Reporting To, Admins tab, and 2-step Bulk Upload modal', async () => {
@@ -1056,6 +1103,10 @@ describe('HRMS Tasks workspace integration', () => {
     await user.click(screen.getByRole('button', { name: 'Recurring Tasks' }))
     expect(await screen.findByText('Recurring Mode')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Trello/i })).not.toBeInTheDocument()
+    // HRMS: recurring mode adds the Schedule tab, and switching mode returns to Summary.
+    expect(screen.getByRole('tab', { name: /Schedule/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Summary/i })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('tab', { name: /^List$/i }))
     expect(await screen.findByText('RTASK-1')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /Create Task/i }).length).toBeGreaterThanOrEqual(1) // toolbar and table footer
   })
@@ -1065,16 +1116,19 @@ describe('HRMS Tasks workspace integration', () => {
     mockEmp.get.mockResolvedValue({ id: 'e-tl', department_id: 'd1', department: { id: 'd1', name: 'Tech' } } as never)
     mockDept.listAll.mockResolvedValue([{ id: 'd1', organization_id: 'org-1', name: 'Tech', description: null, created_at: '', employee_count: 1 }])
     mockTask.overview.mockResolvedValue({ department_count: 0, project_count: 0, task_count: 0, departments: [] })
+    mockEmptyBoard()
     mockTask.listDepartmentRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 1, pages: 0 })
     render(
       <MemoryRouter initialEntries={['/me/departments']}>
         <Routes>
           <Route path="/me/departments" element={<TasksDepartmentsPage />} />
-          <Route path="/me/departments/board" element={<p>team lead board</p>} />
+          <Route path="/tasks/*" element={<p>staff area</p>} />
         </Routes>
       </MemoryRouter>,
     )
-    await userEvent.click((await screen.findAllByRole('button', { name: /Normal/ }))[0])
-    expect(await screen.findByText('team lead board')).toBeInTheDocument()
+    // A team lead lands directly on their own department's board, still inside /me.
+    expect(await screen.findByRole('heading', { name: 'Tech Tasks' })).toBeInTheDocument()
+    expect(screen.queryByText('staff area')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Back/ })).toHaveAttribute('href', '/me/departments')
   })
 })

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Building2, Columns3, FolderKanban, LayoutGrid, Plus, Rows3 } from 'lucide-react'
+import { Building2, Columns3, FolderKanban, LayoutGrid, Plus, Rows3, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Card } from '@/components/common/Card'
 import { Button } from '@/components/common/Button'
@@ -15,7 +15,10 @@ import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import { cn } from '@/utils/cn'
 import { formatHours, taskCodeLabel, TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS } from '@/utils/task'
-import type { DepartmentOverview, ProjectOverview, Task, TaskProjectMode } from '@/types/task'
+import type { DepartmentOverview, ProjectOverview, Task, TaskProject, TaskProjectMode } from '@/types/task'
+import { useAuthStore } from '@/stores/authStore'
+import { toUserMessage } from '@/utils/apiError'
+import { canDeleteTaskProject } from '@/utils/taskProjects'
 
 type BucketKey = 'not_started' | 'in_progress' | 'in_review' | 'on_hold' | 'completed'
 
@@ -150,6 +153,23 @@ export default function ProjectsPage() {
   const catalog = useRemote('task-project-catalog', () => taskService.listProjects())
   const departments = useRemote('task-project-departments', () => departmentService.listAll())
   const refresh = () => overview.reload()
+  const currentUser = useAuthStore((state) => state.user)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [catalogError, setCatalogError] = useState<string | null>(null)
+  const deleteProject = async (project: TaskProject) => {
+    if (!window.confirm(`Delete this project?\n\nThis will delete “${project.project_name}” and all of its tasks. Projects with recorded work can't be deleted.`)) return
+    setDeletingId(project.id)
+    setCatalogError(null)
+    try {
+      await taskService.deleteProject(project.id)
+      catalog.reload()
+      refresh()
+    } catch (err) {
+      setCatalogError(toUserMessage(err))
+    } finally {
+      setDeletingId(null)
+    }
+  }
   const createProject = async () => {
     setProjectError(null)
     if (!projectName.trim()) { setProjectError('Enter a project name.'); return }
@@ -170,7 +190,8 @@ export default function ProjectsPage() {
       {catalogOpen && <Modal title="Task project catalog" description="Projects available to normal and recurring tasks." onClose={() => setCatalogOpen(false)}>
         <div className="max-h-[65vh] space-y-4 overflow-y-auto p-5">
           <div className="flex justify-end"><Button variant="primary" className="bg-[#D14E9A] hover:bg-[#B83681]" onClick={() => { setProjectName(''); setProjectDepartment(''); setProjectMode('NORMAL'); setCatalogOpen(false); setCreateProjectOpen(true) }}><Plus size={14} /> New project</Button></div>
-          {catalog.loading ? <div className="flex justify-center py-10"><HrmsSpinner tip="Loading project catalog..." /></div> : catalog.error ? <p className="text-sm text-rose-600">{catalog.error}</p> : (catalog.data ?? []).length === 0 ? <EmptyState icon={FolderKanban} title="No catalog projects" description="Create a project to make it available in the task workspace." /> : <div className="overflow-x-auto rounded-xl border border-[#F3E8EE]"><table className="w-full min-w-[620px] text-sm"><thead className="bg-[#FFFBFE] text-left text-xs uppercase tracking-wide text-ink-faint"><tr>{['Project name', 'Department', 'Mode', 'Created'].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead><tbody>{catalog.data?.map((project) => <tr key={project.id} className="border-t border-line/70"><td className="px-4 py-3 font-semibold text-ink">{project.project_name}</td><td className="px-4 py-3 text-ink-muted">{project.department_name || 'Organization wide'}</td><td className="px-4 py-3"><span className="rounded-full bg-[#FDF2F8] px-2 py-1 text-xs font-semibold text-[#B83681]">{project.mode === 'NORMAL' ? 'Normal' : 'Recurring'}</span></td><td className="px-4 py-3 text-ink-muted">{new Date(project.created_at).toLocaleDateString()}</td></tr>)}</tbody></table></div>}
+          {catalogError && <p role="alert" className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{catalogError}</p>}
+          {catalog.loading ? <div className="flex justify-center py-10"><HrmsSpinner tip="Loading project catalog..." /></div> : catalog.error ? <p className="text-sm text-rose-600">{catalog.error}</p> : (catalog.data ?? []).length === 0 ? <EmptyState icon={FolderKanban} title="No catalog projects" description="Create a project to make it available in the task workspace." /> : <div className="overflow-x-auto rounded-xl border border-[#F3E8EE]"><table className="w-full min-w-[620px] text-sm"><thead className="bg-[#FFFBFE] text-left text-xs uppercase tracking-wide text-ink-faint"><tr>{['Project name', 'Department', 'Mode', 'Created', ''].map((h, i) => <th key={h || `col-${i}`} className="px-4 py-3 font-semibold">{h || <span className="sr-only">Actions</span>}</th>)}</tr></thead><tbody>{catalog.data?.map((project) => <tr key={project.id} className="border-t border-line/70"><td className="px-4 py-3 font-semibold text-ink">{project.project_name}</td><td className="px-4 py-3 text-ink-muted">{project.department_name || 'Organization wide'}</td><td className="px-4 py-3"><span className="rounded-full bg-[#FDF2F8] px-2 py-1 text-xs font-semibold text-[#B83681]">{project.mode === 'NORMAL' ? 'Normal' : 'Recurring'}</span></td><td className="px-4 py-3 text-ink-muted">{new Date(project.created_at).toLocaleDateString()}</td><td className="px-4 py-3 text-right">{canDeleteTaskProject(project, currentUser) && <button type="button" disabled={deletingId === project.id} onClick={() => void deleteProject(project)} aria-label={`Delete project ${project.project_name}`} className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"><Trash2 size={13} aria-hidden /> Delete</button>}</td></tr>)}</tbody></table></div>}
         </div>
       </Modal>}
 

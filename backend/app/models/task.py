@@ -46,8 +46,13 @@ class TaskStatus(StrEnum):
 
 
 class TaskQuality(StrEnum):
+    # The five HRMS review levels.
     EXCELLENT = "EXCELLENT"
     GOOD = "GOOD"
+    SATISFACTORY = "SATISFACTORY"
+    BELOW_EXPECTATIONS = "BELOW_EXPECTATIONS"
+    UNSATISFACTORY = "UNSATISFACTORY"
+    # Earlier Trakora values, kept so reviews already recorded with them still load.
     NEEDS_IMPROVEMENT = "NEEDS_IMPROVEMENT"
     REWORK_NEEDED = "REWORK_NEEDED"
     REJECTED = "REJECTED"
@@ -75,6 +80,7 @@ class Task(TimestampMixin, Base):
         Index("ix_tasks_org_department", "organization_id", "department_id"),
         Index("ix_tasks_department_request_status", "organization_id", "department_request_status"),
         Index("ix_tasks_recurring_source_date", "recurring_source_id", "generated_for_date"),
+        Index("ix_tasks_inter_team_workflow", "inter_team_workflow_id", "inter_team_sequence"),
         Index(
             "uq_tasks_recurring_source_day", "recurring_source_id", "generated_for_date", unique=True,
             postgresql_where=text("recurring_source_id IS NOT NULL"),
@@ -167,6 +173,13 @@ class Task(TimestampMixin, Base):
         ForeignKey("recurring_task_definitions.id", ondelete="SET NULL"), nullable=True
     )
     generated_for_date: Mapped[date | None] = mapped_column(Date)
+
+    # Inter-team workflow step linkage (ITASK-n). Steps remain ordinary tasks.
+    inter_team_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inter_team_workflows.id", ondelete="CASCADE"), nullable=True
+    )
+    inter_team_sequence: Mapped[int | None] = mapped_column(SmallInteger)
+    inter_team_is_active: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class RecurringTaskDefinition(TimestampMixin, Base):

@@ -1,6 +1,6 @@
 /* Dashboard parts of the approved "Employee Activity Tree" design, scoped to .eat-shell. */
 .eat-shell {
-  --font: 'Inter Variable', Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font: var(--font-dashboard);
   --ink: #0f172a;
   --muted: #64748b;
   --glass: rgba(255, 255, 255, 0.58);

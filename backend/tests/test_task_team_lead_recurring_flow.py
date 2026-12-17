@@ -6,6 +6,8 @@ import pytest
 
 from tests.conftest import bearer, employee_payload, make_staff, mint_token, org_headers
 
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
+
 
 TASKS = "/api/v1/tasks"
 DEPTS = "/api/v1/departments"
@@ -165,7 +167,8 @@ def test_cross_department_task_waits_for_approval_but_can_be_reassigned_by_editi
 
     pending = client.post(f"{TASKS}/", json={"task_name": "B", "assigned_to_employee_id": outsider["id"]},
                           headers=lead["headers"]).json()
-    assert pending["department_request_status"] == "pending" and pending["assigned_to_employee_id"] is None
+    # HRMS: the chosen assignee stays on the request; it only joins their workload once approved.
+    assert pending["department_request_status"] == "pending" and pending["assigned_to_employee_id"] == outsider["id"]
 
     task = client.post(f"{TASKS}/", json={"task_name": "A", "assigned_to_employee_id": colleague["id"]},
                        headers=lead["headers"]).json()

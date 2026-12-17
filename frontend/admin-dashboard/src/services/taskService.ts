@@ -28,6 +28,13 @@ import type {
   TaskOverview,
   RecurringTaskCreateInput,
   RecurringTaskDefinition,
+  RecurringTaskUpdateInput,
+  RecurringToggleResult,
+  InterTeamCreateInput,
+  InterTeamCreateResult,
+  TaskMode,
+  WorkspaceBucket,
+  WorkspaceScope,
   ProjectSummary,
   TaskBucket,
   TimelinePoint,
@@ -60,8 +67,36 @@ export const taskService = {
   listProjects(params?: { department_id?: string; mode?: TaskProjectMode }): Promise<TaskProject[]> {
     return apiClient.get<TaskProject[]>('/tasks/projects', { params: clean(params ?? {}) }).then((r) => r.data)
   },
+  /** Every department (HRMS shows them all to team leads and employees, who may not read the department admin list). */
+  departmentOptions(): Promise<Array<{ id: string; name: string; employee_count: number }>> {
+    return apiClient.get<Array<{ id: string; name: string; employee_count: number }>>('/tasks/department-options').then((r) => r.data)
+  },
   reporterOptions(params?: { department_id?: string }): Promise<TaskReporterOption[]> {
     return apiClient.get<TaskReporterOption[]>('/tasks/reporter-options', { params: clean(params ?? {}) }).then((r) => r.data)
+  },
+  /** HRMS: only the project's creator may delete it, and only while no work is recorded on its tasks. */
+  deleteProject(id: string): Promise<void> {
+    return apiClient.delete(`/tasks/projects/${id}`).then(() => undefined)
+  },
+  /** One HRMS workspace list: a scope (my tasks, my team, a department board...), a tab bucket and a mode. */
+  workspace(params: {
+    scope?: WorkspaceScope
+    bucket?: WorkspaceBucket
+    mode?: TaskMode | 'all'
+    department_id?: string
+    project_name?: string
+    outcome_status?: '' | 'approved' | 'rejected'
+    request_status?: 'pending' | 'rejected'
+  }): Promise<Task[]> {
+    return apiClient.get<Task[]>('/tasks/workspace', { params: clean(params) }).then((r) => r.data)
+  },
+  /** Work waiting on my review: everything for admins/managers; direct reports and own workflows for a team lead. */
+  reviewQueue(): Promise<Task[]> {
+    return apiClient.get<Task[]>('/tasks/review-queue').then((r) => r.data)
+  },
+  /** Create an ordered inter-team workflow (ITASK) of 1-20 series. */
+  createInterTeam(input: InterTeamCreateInput): Promise<InterTeamCreateResult> {
+    return apiClient.post<InterTeamCreateResult>('/tasks/inter-team', input).then((r) => r.data)
   },
   createProject(input: { project_name: string; department_id?: string | null; mode?: TaskProjectMode }): Promise<TaskProject> {
     return apiClient.post<TaskProject>('/tasks/projects', clean(input)).then((r) => r.data)
@@ -164,8 +199,19 @@ export const taskService = {
   createRecurring(input: RecurringTaskCreateInput): Promise<RecurringTaskDefinition> {
     return apiClient.post<RecurringTaskDefinition>('/tasks/recurring', input).then((r) => r.data)
   },
-  listRecurring(): Promise<RecurringTaskDefinition[]> {
-    return apiClient.get<RecurringTaskDefinition[]>('/tasks/recurring').then((r) => r.data)
+  listRecurring(params?: { scope?: WorkspaceScope; department_id?: string; project_name?: string }): Promise<RecurringTaskDefinition[]> {
+    return apiClient.get<RecurringTaskDefinition[]>('/tasks/recurring', { params: clean(params ?? {}) }).then((r) => r.data)
+  },
+  getRecurring(id: string): Promise<RecurringTaskDefinition> {
+    return apiClient.get<RecurringTaskDefinition>(`/tasks/recurring/${id}`).then((r) => r.data)
+  },
+  /** Creator only. Future occurrences that have not started follow the new rule. */
+  updateRecurring(id: string, input: RecurringTaskUpdateInput): Promise<RecurringTaskDefinition> {
+    return apiClient.patch<RecurringTaskDefinition>(`/tasks/recurring/${id}`, stripUndefined(input)).then((r) => r.data)
+  },
+  /** Creator only. Skips one scheduled date, or brings a skipped date back. */
+  toggleRecurringDate(id: string, day: string): Promise<RecurringToggleResult> {
+    return apiClient.post<RecurringToggleResult>(`/tasks/recurring/${id}/toggle-date`, { day }).then((r) => r.data)
   },
   stopRecurring(id: string): Promise<void> {
     return apiClient.post(`/tasks/recurring/${id}/stop`).then(() => undefined)
@@ -183,7 +229,7 @@ export const taskService = {
     return apiClient.post<Task>(`/tasks/${id}/resume`).then((r) => r.data)
   },
   submit(id: string, input: TaskSubmitInput): Promise<Task> {
-    return apiClient.post<Task>(`/tasks/${id}/submit`, input).then((r) => r.data)
+    return apiClient.post<Task>(`/tasks/${id}/submit`, clean(input)).then((r) => r.data)
   },
 
   // shared

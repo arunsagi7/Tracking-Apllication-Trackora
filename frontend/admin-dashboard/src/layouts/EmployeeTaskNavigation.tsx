@@ -1,4 +1,4 @@
-import { Building2, ChartColumn, ClipboardList, History, Inbox, LayoutDashboard, Maximize, Minimize } from 'lucide-react'
+import { Building2, ChartColumn, ClipboardList, History, Inbox, LayoutDashboard, Maximize, Minimize, UsersRound } from 'lucide-react'
 import { NavLink, useLocation, useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
@@ -6,6 +6,7 @@ import { cn } from '@/utils/cn'
 const links = [
   { label: 'Dashboard', path: '/me/task-dashboard', icon: LayoutDashboard },
   { label: 'Tasks', path: '/me/tasks', icon: ClipboardList },
+  { label: 'Team Tasks', path: '/me/tasks?scope=team', icon: UsersRound, teamLeadOnly: true },
   { label: 'Task Requests', path: '/me/task-requests', icon: Inbox },
   { label: 'Departments', path: '/me/departments', icon: Building2, teamLeadOnly: true },
   { label: 'Reports', path: '/me/reports', icon: ChartColumn },
@@ -27,13 +28,13 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
       : pathname === '/me/task-requests' ? 'Task Requests'
       : pathname === '/me/reports' ? 'Reports'
         : pathname === '/me/audit-history' ? 'Audit History'
-          : params.get('mode') === 'recurring' ? 'Recurring Tasks' : 'Normal Tasks'
+          : `${params.get('scope') === 'team' ? 'Team ' : ''}${params.get('mode') === 'recurring' ? 'Recurring Tasks' : params.get('mode') === 'interteam' ? 'Inter-Team Tasks' : 'Normal Tasks'}`
   const subtitle = title === 'Dashboard' ? 'Tasks overview, capacity and allocation'
     : title === 'Task Requests' ? 'Requests, responses and follow-ups'
       : title === 'Reports' ? 'Task progress, workload and review results'
       : title === 'Audit History' ? 'Task activity and status changes'
         : title === 'Departments' ? 'Department tasks, assignments and requests'
-          : 'Your task workspace and progress'
+          : params.get('scope') === 'team' ? 'Your team\'s tasks, reviews and progress' : 'Your task workspace and progress'
   return (
     <header className="sticky top-0 z-20 flex min-h-[72px] flex-wrap items-center justify-between gap-4 border-b border-[#F3E8EE] bg-white px-5 py-3 shadow-[0_1px_4px_rgba(15,23,42,0.04)] lg:px-7">
       <div className="flex min-w-[210px] items-center gap-3">
@@ -60,7 +61,10 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
         {links.filter((link) => !link.teamLeadOnly || role === 'TEAM_LEAD').map(({ label, path, icon: Icon }) => (
           <NavLink key={path} to={path} end className={({ isActive }) => cn(
             'inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors',
-            isActive ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526078] hover:bg-[#FDF2F8] hover:text-[#D14E9A]',
+            // /me/tasks and /me/tasks?scope=team share a path, so the query decides which one is current.
+            (path.startsWith('/me/tasks')
+              ? pathname === '/me/tasks' && (path.includes('scope=team') === (params.get('scope') === 'team'))
+              : isActive) ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526078] hover:bg-[#FDF2F8] hover:text-[#D14E9A]',
           )}>
             <Icon size={17} strokeWidth={1.9} aria-hidden />{label}
           </NavLink>

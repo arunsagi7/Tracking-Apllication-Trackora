@@ -5,6 +5,9 @@ Role-scoped like the rest of the board; organization-isolated.
 """
 
 from tests.conftest import make_org, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 TASKS = "/api/v1/tasks"
 DEPTS = "/api/v1/departments"
@@ -48,7 +51,8 @@ def test_bucket_filter(client, org):
     assert review["total"] == 1
 
 
-def test_manager_scoped(client, org):
+def test_manager_sees_every_department(client, org):
+    """MANAGER = HRMS Admin for tasks."""
     d_a = _dept(client, org, "A")
     d_b = _dept(client, org, "B")
     wa = make_staff(client, org, "EMPLOYEE", code="A-1", department_id=d_a)
@@ -57,7 +61,7 @@ def test_manager_scoped(client, org):
     _assign(client, org, wb, "PB")
     mgr = make_staff(client, org, "MANAGER", code="M-1", department_id=d_a)
     assert client.get(f"{TASKS}/department-tasks", params={"department_id": d_a}, headers=mgr["headers"]).json()["total"] == 1
-    assert client.get(f"{TASKS}/department-tasks", params={"department_id": d_b}, headers=mgr["headers"]).json()["total"] == 0
+    assert client.get(f"{TASKS}/department-tasks", params={"department_id": d_b}, headers=mgr["headers"]).json()["total"] == 1
 
 
 def test_org_isolated(client):
