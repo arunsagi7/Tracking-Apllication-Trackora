@@ -1,6 +1,9 @@
 """Task reports (HRMS port, Phase B9): admin/manager summary + breakdowns, employee summary."""
 
 from tests.conftest import make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 BASE = "/api/v1/tasks"
 
@@ -70,7 +73,8 @@ def test_employee_cannot_access_admin_report(client, org):
     assert client.get(f"{BASE}/reports", headers=w["headers"]).status_code == 403
 
 
-def test_manager_report_scoped_to_department(client, org):
+def test_manager_report_covers_every_department(client, org):
+    """MANAGER = HRMS Admin for tasks."""
     dx = make_dept(client, org, "Design")
     dy = make_dept(client, org, "Engineering")
     mgr = make_staff(client, org, "MANAGER", code="M-X", department_id=dx)
@@ -79,7 +83,7 @@ def test_manager_report_scoped_to_department(client, org):
     make_task(client, org, ex["id"])
     make_task(client, org, ey["id"])
     rep = client.get(f"{BASE}/reports", headers=mgr["headers"]).json()
-    assert rep["summary"]["total_tasks"] == 1
+    assert rep["summary"]["total_tasks"] == 2
 
 
 def test_admin_report_includes_tasks_and_employee_options(client, org):

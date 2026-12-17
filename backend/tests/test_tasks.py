@@ -4,6 +4,9 @@ Fixtures come from conftest (make_org, make_staff, org_headers).
 """
 
 from tests.conftest import make_org, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 BASE = "/api/v1/tasks"
 
@@ -104,11 +107,13 @@ def test_rework_loop(client, org):
     assert approved.status_code == 200 and approved.json()["status"] == "COMPLETED"
 
 
-def test_submit_requires_in_progress(client, org):
+def test_submit_allowed_from_not_started_but_not_after_completion(client, org):
+    """HRMS: work can be submitted straight from NOT_STARTED; a completed task cannot be submitted again."""
     worker = make_staff(client, org, "EMPLOYEE", code="W-1")
     tid = create_task(client, org_headers(org), worker["id"]).json()["id"]
-    # NOT_STARTED -> submit is a business-rule violation (422)
-    assert client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=worker["headers"]).status_code == 422
+    assert client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "done"}, headers=worker["headers"]).status_code == 200
+    client.post(f"{BASE}/{tid}/review/approve", json={"quality_of_task": "GOOD"}, headers=org_headers(org))
+    assert client.post(f"{BASE}/{tid}/submit", json={"employee_remarks": "again"}, headers=worker["headers"]).status_code == 422
 
 
 def test_cannot_approve_unsubmitted(client, org):
@@ -152,7 +157,9 @@ def test_employee_can_create_only_for_themselves(client, org):
     worker = make_staff(client, org, "EMPLOYEE", code="W-1")
     other = make_staff(client, org, "EMPLOYEE", code="W-2")
     assert create_task(client, worker["headers"], worker["id"]).status_code == 201
-    assert create_task(client, worker["headers"], other["id"]).status_code == 403
+    # HRMS: a personal-workspace task always belongs to its creator, whatever assignee was sent.
+    forced = create_task(client, worker["headers"], other["id"])
+    assert forced.status_code == 201 and forced.json()["assigned_to_employee_id"] == worker["id"]
 
 
 def test_employee_cannot_review(client, org):
@@ -178,29 +185,24 @@ def test_tenant_isolation(client):
 
 # ---- manager scoped to own department --------------------------------------------------
 
-def test_manager_scoped_to_own_department(client, org):
+def test_manager_has_admin_task_permissions(client, org):
+    """MANAGER = HRMS Admin for tasks: any department, like ADMIN."""
     dept_x = make_department(client, org, "Design")
     dept_y = make_department(client, org, "Engineering")
     manager_x = make_staff(client, org, "MANAGER", code="M-X", department_id=dept_x)
     emp_x = make_staff(client, org, "EMPLOYEE", code="E-X", department_id=dept_x)
     emp_y = make_staff(client, org, "EMPLOYEE", code="E-Y", department_id=dept_y)
 
-    # Manager assigns within own department...
     tid_x = create_task(client, manager_x["headers"], emp_x["id"])
     assert tid_x.status_code == 201, tid_x.text
     tid_x = tid_x.json()["id"]
-    # ...but not to another department's employee.
-    assert create_task(client, manager_x["headers"], emp_y["id"]).status_code == 403
+    assert create_task(client, manager_x["headers"], emp_y["id"]).status_code == 201
 
-    # Admin assigns a task in department Y.
     tid_y = create_task(client, org_headers(org), emp_y["id"]).json()["id"]
-
     seen = client.get(f"{BASE}/", headers=manager_x["headers"]).json()
     ids = {i["id"] for i in seen["items"]}
-    assert tid_x in ids and tid_y not in ids
-
-    # Manager cannot act on another department's task (hidden as 404).
-    assert client.post(f"{BASE}/{tid_y}/hold", headers=manager_x["headers"]).status_code == 404
+    assert tid_x in ids and tid_y in ids
+    assert client.post(f"{BASE}/{tid_y}/hold", headers=manager_x["headers"]).status_code == 200
 
 
 def test_status_filter(client, org):

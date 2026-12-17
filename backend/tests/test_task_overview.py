@@ -1,12 +1,15 @@
 """Task Management · Projects/Boards overview (department→project rollup).
 
 GET /api/v1/tasks/overview — the landing payload for the new Task Management area.
-Role-scoped exactly like the task list (ADMIN/SUPER_ADMIN: whole org; MANAGER: own department),
+Role-scoped exactly like the task list (ADMIN, MANAGER and SUPER_ADMIN: whole org),
 always organization-isolated, and additive (no existing task behaviour changes). Buckets are
 disjoint and sum to task_count.
 """
 
 from tests.conftest import make_org, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 TASKS = "/api/v1/tasks"
 DEPTS = "/api/v1/departments"
@@ -92,7 +95,8 @@ def test_empty_project_name_is_its_own_bucket(client, org):
     assert "" in names
 
 
-def test_manager_sees_only_own_department(client, org):
+def test_manager_sees_every_department(client, org):
+    """MANAGER = HRMS Admin for tasks: the overview covers the whole organization."""
     d_a = _dept(client, org, "Dept A")
     d_b = _dept(client, org, "Dept B")
     wa = make_staff(client, org, "EMPLOYEE", code="A-1", department_id=d_a)
@@ -102,9 +106,8 @@ def test_manager_sees_only_own_department(client, org):
     mgr = make_staff(client, org, "MANAGER", code="M-1", department_id=d_a)
 
     ov = _overview(client, mgr["headers"])
-    assert ov["department_count"] == 1
-    assert ov["departments"][0]["department_id"] == d_a
-    assert ov["task_count"] == 1
+    assert {d["department_id"] for d in ov["departments"]} >= {d_a, d_b}
+    assert ov["task_count"] == 2
 
 
 def test_overview_is_organization_isolated(client):

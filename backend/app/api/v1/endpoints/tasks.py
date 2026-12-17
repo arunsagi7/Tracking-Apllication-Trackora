@@ -36,6 +36,7 @@ from app.schemas.task import (
     DepartmentTaskDecision,
     TaskPauseInput,
     TaskResponse,
+    TaskDepartmentOption,
     TaskReporterOption,
     TaskRework,
     TaskSubmit,
@@ -45,6 +46,11 @@ from app.schemas.task import (
     WorkTimelineReport,
     RecurringTaskCreate,
     RecurringTaskResponse,
+    RecurringTaskUpdate,
+    RecurringToggleDate,
+    RecurringToggleResponse,
+    InterTeamCreate,
+    InterTeamCreateResponse,
     TaskProjectCreate,
     TaskProjectResponse,
     TaskRequestAttachmentCreate,
@@ -83,7 +89,13 @@ def list_task_projects(
     return service.list_projects(department_id=department_id, mode=mode)
 
 
-@router.get("/reporter-options", response_model=list[TaskReporterOption], summary="Admins and department team leads available as task reporters")
+@router.get("/department-options", response_model=list[TaskDepartmentOption],
+            summary="Every department, for task boards and task forms (team leads and employees included)")
+def task_department_options(_: TaskCreatorDep, service: TaskServiceDep):
+    return service.department_options()
+
+
+@router.get("/reporter-options", response_model=list[TaskReporterOption], summary="Admins, team leads and Reporting To people available as task reporters")
 def task_reporter_options(
     _: TaskCreatorDep,
     service: TaskServiceDep,
@@ -96,6 +108,13 @@ def task_reporter_options(
              summary="Create a task project")
 def create_task_project(data: TaskProjectCreate, _: TaskManagerDep, service: TaskCollaborationServiceDep):
     return service.create_project(data)
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Delete a project (its creator only) while no work is recorded on its tasks")
+def delete_task_project(project_id: uuid.UUID, _: TaskManagerDep, service: TaskCollaborationServiceDep):
+    service.delete_project(project_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/requests/inbox", response_model=list[TaskRequestResponseModel], summary="List task requests sent or received")
@@ -158,19 +177,78 @@ def create_recurring_task(data: RecurringTaskCreate, _: TaskCreatorDep, service:
     return service.create_recurring(data)
 
 
-@router.get("/recurring", response_model=list[RecurringTaskResponse])
-def list_recurring_tasks(_: TaskManagerDep, service: TaskServiceDep):
-    return service.list_recurring_definitions()
+Scope = Literal["mine", "team", "department", "department_mine", "department_requests"]
 
 
-@router.post("/recurring/{definition_id}/stop", status_code=status.HTTP_204_NO_CONTENT)
-def stop_recurring_task(definition_id: uuid.UUID, _: TaskManagerDep, service: TaskServiceDep):
+@router.get("/recurring", response_model=list[RecurringTaskResponse],
+            summary="Recurring schedules (HRMS Schedule tab): admins all; team leads team/department; others their own")
+def list_recurring_tasks(
+    _: CurrentUserDep, service: TaskServiceDep,
+    scope: Annotated[Scope, Query()] = "mine",
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    project_name: Annotated[str, Query(max_length=255)] = "",
+):
+    return service.list_recurring_definitions(scope, department_id, project_name)
+
+
+@router.get("/recurring/{definition_id}", response_model=RecurringTaskResponse, summary="One recurring schedule")
+def get_recurring_task(definition_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.get_recurring(definition_id)
+
+
+@router.patch("/recurring/{definition_id}", response_model=RecurringTaskResponse,
+              summary="Edit a recurring schedule (creator only); not-started future occurrences follow it")
+def update_recurring_task(definition_id: uuid.UUID, data: RecurringTaskUpdate, _: CurrentUserDep, service: TaskServiceDep):
+    return service.update_recurring(definition_id, data)
+
+
+@router.post("/recurring/{definition_id}/toggle-date", response_model=RecurringToggleResponse,
+             summary="Skip one date of a schedule, or include it again (creator only)")
+def toggle_recurring_date(definition_id: uuid.UUID, data: RecurringToggleDate, _: CurrentUserDep, service: TaskServiceDep):
+    return service.toggle_recurring_date(definition_id, data.day)
+
+
+@router.post("/recurring/{definition_id}/stop", status_code=status.HTTP_204_NO_CONTENT,
+             summary="Stop a recurring schedule (creator only)")
+def stop_recurring_task(definition_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
     service.stop_recurring(definition_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get("/workspace", response_model=list[TaskResponse],
+            summary="HRMS task workspace: one list per scope, tab (bucket) and mode")
+def task_workspace(
+    _: CurrentUserDep,
+    service: TaskServiceDep,
+    scope: Annotated[Scope, Query()] = "mine",
+    bucket: Annotated[Literal["all", "active", "submitted", "review", "completed", "backlog", "external",
+                              "approved_requests", "rejected_requests"], Query()] = "all",
+    mode: Annotated[Literal["normal", "recurring", "interteam", "all"], Query()] = "all",
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    project_name: Annotated[str, Query(max_length=255)] = "",
+    outcome_status: Annotated[Literal["", "approved", "rejected"], Query()] = "",
+    request_status: Annotated[Literal["pending", "rejected"], Query()] = "pending",
+):
+    return service.list_workspace(
+        scope=scope, bucket=bucket, mode=mode, department_id=department_id, project_name=project_name,
+        outcome_status=outcome_status, request_status=request_status,
+    )
+
+
+@router.get("/review-queue", response_model=list[TaskResponse],
+            summary="Work waiting on my review (admins/managers: all; team leads: direct reports and own workflows)")
+def review_queue(_: CurrentUserDep, service: TaskServiceDep):
+    return service.review_queue()
+
+
+@router.post("/inter-team", response_model=InterTeamCreateResponse, status_code=status.HTTP_201_CREATED,
+             summary="Create an ordered inter-team workflow (ITASK) of 1-20 series")
+def create_inter_team(data: InterTeamCreate, _: TaskManagerDep, service: TaskServiceDep):
+    return service.create_interteam(data)
+
+
 @router.get("/", response_model=Page[TaskResponse],
-            summary="Tasks to manage (ADMIN: whole org; MANAGER: own department; TEAM_LEAD: direct reports)")
+            summary="Tasks to manage (ADMIN and MANAGER: whole org; TEAM_LEAD: direct reports)")
 def list_tasks(_: TaskManagerDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None,
                mode: Annotated[Literal["normal", "recurring"], Query()] = "normal",
                unassigned: Annotated[bool, Query()] = False):
@@ -190,7 +268,7 @@ def list_team_tasks(_: TeamLeadDep, service: TaskServiceDep, pagination: Paginat
 
 @router.get("/department-requests", response_model=Page[TaskResponse], summary="List incoming cross-department task requests")
 def department_task_requests(
-    _: TeamLeadDep,
+    _: TaskManagerDep,
     service: TaskServiceDep,
     pagination: PaginationDep,
     request_status: Annotated[Literal["pending", "approved", "rejected"], Query(alias="status")] = "pending",
@@ -201,7 +279,7 @@ def department_task_requests(
 
 
 @router.post("/{task_id}/department-decision", response_model=TaskResponse, summary="Approve or reject an incoming department task")
-def decide_department_task(task_id: uuid.UUID, data: DepartmentTaskDecision, _: TeamLeadDep, service: TaskServiceDep):
+def decide_department_task(task_id: uuid.UUID, data: DepartmentTaskDecision, _: TaskManagerDep, service: TaskServiceDep):
     return service.decide_department_request(task_id, data)
 
 
@@ -514,8 +592,8 @@ def cancel_task(task_id: uuid.UUID, data: TaskCancel, _: TaskManagerDep, service
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT,
-               summary="Delete a task that has no logged time (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
-def delete_task(task_id: uuid.UUID, _: TaskManagerDep, service: TaskServiceDep):
+               summary="Delete a task (its creator only); a recurring task deletes its schedule and occurrences")
+def delete_task(task_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
     service.delete(task_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

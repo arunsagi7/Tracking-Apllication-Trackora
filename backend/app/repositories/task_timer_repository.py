@@ -25,14 +25,18 @@ class TaskTimerRepository:
             )
         )
 
-    def open_session_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> TimerSession | None:
-        return self.db.scalar(
-            select(TimerSession).where(
-                TimerSession.organization_id == organization_id,
-                TimerSession.task_id == task_id,
-                TimerSession.end_time.is_(None),
-            )
+    def open_session_for_task(
+        self, organization_id: uuid.UUID, task_id: uuid.UUID, *, employee_id: uuid.UUID | None = None
+    ) -> TimerSession | None:
+        """The task's running session; with ``employee_id``, only that person's (shared tasks)."""
+        stmt = select(TimerSession).where(
+            TimerSession.organization_id == organization_id,
+            TimerSession.task_id == task_id,
+            TimerSession.end_time.is_(None),
         )
+        if employee_id is not None:
+            stmt = stmt.where(TimerSession.employee_id == employee_id)
+        return self.db.scalar(stmt)
 
     def open_pause_for_employee(self, organization_id: uuid.UUID, employee_id: uuid.UUID) -> TaskPauseLog | None:
         """The employee's currently open pause (task on break / paused), if any."""
@@ -57,25 +61,31 @@ class TaskTimerRepository:
         return self.db.scalar(stmt)
 
     # ---- closing (idempotent cleanup) -----------------------------------------------
-    def close_open_sessions_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID, now: datetime) -> None:
-        for session in self.db.scalars(
-            select(TimerSession).where(
-                TimerSession.organization_id == organization_id,
-                TimerSession.task_id == task_id,
-                TimerSession.end_time.is_(None),
-            )
-        ):
+    def close_open_sessions_for_task(
+        self, organization_id: uuid.UUID, task_id: uuid.UUID, now: datetime, *, employee_id: uuid.UUID | None = None
+    ) -> None:
+        stmt = select(TimerSession).where(
+            TimerSession.organization_id == organization_id,
+            TimerSession.task_id == task_id,
+            TimerSession.end_time.is_(None),
+        )
+        if employee_id is not None:
+            stmt = stmt.where(TimerSession.employee_id == employee_id)
+        for session in self.db.scalars(stmt):
             self._close(session, now)
 
-    def close_open_pauses_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID, now: datetime) -> int:
+    def close_open_pauses_for_task(
+        self, organization_id: uuid.UUID, task_id: uuid.UUID, now: datetime, *, employee_id: uuid.UUID | None = None
+    ) -> int:
         last_duration = 0
-        for pause in self.db.scalars(
-            select(TaskPauseLog).where(
-                TaskPauseLog.organization_id == organization_id,
-                TaskPauseLog.task_id == task_id,
-                TaskPauseLog.end_time.is_(None),
-            )
-        ):
+        stmt = select(TaskPauseLog).where(
+            TaskPauseLog.organization_id == organization_id,
+            TaskPauseLog.task_id == task_id,
+            TaskPauseLog.end_time.is_(None),
+        )
+        if employee_id is not None:
+            stmt = stmt.where(TaskPauseLog.employee_id == employee_id)
+        for pause in self.db.scalars(stmt):
             pause.end_time = now
             pause.duration_seconds = int((now - pause.start_time).total_seconds())
             last_duration = pause.duration_seconds
@@ -92,15 +102,17 @@ class TaskTimerRepository:
         self.db.flush()
 
     # ---- totals ---------------------------------------------------------------------
-    def sum_closed_seconds(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> int:
-        total = self.db.scalar(
-            select(func.coalesce(func.sum(TimerSession.duration_seconds), 0)).where(
-                TimerSession.organization_id == organization_id,
-                TimerSession.task_id == task_id,
-                TimerSession.end_time.is_not(None),
-            )
+    def sum_closed_seconds(
+        self, organization_id: uuid.UUID, task_id: uuid.UUID, *, employee_id: uuid.UUID | None = None
+    ) -> int:
+        stmt = select(func.coalesce(func.sum(TimerSession.duration_seconds), 0)).where(
+            TimerSession.organization_id == organization_id,
+            TimerSession.task_id == task_id,
+            TimerSession.end_time.is_not(None),
         )
-        return int(total or 0)
+        if employee_id is not None:
+            stmt = stmt.where(TimerSession.employee_id == employee_id)
+        return int(self.db.scalar(stmt) or 0)
 
     def sessions_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> list[TimerSession]:
         return list(

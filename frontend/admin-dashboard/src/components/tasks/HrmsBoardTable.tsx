@@ -35,6 +35,7 @@ import { toUserMessage } from '@/utils/apiError'
 import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel } from '@/utils/task'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskAttachment, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
+import { QUALITY_LEVELS } from '@/utils/taskQuality'
 
 export type HrmsTableView = 'list' | 'review' | 'completed' | 'backlog' | 'submitted' | 'external'
 export type HrmsGroupBy = 'none' | 'status' | 'assignee' | 'priority'
@@ -151,13 +152,7 @@ const PRIORITY_UI: Record<TaskPriority, { label: string; cls: string }> = {
   HIGH: { label: 'High', cls: 'text-[#dc2626]' },
 }
 
-const QUALITY_OPTIONS: { value: TaskQuality; label: string; rating: number; pill: string }[] = [
-  { value: 'EXCELLENT', label: 'Excellent', rating: 5, pill: 'bg-[#dcfce7] border-[#bbf7d0] text-[#15803d]' },
-  { value: 'GOOD', label: 'Good', rating: 4, pill: 'bg-[#dcfce7] border-[#bbf7d0] text-[#15803d]' },
-  { value: 'NEEDS_IMPROVEMENT', label: 'Needs Improvement', rating: 3, pill: 'bg-[#fef3c7] border-[#fde68a] text-[#b45309]' },
-  { value: 'REWORK_NEEDED', label: 'Rework Needed', rating: 2, pill: 'bg-[#fef2f2] border-[#fecaca] text-[#dc2626]' },
-  { value: 'REJECTED', label: 'Rejected', rating: 1, pill: 'bg-[#fef2f2] border-[#fecaca] text-[#dc2626]' },
-]
+const QUALITY_OPTIONS = QUALITY_LEVELS
 
 function PriorityIcon({ priority }: { priority: TaskPriority }) {
   if (priority === 'HIGH') return <ArrowUp size={12} strokeWidth={2.5} aria-hidden />
@@ -340,7 +335,6 @@ export function HrmsBoardTable({
   const tableRef = useRef<HTMLDivElement | null>(null)
   const portalMenuRef = useRef<HTMLDivElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const [scrollBar, setScrollBar] = useState({ widthPct: 80, leftPct: 0, scrollable: false })
   const [quickInlineOpen, setQuickInlineOpen] = useState(false)
   const [quickInlineName, setQuickInlineName] = useState('')
   const [quickInlineSaving, setQuickInlineSaving] = useState(false)
@@ -359,29 +353,6 @@ export function HrmsBoardTable({
       quickInlineDefaultApplied.current = true
     }
   }, [currentEmployeeId])
-
-  const syncScrollBar = () => {
-    const el = scrollContainerRef.current
-    if (!el) return
-    const { scrollLeft, scrollWidth, clientWidth } = el
-    if (scrollWidth <= clientWidth + 1) {
-      setScrollBar({ widthPct: 100, leftPct: 0, scrollable: false })
-      return
-    }
-    const widthPct = Math.max(18, Math.round((clientWidth / scrollWidth) * 100))
-    const maxScroll = scrollWidth - clientWidth
-    const leftPct = maxScroll > 0 ? Math.round((scrollLeft / maxScroll) * (100 - widthPct)) : 0
-    setScrollBar({ widthPct, leftPct, scrollable: true })
-  }
-
-  useEffect(() => {
-    syncScrollBar()
-    const el = scrollContainerRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(syncScrollBar)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [items.length, view])
 
   const submitQuickInline = async () => {
     const trimmed = quickInlineName.trim()
@@ -584,6 +555,7 @@ export function HrmsBoardTable({
         quality_of_task: approveQuality,
         rating: approveRating,
         admin_remarks: approveRemarks,
+        assignment_id: approveTarget.assignment_id ?? undefined,
       })
       setApproveTarget(null)
       onChanged()
@@ -605,7 +577,10 @@ export function HrmsBoardTable({
     setReviewSaving(true)
     setActionError(null)
     try {
-      await taskService.rework(reworkTarget.id, { admin_remarks: reworkRemarks.trim() })
+      await taskService.rework(reworkTarget.id, {
+        admin_remarks: reworkRemarks.trim(),
+        assignment_id: reworkTarget.assignment_id ?? undefined,
+      })
       setReworkTarget(null)
       onChanged()
     } catch (err) {
@@ -759,29 +734,20 @@ export function HrmsBoardTable({
       <div className="overflow-hidden rounded-lg border border-[#dfe1e6] bg-white shadow-[0_1px_3px_rgba(9,30,66,0.08)]">
         <div
           ref={scrollContainerRef}
-          onScroll={syncScrollBar}
-          className="task-trello-scroll overflow-x-auto"
+          className="jira-task-table-scroll overflow-x-auto"
         >
-        <table
-          className={`w-full border-collapse text-left ${
-            view === 'completed'
-              ? 'min-w-[2350px]'
-              : view === 'review' || view === 'submitted'
-                ? 'min-w-[1950px]'
-                : 'min-w-[1460px]'
-          }`}
-        >
+        <table className="w-full border-collapse text-left">
           <thead>
             <tr className="border-b border-[#dfe1e6] bg-[#f7f8f9] text-[12px] font-bold text-[#626f86]">
-              <th className="w-[110px] px-3 py-2.5">Task ID</th>
-              <th className="w-[100px] whitespace-nowrap px-3 py-2.5">Sub Task ID</th>
-              <th className="min-w-[260px] px-3 py-2.5">Task</th>
-              <th className="w-[175px] px-3 py-2.5">Assignee</th>
-              <th className="w-[130px] px-3 py-2.5">Status</th>
-              <th className="w-[115px] px-3 py-2.5">Priority</th>
-              <th className="w-[175px] min-w-[165px] px-3 py-2.5">Reporter</th>
-              {view !== 'completed' && <th className="min-w-[120px] px-3 py-2.5">Created By</th>}
-              <th className="min-w-[170px] px-3 py-2.5">
+              <th className="w-[80px] px-2 py-2.5">Task ID</th>
+              <th className="w-[72px] px-2 py-2.5 leading-tight">Sub Task<br />ID</th>
+              <th className="w-[240px] min-w-[240px] max-w-[240px] px-2 py-2.5">Task</th>
+              <th className="w-[112px] px-2 py-2.5">Assignee</th>
+              <th className="w-[96px] px-2 py-2.5">Status</th>
+              <th className="w-[84px] px-2 py-2.5">Priority</th>
+              <th className="w-[104px] min-w-[104px] px-2 py-2.5">Reporter</th>
+              {view !== 'completed' && <th className="w-[72px] min-w-[72px] px-2 py-2.5">Created By</th>}
+              <th className="w-[132px] min-w-[132px] px-2 py-2.5">
                 <div className="flex items-center gap-1.5">
                   <span>Due Date &amp; Deadline</span>
                   <button
@@ -794,8 +760,8 @@ export function HrmsBoardTable({
                   </button>
                 </div>
               </th>
-              <th className="min-w-[145px] px-3 py-2.5">
-                <div className="flex items-center gap-1.5">
+              <th className="w-[78px] min-w-[78px] px-2 py-2.5">
+                <div className="flex items-center gap-1">
                   <span>Days To Go</span>
                   <button
                     type="button"
@@ -807,41 +773,41 @@ export function HrmsBoardTable({
                   </button>
                 </div>
               </th>
-              <th className="w-[105px] px-3 py-2.5">Allotted Time</th>
-              <th className="w-[100px] px-3 py-2.5">Time Taken</th>
+              <th className="w-[70px] px-2 py-2.5">Allotted Time</th>
+              <th className="w-[66px] px-2 py-2.5">Time Taken</th>
               {view === 'review' && (
                 <>
-                  <th className="min-w-[155px] px-3 py-2.5">Submitted On</th>
-                  <th className="min-w-[165px] px-3 py-2.5">Task Sheet Link</th>
-                  <th className="min-w-[200px] px-3 py-2.5">Employee Remarks</th>
-                  <th className="min-w-[180px] px-3 py-2.5">Submitted Proofs</th>
+                  <th className="w-[96px] min-w-[96px] px-2 py-2.5">Submitted On</th>
+                  <th className="w-[80px] min-w-[80px] px-2 py-2.5">Task Sheet Link</th>
+                  <th className="w-[100px] min-w-[100px] px-2 py-2.5">Employee Remarks</th>
+                  <th className="w-[80px] min-w-[80px] px-2 py-2.5">Submitted Proofs</th>
                 </>
               )}
               {view === 'submitted' && (
                 <>
-                  <th className="min-w-[155px] px-3 py-2.5">Submitted On</th>
-                  <th className="min-w-[165px] px-3 py-2.5">Task Sheet Link</th>
-                  <th className="min-w-[180px] px-3 py-2.5">Attachments</th>
-                  <th className="min-w-[200px] px-3 py-2.5">Employee Remarks</th>
+                  <th className="w-[96px] min-w-[96px] px-2 py-2.5">Submitted On</th>
+                  <th className="w-[80px] min-w-[80px] px-2 py-2.5">Task Sheet Link</th>
+                  <th className="w-[78px] min-w-[78px] px-2 py-2.5">Attachments</th>
+                  <th className="w-[100px] min-w-[100px] px-2 py-2.5">Employee Remarks</th>
                 </>
               )}
               {view === 'completed' && (
                 <>
-                  <th className="min-w-[120px] px-3 py-2.5">Quality</th>
-                  <th className="min-w-[115px] px-3 py-2.5">Rating</th>
-                  <th className="min-w-[140px] px-3 py-2.5">Task Sheet Link</th>
-                  <th className="min-w-[175px] px-3 py-2.5">Attachments</th>
-                  <th className="min-w-[200px] px-3 py-2.5">Employee Remarks</th>
-                  <th className="min-w-[200px] px-3 py-2.5">Admin Remarks</th>
-                  <th className="w-[110px] px-3 py-2.5 text-center">Rework Count</th>
-                  <th className="min-w-[130px] px-3 py-2.5">Approved By</th>
-                  <th className="min-w-[130px] px-3 py-2.5">Created By</th>
-                  <th className="min-w-[160px] px-3 py-2.5">Completed On</th>
+                  <th className="w-[80px] min-w-[80px] px-2 py-2.5">Quality</th>
+                  <th className="w-[66px] min-w-[66px] px-2 py-2.5">Rating</th>
+                  <th className="w-[80px] min-w-[80px] px-2 py-2.5">Task Sheet Link</th>
+                  <th className="w-[78px] min-w-[78px] px-2 py-2.5">Attachments</th>
+                  <th className="w-[100px] min-w-[100px] px-2 py-2.5">Employee Remarks</th>
+                  <th className="w-[100px] min-w-[100px] px-2 py-2.5">Admin Remarks</th>
+                  <th className="w-[72px] px-2 py-2.5 text-center">Rework Count</th>
+                  <th className="w-[88px] min-w-[88px] px-2 py-2.5">Approved By</th>
+                  <th className="w-[72px] min-w-[72px] px-2 py-2.5">Created By</th>
+                  <th className="w-[96px] min-w-[96px] px-2 py-2.5">Completed On</th>
                 </>
               )}
-              <th className="min-w-[155px] px-3 py-2.5">Timer Actions</th>
+              <th className="w-[112px] min-w-[112px] px-2 py-2.5">Timer Actions</th>
               {view !== 'review' && view !== 'completed' && (
-                <th className="w-[48px] px-3 py-2.5 text-center" aria-label="Settings">
+                <th className="w-[36px] px-1 py-2.5 text-center" aria-label="Settings">
                   <Settings size={14} className="inline text-[#626f86]" aria-hidden />
                 </th>
               )}
@@ -871,6 +837,7 @@ export function HrmsBoardTable({
                     const prioStyle = PRIORITY_UI[task.priority] ?? PRIORITY_UI.MEDIUM
                     const isMutating = mutatingId === task.id
                     const isAssigneeMenuOpen = openMenu?.taskId === task.id && openMenu.field === 'assignee'
+                    const isSharedTask = (task.assignees?.length ?? 0) > 1 && !task.assignment_id && !task.assigned_to_employee_id
                     const isStatusMenuOpen = openMenu?.taskId === task.id && openMenu.field === 'status'
                     const isPriorityMenuOpen = openMenu?.taskId === task.id && openMenu.field === 'priority'
                     const isReporterMenuOpen = openMenu?.taskId === task.id && openMenu.field === 'reporter'
@@ -888,16 +855,16 @@ export function HrmsBoardTable({
                     const qualityInfo = QUALITY_OPTIONS.find((q) => q.value === task.quality_of_task)
 
                     return (
-                      <tr key={task.id} className="transition-colors hover:bg-[#f8fafc]">
+                      <tr key={task.assignment_id ?? task.id} className="transition-colors hover:bg-[#f8fafc]">
                         {/* Task ID */}
-                        <td className="whitespace-nowrap px-3 py-2.5">
+                        <td className="whitespace-nowrap px-2 py-2">
                           <span className="inline-block whitespace-nowrap rounded bg-[#f1f2f4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#44546f]">
                             {task.task_code}
                           </span>
                         </td>
 
                         {/* Sub Task ID */}
-                        <td className="whitespace-nowrap px-3 py-2.5">
+                        <td className="whitespace-nowrap px-2 py-2">
                           {task.sub_task_code ? (
                             <button
                               type="button"
@@ -912,7 +879,7 @@ export function HrmsBoardTable({
                         </td>
 
                         {/* Task Name */}
-                        <td className="max-w-[310px] px-3 py-2.5">
+                        <td className="w-[240px] min-w-[240px] max-w-[240px] px-2 py-2">
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
@@ -932,14 +899,15 @@ export function HrmsBoardTable({
                         </td>
 
                         {/* Assignee (inline dropdown) */}
-                        <td className="relative px-3 py-2.5">
+                        <td className="relative px-2 py-2">
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={!rowCanEdit || isMutating}
-                              aria-label={`Change assignee for ${taskCodeLabel(task)}`}
+                              disabled={!rowCanEdit || isMutating || isSharedTask}
+                              aria-label={isSharedTask ? `Assignees of ${taskCodeLabel(task)}: ${task.assignee_name}` : `Change assignee for ${taskCodeLabel(task)}`}
+                              title={isSharedTask ? task.assignee_name : undefined}
                               onClick={(e) => toggleCellMenu(task.id, 'assignee', e.currentTarget)}
-                              className={`group inline-flex max-w-[165px] items-center gap-2 rounded-md border px-1.5 py-1 text-left transition ${
+                              className={`group inline-flex max-w-[108px] items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition ${
                                 isAssigneeMenuOpen
                                   ? 'border-[#0c66e4] bg-white ring-2 ring-[#0c66e4]/15'
                                   : rowCanEdit
@@ -956,7 +924,7 @@ export function HrmsBoardTable({
                                     {avatarInitials(task.assignee_name)}
                                   </span>
                                   <span className="truncate text-[13px] font-medium text-[#172b4d]">
-                                    {shortEmployeeName(task.assignee_name)}
+                                    {isSharedTask ? `${task.assignees!.length} people` : shortEmployeeName(task.assignee_name)}
                                   </span>
                                 </>
                               ) : (
@@ -1039,7 +1007,7 @@ export function HrmsBoardTable({
                         </td>
 
                         {/* Status (inline pill dropdown) */}
-                        <td className="relative px-3 py-2.5">
+                        <td className="relative px-2 py-2">
                           {(() => {
                             const canChangeStatus = rowCanEdit || isMyTask
                             return (
@@ -1091,7 +1059,7 @@ export function HrmsBoardTable({
                         </td>
 
                         {/* Priority (inline dropdown) */}
-                        <td className="relative px-3 py-2.5">
+                        <td className="relative px-2 py-2">
                           <button
                             type="button"
                             disabled={!rowCanEdit || isMutating}
@@ -1132,13 +1100,13 @@ export function HrmsBoardTable({
                         </td>
 
                         {/* Reporter (inline dropdown) */}
-                        <td className="relative px-3 py-2.5">
+                        <td className="relative px-2 py-2">
                           <button
                             type="button"
                             disabled={!rowCanEdit || isMutating}
                             aria-label={`Change reporter for ${taskCodeLabel(task)}`}
                             onClick={(e) => toggleCellMenu(task.id, 'reporter', e.currentTarget)}
-                            className={`inline-flex max-w-[165px] items-center gap-2 rounded px-1 py-0.5 ${
+                            className={`inline-flex max-w-[100px] items-center gap-1.5 rounded px-1 py-0.5 ${
                               rowCanEdit ? 'hover:bg-slate-100' : ''
                             } disabled:cursor-default`}
                           >
@@ -1208,13 +1176,13 @@ export function HrmsBoardTable({
 
                         {/* Created By (shown here for non-completed tabs) */}
                         {view !== 'completed' && (
-                          <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                          <td className="max-w-[72px] truncate whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]" title={task.created_by_name || task.reporter_name || ''}>
                             {task.created_by_name || task.reporter_name || '—'}
                           </td>
                         )}
 
                         {/* Due Date & Deadline */}
-                        <td className="px-3 py-2.5">
+                        <td className="px-2 py-2">
                           {!rowCanEdit ? (
                             <div className="whitespace-nowrap text-[12px] text-[#475569]">
                               <div>{task.due_date ? formatDisplayDate(task.due_date) : '—'}</div>
@@ -1240,17 +1208,17 @@ export function HrmsBoardTable({
                         </td>
 
                         {/* Days To Go */}
-                        <td className="px-3 py-2.5">
+                        <td className="px-2 py-2">
                           <DaysToGoBadge task={task} view={view} />
                         </td>
 
                         {/* Allotted Time */}
-                        <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                        <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                           {formatCompactHours(task.allotted_time, false)}
                         </td>
 
                         {/* Time Taken */}
-                        <td className="whitespace-nowrap px-3 py-2.5 text-[12px] font-medium text-[#0c66e4]">
+                        <td className="whitespace-nowrap px-2 py-2 text-[12px] font-medium text-[#0c66e4]">
                           <div>{formatCompactHours(task.total_time_taken ?? 0, true)}</div>
                           {task.status === 'PAUSED' && formatBreakRemaining(task.id) && (
                             <div className="mt-0.5 text-[11px] font-semibold text-[#c27827]">
@@ -1262,10 +1230,10 @@ export function HrmsBoardTable({
                         {/* Review columns */}
                         {view === 'review' && (
                           <>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                               {formatDateTimeShort(task.submitted_date)}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {task.task_sheet_link ? (
                                 <a
                                   href={task.task_sheet_link}
@@ -1279,10 +1247,10 @@ export function HrmsBoardTable({
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               )}
                             </td>
-                            <td className="max-w-[240px] whitespace-pre-wrap break-words px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
                               {task.employee_remarks || <span className="text-[#94a3b8]">—</span>}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {proofAtts.length === 0 ? (
                                 <span className="text-[12px] text-[#94a3b8]">No attachments</span>
                               ) : (
@@ -1307,7 +1275,7 @@ export function HrmsBoardTable({
                                       >
                                         <Download size={13} aria-hidden />
                                       </button>
-                                      <span className="max-w-[140px] truncate text-[12px] text-[#0c66e4]">
+                                      <span className="max-w-[56px] truncate text-[12px] text-[#0c66e4]">
                                         {att.filename}
                                       </span>
                                     </div>
@@ -1321,10 +1289,10 @@ export function HrmsBoardTable({
                         {/* Submitted columns (Attachments before Employee Remarks) */}
                         {view === 'submitted' && (
                           <>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                               {formatDateTimeShort(task.submitted_date)}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {task.task_sheet_link ? (
                                 <a
                                   href={task.task_sheet_link}
@@ -1338,7 +1306,7 @@ export function HrmsBoardTable({
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {proofAtts.length === 0 ? (
                                 <span className="text-[12px] text-[#94a3b8]">No attachments</span>
                               ) : (
@@ -1363,7 +1331,7 @@ export function HrmsBoardTable({
                                       >
                                         <Download size={13} aria-hidden />
                                       </button>
-                                      <span className="max-w-[140px] truncate text-[12px] text-[#0c66e4]">
+                                      <span className="max-w-[56px] truncate text-[12px] text-[#0c66e4]">
                                         {att.filename}
                                       </span>
                                     </div>
@@ -1371,7 +1339,7 @@ export function HrmsBoardTable({
                                 </div>
                               )}
                             </td>
-                            <td className="max-w-[240px] whitespace-pre-wrap break-words px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
                               {task.employee_remarks || <span className="text-[#94a3b8]">—</span>}
                             </td>
                           </>
@@ -1380,7 +1348,7 @@ export function HrmsBoardTable({
                         {/* Completed columns */}
                         {view === 'completed' && (
                           <>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {qualityInfo ? (
                                 <span
                                   className={`inline-flex whitespace-nowrap rounded border px-2 py-0.5 text-[11px] font-semibold ${qualityInfo.pill}`}
@@ -1391,7 +1359,7 @@ export function HrmsBoardTable({
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
+                            <td className="whitespace-nowrap px-2 py-2">
                               {task.rating ? (
                                 <span
                                   aria-label={`${task.rating} out of 5 stars`}
@@ -1403,7 +1371,7 @@ export function HrmsBoardTable({
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {task.task_sheet_link ? (
                                 <a
                                   href={task.task_sheet_link}
@@ -1417,7 +1385,7 @@ export function HrmsBoardTable({
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2">
                               {proofAtts.length === 0 ? (
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               ) : (
@@ -1442,7 +1410,7 @@ export function HrmsBoardTable({
                                       >
                                         <Download size={13} aria-hidden />
                                       </button>
-                                      <span className="max-w-[140px] truncate text-[12px] text-[#0c66e4]">
+                                      <span className="max-w-[56px] truncate text-[12px] text-[#0c66e4]">
                                         {att.filename}
                                       </span>
                                     </div>
@@ -1450,29 +1418,29 @@ export function HrmsBoardTable({
                                 </div>
                               )}
                             </td>
-                            <td className="max-w-[230px] whitespace-pre-wrap break-words px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
                               {task.employee_remarks || <span className="text-[#94a3b8]">—</span>}
                             </td>
-                            <td className="max-w-[230px] whitespace-pre-wrap break-words px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
                               {task.admin_remarks || <span className="text-[#94a3b8]">—</span>}
                             </td>
-                            <td className="px-3 py-2.5 text-center text-[12px] text-[#475569]">
+                            <td className="px-2 py-2 text-center text-[12px] text-[#475569]">
                               {task.rework_count ?? 0}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                               {task.approved_by_name || '—'}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                               {task.created_by_name || task.reporter_name || '—'}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-[#475569]">
+                            <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                               {formatDateTimeShort(task.reviewed_date)}
                             </td>
                           </>
                         )}
 
                         {/* Timer Actions / Review Buttons / Done Tag */}
-                        <td className="px-3 py-2.5">
+                        <td className="px-2 py-2">
                           <div className="flex items-center gap-1.5">
                             {view === 'review' ? (
                               <>
@@ -1566,7 +1534,7 @@ export function HrmsBoardTable({
 
                         {/* Trailing delete / resubmit column */}
                         {showTrailingCol && (
-                          <td className="relative px-3 py-2.5 text-center">
+                          <td className="relative px-2 py-2 text-center">
                             {view === 'submitted' ? (
                               isMyTask && (
                                 <div className="inline-block">
@@ -1617,7 +1585,7 @@ export function HrmsBoardTable({
             )}
             {quickInlineOpen && onQuickInlineCreate && (
               <tr className="border-t border-[#dfe1e6] bg-[#fffafd]">
-                <td colSpan={colCount} className="px-3 py-2.5">
+                <td colSpan={colCount} className="px-2 py-2">
                   <form className="flex min-w-[1250px] items-center gap-2" onSubmit={(event) => { event.preventDefault(); void submitQuickInline() }}>
                     <input
                       autoFocus
@@ -1705,18 +1673,6 @@ export function HrmsBoardTable({
           </div>
         </div>
 
-        {/* Pink horizontal scroll progress border matching HRMS */}
-        {scrollBar.scrollable && (
-          <div className="relative h-[3px] w-full bg-[#f1f5f9]">
-            <div
-              className="absolute top-0 h-full rounded-full bg-[#D14E9A]/70 transition-all duration-75"
-              style={{
-                width: `${scrollBar.widthPct}%`,
-                left: `${scrollBar.leftPct}%`,
-              }}
-            />
-          </div>
-        )}
       </div>
 
       {/* Approve Task Modal (HRMS design with star quality dropdown) */}

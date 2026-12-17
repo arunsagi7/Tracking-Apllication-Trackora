@@ -1,6 +1,9 @@
 """End-to-end task request send, decision, response, and follow-up flow."""
 
 from tests.conftest import employee_payload, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 
 TASKS = "/api/v1/tasks"

@@ -6,6 +6,9 @@ Role-scoped like the task list; organization-isolated; omitting department_id ta
 """
 
 from tests.conftest import make_org, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 TASKS = "/api/v1/tasks"
 DEPTS = "/api/v1/departments"
@@ -65,7 +68,8 @@ def test_status_filter_applies(client, org):
     assert r.json()["total"] == 1
 
 
-def test_manager_scoped_to_own_department(client, org):
+def test_manager_sees_every_department(client, org):
+    """MANAGER = HRMS Admin for tasks."""
     d_a = _dept(client, org, "A")
     d_b = _dept(client, org, "B")
     wa = make_staff(client, org, "EMPLOYEE", code="MA-1", department_id=d_a)
@@ -79,7 +83,7 @@ def test_manager_scoped_to_own_department(client, org):
     assert own.json()["total"] == 1
     other = client.get(f"{TASKS}/project-tasks", params={"department_id": d_b, "project_name": "PB"},
                        headers=mgr["headers"])
-    assert other.json()["total"] == 0
+    assert other.json()["total"] == 1
 
 
 def test_organization_isolated(client):

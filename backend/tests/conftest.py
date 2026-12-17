@@ -169,3 +169,11 @@ def employee_payload(code: str = "E001", email: str | None = None, **extra: obje
         "first_name": "Asha",
         **extra,
     }
+
+
+@pytest.fixture
+def without_task_checkin(monkeypatch):
+    """Task tests written before the HRMS check-in rule skip it; test_task_hrms_parity.py covers the rule."""
+    from app.services.task_service import TaskService
+
+    monkeypatch.setattr(TaskService, "_require_checked_in", lambda self, action: None)

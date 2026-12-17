@@ -11,7 +11,47 @@ export type TaskStatus =
   | 'COMPLETED'
   | 'ON_HOLD'
   | 'CANCELLED'
-export type TaskQuality = 'EXCELLENT' | 'GOOD' | 'NEEDS_IMPROVEMENT' | 'REWORK_NEEDED' | 'REJECTED'
+/** The five HRMS review levels; the last three values are older Trakora reviews that still load. */
+export type TaskQuality =
+  | 'EXCELLENT'
+  | 'GOOD'
+  | 'SATISFACTORY'
+  | 'BELOW_EXPECTATIONS'
+  | 'UNSATISFACTORY'
+  | 'NEEDS_IMPROVEMENT'
+  | 'REWORK_NEEDED'
+  | 'REJECTED'
+export type TaskMode = 'normal' | 'recurring' | 'interteam'
+export type WorkspaceScope = 'mine' | 'team' | 'department' | 'department_mine' | 'department_requests'
+export type WorkspaceBucket =
+  | 'all'
+  | 'active'
+  | 'submitted'
+  | 'review'
+  | 'completed'
+  | 'backlog'
+  | 'external'
+  | 'approved_requests'
+  | 'rejected_requests'
+
+/** One person's share of a multi-assignee task (HRMS TaskAssignment). */
+export interface TaskAssigneeInfo {
+  assignment_id: string
+  employee_id: string
+  name: string
+  employee_code: string
+  allotted_time: number
+  status: TaskStatus
+  total_time_taken: number
+  task_sheet_link: string
+  employee_remarks: string
+  submitted_date: string | null
+  quality_of_task: TaskQuality | null
+  rating: number | null
+  reviewer_remarks?: string
+  reviewed_date?: string | null
+  rework_count?: number
+}
 export type PauseType = 'BREAK' | 'ANOTHER_REASON'
 export type TaskProjectMode = 'NORMAL' | 'RECURRING'
 export type TaskRequestStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED'
@@ -134,6 +174,21 @@ export interface Task {
   last_activity?: string | null
   recurring_source_id?: string | null
   generated_for_date?: string | null
+  created_by_role?: string | null
+  created_by_department_id?: string | null
+  /** A cross-department request seen by its assignee (HRMS External Task tab). */
+  is_external?: boolean
+  department_request_recipient_name?: string | null
+  /** Set when this row is one person's share of a multi-assignee task. */
+  assignment_id?: string | null
+  assignees?: TaskAssigneeInfo[]
+  inter_team_workflow_id?: string | null
+  inter_team_code?: string | null
+  inter_team_sequence?: number | null
+  inter_team_total_steps?: number | null
+  inter_team_current_step?: number | null
+  inter_team_status?: string | null
+  inter_team_is_active?: boolean
   created_at: string
   updated_at: string
 }
@@ -150,6 +205,37 @@ export interface TaskCreateInput {
   due_date?: string | null
   due_time?: string | null
   allotted_time?: number | null
+  /** Two or more people with their own hours (admins and team leads, normal tasks only). */
+  assignees?: { employee_id: string; allotted_time: number }[]
+  workspace_scope?: WorkspaceScope
+}
+
+export interface InterTeamStepInput {
+  task_name: string
+  assigned_to_employee_id: string
+  task_details?: string
+  priority?: TaskPriority
+  allotted_hours: number
+  allotted_minutes: number
+  start_date?: string | null
+  due_date?: string | null
+  due_time?: string | null
+  reporter_user_id?: string | null
+}
+
+export interface InterTeamCreateInput {
+  project_name: string
+  department_id: string
+  workspace_scope?: WorkspaceScope
+  series: InterTeamStepInput[]
+}
+
+export interface InterTeamCreateResult {
+  inter_team_workflow_id: string
+  inter_team_code: string
+  project_name: string
+  total_steps: number
+  steps: Task[]
 }
 
 export interface RecurringTaskCreateInput extends TaskCreateInput {
@@ -174,18 +260,29 @@ export interface RecurringTaskDefinition {
   weekdays: number[]
   excluded_dates: string[]
   is_active: boolean
+  created_by_user_id?: string | null
   created_at: string
+}
+
+export type RecurringTaskUpdateInput = Partial<Omit<RecurringTaskDefinition, 'id' | 'is_active' | 'created_at' | 'created_by_user_id'>>
+
+export interface RecurringToggleResult {
+  action: 'included' | 'excluded'
+  date: string
+  definition: RecurringTaskDefinition
 }
 
 export interface TaskReporterOption {
   user_id: string
   name: string
-  role: 'ADMIN' | 'SUPER_ADMIN' | 'TEAM_LEAD'
+  role: 'ADMIN' | 'SUPER_ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'
   department_name: string | null
   team_lead_order: number | null
+  /** Listed because an employee of the department reports to them (HRMS "Reporting To"). */
+  is_reporting_to?: boolean
 }
 
-export type TaskUpdateInput = Partial<TaskCreateInput> & { status?: TaskStatus }
+export type TaskUpdateInput = Partial<TaskCreateInput> & { status?: TaskStatus; assignment_id?: string | null }
 
 export interface TaskSubmitInput {
   task_sheet_link?: string
@@ -196,10 +293,13 @@ export interface TaskApproveInput {
   quality_of_task: TaskQuality
   rating?: number | null
   admin_remarks?: string
+  /** Review one person's share of a multi-assignee task. */
+  assignment_id?: string | null
 }
 
 export interface TaskReworkInput {
   admin_remarks?: string
+  assignment_id?: string | null
 }
 
 export interface TaskCancelInput {

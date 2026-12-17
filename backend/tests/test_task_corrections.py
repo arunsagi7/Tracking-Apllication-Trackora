@@ -3,6 +3,9 @@
 from datetime import datetime, timedelta
 
 from tests.conftest import make_org, make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 BASE = "/api/v1/tasks"
 
@@ -89,7 +92,8 @@ def test_employee_cannot_decide(client, org):
     assert client.post(f"{BASE}/corrections/{cid}/decision", json={"decision": "APPROVE"}, headers=w["headers"]).status_code == 403
 
 
-def test_manager_scoped_to_own_department(client, org):
+def test_manager_sees_and_decides_every_department(client, org):
+    """MANAGER = HRMS Admin for tasks, so corrections are not limited to one department."""
     dept_x = make_department(client, org, "Design")
     dept_y = make_department(client, org, "Engineering")
     mgr_x = make_staff(client, org, "MANAGER", code="M-X", department_id=dept_x)
@@ -103,10 +107,10 @@ def test_manager_scoped_to_own_department(client, org):
 
     seen = client.get(f"{BASE}/corrections?status=PENDING", headers=mgr_x["headers"]).json()
     ids = {c["id"] for c in seen}
-    assert cid_x in ids and cid_y not in ids
+    assert cid_x in ids and cid_y in ids
 
     assert client.post(f"{BASE}/corrections/{cid_x}/decision", json={"decision": "APPROVE"}, headers=mgr_x["headers"]).status_code == 200
-    assert client.post(f"{BASE}/corrections/{cid_y}/decision", json={"decision": "APPROVE"}, headers=mgr_x["headers"]).status_code == 404
+    assert client.post(f"{BASE}/corrections/{cid_y}/decision", json={"decision": "APPROVE"}, headers=mgr_x["headers"]).status_code == 200
 
 
 def test_tenant_isolation(client):

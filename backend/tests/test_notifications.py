@@ -5,7 +5,12 @@ recipient within their organization, and the actor is never notified about their
 Additive: no existing Trackora behaviour is changed.
 """
 
+import pytest
+
 from tests.conftest import make_staff, org_headers
+
+# These tests cover notifications, not the HRMS check-in rule (tested in test_task_hrms_parity.py).
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 TASKS = "/api/v1/tasks"
 NOTIF = "/api/v1/notifications"
@@ -24,7 +29,7 @@ def _assign(client, org, worker) -> str:
 
 def test_assignment_notifies_assignee(client, org):
     worker = make_staff(client, org, "EMPLOYEE", code="W-1")
-    _assign(client, org, worker)
+    task_id = _assign(client, org, worker)
 
     response = client.get(f"{NOTIF}/", headers=worker["headers"])
     assert response.status_code == 200
@@ -32,7 +37,8 @@ def test_assignment_notifies_assignee(client, org):
     assert len(items) == 1
     assert items[0]["event_type"] == "TASK_ASSIGNED"
     assert items[0]["is_read"] is False
-    assert items[0]["action_url"] == "/me/tasks"
+    # HRMS deep link: the notification opens the task itself.
+    assert items[0]["action_url"] == f"/me/tasks?task={task_id}"
 
 
 def test_actor_is_not_notified(client, org):
