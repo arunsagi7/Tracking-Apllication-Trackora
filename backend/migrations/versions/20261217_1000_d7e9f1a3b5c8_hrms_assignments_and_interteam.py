@@ -19,7 +19,7 @@ import sqlalchemy as sa
 
 
 revision = "d7e9f1a3b5c8"
-down_revision = "a3b4c5d6e7f8"
+down_revision = "c3a5e7d9b1f4"
 branch_labels = None
 depends_on = None
 
