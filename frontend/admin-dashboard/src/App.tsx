@@ -5,8 +5,10 @@ import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { PublicRoute } from '@/components/auth/PublicRoute'
 import { SuperAdminRoute } from '@/components/auth/SuperAdminRoute'
 import { EmployeeRoute } from '@/components/auth/EmployeeRoute'
+import { GuestRoute } from '@/components/auth/GuestRoute'
 import { StaffRoute } from '@/components/auth/StaffRoute'
 import { EmployeeLayout } from '@/layouts/EmployeeLayout'
+import { GuestLayout } from '@/layouts/GuestLayout'
 import { AdminLayout } from '@/layouts/AdminLayout'
 import { TaskManagementLayout } from '@/layouts/TaskManagementLayout'
 import { VirtualOfficeLayout } from '@/layouts/VirtualOfficeLayout'
@@ -14,6 +16,8 @@ import { useAuthStore } from '@/stores/authStore'
 
 const LoginPage = lazy(() => import('@/pages/Authentication/LoginPage'))
 const SsoPage = lazy(() => import('@/pages/Authentication/SsoPage'))
+const ForgotPasswordPage = lazy(() => import('@/pages/Authentication/ForgotPasswordPage'))
+const ResetPasswordPage = lazy(() => import('@/pages/Authentication/ResetPasswordPage'))
 const DashboardPage = lazy(() => import('@/pages/Dashboard/DashboardPage'))
 const EmployeeOverviewPage = lazy(() => import('@/pages/Employee/OverviewPage'))
 const MyAttendancePage = lazy(() => import('@/pages/Employee/MyAttendancePage'))
@@ -53,6 +57,7 @@ const RoomsPage = lazy(() => import('@/pages/Rooms/RoomsPage'))
 const MeetingRoomPage = lazy(() => import('@/pages/Rooms/MeetingRoomPage'))
 const OfficePage = lazy(() => import('@/pages/Rooms/OfficePage'))
 const MembersPage = lazy(() => import('@/pages/Rooms/MembersPage'))
+const GuestJoinPage = lazy(() => import('@/pages/Rooms/GuestJoinPage'))
 
 export default function App() {
   const initializeAuth = useAuthStore((s) => s.initializeAuth)
@@ -64,10 +69,22 @@ export default function App() {
     <Suspense fallback={<p className="p-6 text-sm text-ink-muted">Loading…</p>}>
       <Routes>
         <Route path="/sso" element={<SsoPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/guest/join" element={<GuestJoinPage />} />
         <Route element={<PublicRoute />}>
           <Route path="/login" element={<LoginPage />} />
         </Route>
         <Route element={<ProtectedRoute />}>
+          <Route element={<GuestRoute />}>
+            <Route element={<GuestLayout />}>
+              <Route path="/guest/rooms" element={<VirtualOfficeLayout />}>
+                <Route index element={<OfficePage />} />
+              </Route>
+              <Route path="/guest/rooms/meet/:id" element={<MeetingRoomPage />} />
+              <Route path="/guest/*" element={<Navigate to="/guest/rooms" replace />} />
+            </Route>
+          </Route>
           <Route element={<EmployeeRoute />}>
             <Route element={<EmployeeLayout />}>
               <Route path="/me" element={<EmployeeOverviewPage />} />

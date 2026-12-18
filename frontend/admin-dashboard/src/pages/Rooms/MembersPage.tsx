@@ -26,7 +26,9 @@ const ROLE_LABEL: Record<string, string> = {
   SUPER_ADMIN: 'Super Admin',
   ADMIN: 'Admin',
   MANAGER: 'Manager',
+  TEAM_LEAD: 'Team Lead',
   EMPLOYEE: 'Employee',
+  GUEST: 'Guest',
 }
 
 export default function MembersPage() {
@@ -87,7 +89,9 @@ export default function MembersPage() {
           <option value="SUPER_ADMIN">Super Admin</option>
           <option value="ADMIN">Admin</option>
           <option value="MANAGER">Manager</option>
+          <option value="TEAM_LEAD">Team Lead</option>
           <option value="EMPLOYEE">Employee</option>
+          <option value="GUEST">Guest</option>
         </select>
       </div>
 

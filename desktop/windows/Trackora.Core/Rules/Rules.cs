@@ -33,9 +33,12 @@ public static class ActionGuard
 ///  * the server reports <c>AutoClockIn</c> (the org enabled it),
 ///  * there is a valid authenticated session,
 ///  * the monitoring policy is server-confirmed accepted,
-///  * the server state is EXACTLY <see cref="WorkState.NotClockedIn"/> (so Working, OnBreak and
-///    ClockedOut never trigger it — a manual clock-out yields ClockedOut, which keeps the employee
-///    clocked out for the rest of the organization's day across restarts and session restores), and
+///  * the server state is either <see cref="WorkState.NotClockedIn"/> (not yet clocked in today) OR
+///    <see cref="WorkState.ClockedOut"/> together with <c>AutoClockedOut</c> — the previous session was
+///    closed by the server because this machine went offline, so clocking in again resumes the day and
+///    excludes the offline gap. A MANUAL clock-out yields ClockedOut with AutoClockedOut == false, which
+///    keeps the employee clocked out for the rest of the organization's day across restarts and restores,
+///    and
 ///  * the server still allows a clock-in.
 /// </summary>
 public static class AutoClockInPolicy
@@ -45,7 +48,8 @@ public static class AutoClockInPolicy
         && status.AutoClockIn
         && authenticated
         && policyAccepted
-        && status.State == WorkState.NotClockedIn
+        && (status.State == WorkState.NotClockedIn
+            || (status.State == WorkState.ClockedOut && status.AutoClockedOut))
         && status.AllowedActions.ClockIn;
 }
 

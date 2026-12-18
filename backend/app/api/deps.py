@@ -27,6 +27,7 @@ from app.models.enums import UserRole
 from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.repositories.user_repository import UserRepository
+from app.services.access_policy import is_deactivated_staff
 from app.services.activity_service import ActivityService
 from app.services.admin_user_service import AdminUserService
 from app.services.analytics_service import AnalyticsService
@@ -80,6 +81,8 @@ def get_current_user(
 
 def require_authenticated_user(user: Annotated[User, Depends(get_current_user)]) -> User:
     if not user.is_active or not user.organization.is_active:
+        raise ForbiddenError("This account is disabled")
+    if is_deactivated_staff(user):
         raise ForbiddenError("This account is disabled")
     return user
 

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  BarChart3, ChevronDown, Clock, Crosshair, DoorOpen, ExternalLink, FileText, HelpCircle, Home,
-  LayoutGrid, LogOut, Maximize2, MessageSquare, MicOff, Minus, MoreHorizontal, Plus, Search,
-  Settings, UserPlus, Users, Video, Wrench, X,
+  BarChart3, ChevronDown, ChevronLeft, ChevronRight, Clock, Crosshair, DoorOpen, ExternalLink, FileText, HelpCircle, Home,
+  LayoutGrid, Lock, LogOut, Maximize2, MessageSquare, MicOff, Minus, MoreHorizontal, Plus, Search,
+  Settings, Shield, Unlock, UserPlus, Users, Video, Wrench, X,
 } from 'lucide-react'
 import {
   Room as LiveKitRoom,
@@ -33,19 +33,31 @@ import { CosmosProfileStatusModal } from '@/components/virtualOffice/CosmosProfi
 import { DirectChatDrawer } from '@/components/virtualOffice/DirectChatDrawer'
 import { OfficeZoneItem } from '@/components/virtualOffice/OfficeFloorZones'
 import { FLOOR_HEIGHT, FLOOR_WIDTH, OFFICE_ZONES, SIDEBAR_ROOMS, type OfficeZone } from '@/components/virtualOffice/officeZonesData'
-import { RoomChatSidebar } from '@/components/virtualOffice/RoomChatSidebar'
+import { RoomChatSidebar, type LightboxImageItem } from '@/components/virtualOffice/RoomChatSidebar'
 import { createVirtualCameraStream } from '@/components/virtualOffice/VirtualCamera'
 import { useOfficeBase } from '@/hooks/useOfficeBase'
 import { presenceService } from '@/services/presenceService'
 import { notificationService } from '@/services/notificationService'
 import { roomService } from '@/services/roomService'
+import { tokenStore } from '@/services/tokenStore'
 import { useAuthStore } from '@/stores/authStore'
-import type { ChatMessage, Contact, Presence, PresenceStatus, Room } from '@/types/room'
+import type { ChatMessage, Contact, GuestRoomAccessRequest, Presence, PresenceStatus, Room, RoomJoinRequest, RoomKnockRequest, RoomLockState } from '@/types/room'
+import { env } from '@/utils/env'
 
 const VISIT_TOPIC = 'office-visit'
 const VISIT_TITLE = 'Coming to you'
 /** Colleagues within this distance of where you click (or in the zone you walk to) are told you're coming. */
 const VISIT_RADIUS = 80
+
+function isLockableZone(zoneName: string | null | undefined): zoneName is string {
+  return Boolean(zoneName && zoneName !== 'Reception Area' && !zoneName.startsWith('Desk '))
+}
+
+function stripHtmlPreview(raw: string): string {
+  if (raw.includes('__cosmos_file__')) return 'Shared an attachment'
+  const text = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  return text || 'Sent a message'
+}
 
 interface RemoteMediaEntry {
   videoTrack?: VideoTrack | null
@@ -56,10 +68,12 @@ function CallViewVideoTile({
   track,
   stream,
   isScreenShare,
+  isLocal,
 }: {
   track?: VideoTrack | MediaStreamTrack | Track | null
   stream?: MediaStream | null
   isScreenShare?: boolean
+  isLocal?: boolean
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
@@ -73,6 +87,7 @@ function CallViewVideoTile({
     if (track && 'attach' in track && typeof track.attach === 'function') {
       try {
         track.attach(el)
+        void el.play().catch(() => {})
       } catch {
         /* ignore attach error */
       }
@@ -108,7 +123,16 @@ function CallViewVideoTile({
       autoPlay
       playsInline
       muted
-      style={{ width: '100%', height: '100%', objectFit: isScreenShare ? 'contain' : 'cover', backgroundColor: '#000000' }}
+      onLoadedMetadata={(e) => {
+        void e.currentTarget.play().catch(() => {})
+      }}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: isScreenShare ? 'contain' : 'cover',
+        backgroundColor: '#000000',
+        transform: isLocal && !isScreenShare ? 'scaleX(-1)' : 'none',
+      }}
     />
   )
 }
@@ -170,7 +194,8 @@ export default function OfficePage() {
 
   const [profile, setProfile] = useState<VoProfilePrefs>(() => loadVoProfile(me?.id))
   const myDisplayName = profile.name || displayNameFromEmail(me?.email, 'You')
-  const isAdminOrOwner = me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN' || me?.role === 'MANAGER'
+  const isGuestUser = me?.role === 'GUEST'
+  const isAdminOrOwner = me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN' || me?.role === 'MANAGER' || me?.role === 'TEAM_LEAD'
 
   const [toastText, setToastText] = useState<string | null>(null)
   const notify = useCallback((msg: string) => {
@@ -197,7 +222,7 @@ export default function OfficePage() {
   const [isCallChatOpen, setIsCallChatOpen] = useState(false)
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null)
   const [activeChannelName, setActiveChannelName] = useState<string | null>(null)
-  const [previewLightboxUrl, setPreviewLightboxUrl] = useState<string | null>(null)
+  const [previewLightbox, setPreviewLightbox] = useState<{ images: LightboxImageItem[]; index: number } | null>(null)
   const [showNotificationBanner, setShowNotificationBanner] = useState<boolean>(() => {
     try {
       if (localStorage.getItem('cosmos_notif_banner_dismissed') === 'true') return false
@@ -223,6 +248,7 @@ export default function OfficePage() {
   const [isScreenSharing, setIsScreenSharing] = useState(false)
   const [isLocalScreenSharing, setIsLocalScreenSharing] = useState(false)
   const [remoteScreenSharer, setRemoteScreenSharer] = useState<{ id: string; name: string } | null>(null)
+  const [showCallScreenPreview, setShowCallScreenPreview] = useState(false)
   const [remoteTracks, setRemoteTracks] = useState<Record<string, RemoteMediaEntry>>({})
 
   const roomRef = useRef<LiveKitRoom | null>(null)
@@ -234,14 +260,18 @@ export default function OfficePage() {
   const isMutedRef = useRef(isMuted)
   const isCameraOffRef = useRef(isCameraOff)
   const activeScreenTrackRef = useRef(activeScreenTrack)
+  const isLocalScreenSharingRef = useRef(isLocalScreenSharing)
+  const remoteScreenSharerRef = useRef(remoteScreenSharer)
 
   useEffect(() => {
     isMutedRef.current = isMuted
     isCameraOffRef.current = isCameraOff
     activeScreenTrackRef.current = activeScreenTrack
-  }, [isMuted, isCameraOff, activeScreenTrack])
+    isLocalScreenSharingRef.current = isLocalScreenSharing
+    remoteScreenSharerRef.current = remoteScreenSharer
+  }, [isMuted, isCameraOff, activeScreenTrack, isLocalScreenSharing, remoteScreenSharer])
 
-  // Backend data: rooms, contacts, presence
+  // Backend data: rooms, contacts, presence, locks & knocks
   const [backendRooms, setBackendRooms] = useState<Room[]>([])
   const [contacts, setContacts] = useState<Contact[]>([])
   const [presences, setPresences] = useState<Presence[]>([])
@@ -249,6 +279,39 @@ export default function OfficePage() {
   const [isSendingRoomMsg, setIsSendingRoomMsg] = useState(false)
   const [floatingRoomToast, setFloatingRoomToast] = useState<{ roomName: string; senderName: string; text: string } | null>(null)
   const prevMsgCountRef = useRef(0)
+
+  const [roomLocks, setRoomLocks] = useState<Record<string, RoomLockState>>({})
+  const [incomingKnocks, setIncomingKnocks] = useState<RoomKnockRequest[]>([])
+  const [incomingMeetingJoinReqs, setIncomingMeetingJoinReqs] = useState<RoomJoinRequest[]>([])
+  const [respondingMeetingReqIds, setRespondingMeetingReqIds] = useState<Record<string, boolean>>({})
+  const [knockModalRoom, setKnockModalRoom] = useState<string | null>(null)
+  const [pendingKnockRoom, setPendingKnockRoom] = useState<string | null>(null)
+  const [isTogglingLock, setIsTogglingLock] = useState(false)
+  const [isSendingKnock, setIsSendingKnock] = useState(false)
+  const [respondingKnockIds, setRespondingKnockIds] = useState<Record<string, boolean>>({})
+  const roomLocksRef = useRef<Record<string, RoomLockState>>({})
+  const handledKnockOutcomesRef = useRef<Set<string>>(new Set())
+  const seenIncomingKnockIdsRef = useRef<Set<string>>(new Set())
+  const approvedEntryRoomsRef = useRef<Set<string>>(new Set())
+  const leavingTimerRef = useRef<number | null>(null)
+
+  // Option A Guest access control states (Cosmos port)
+  const [guestAccessMode, setGuestAccessMode] = useState<'specific_room' | 'all_offices'>('specific_room')
+  const [allowedRooms, setAllowedRooms] = useState<string[]>(() => {
+    const r = searchParams.get('room')
+    return r ? [r] : ['reception']
+  })
+  const [pendingGuestRequests, setPendingGuestRequests] = useState<GuestRoomAccessRequest[]>([])
+  const [guestRequestModalZone, setGuestRequestModalZone] = useState<OfficeZone | null>(null)
+  const [guestRequestStatus, setGuestRequestStatus] = useState<'pending' | 'approved_room' | 'approved_all' | 'rejected'>('pending')
+  const [respondingGuestIds, setRespondingGuestIds] = useState<Record<string, boolean>>({})
+  const guestAccessRef = useRef<{ mode: 'specific_room' | 'all_offices'; allowed: string[] }>({
+    mode: 'specific_room',
+    allowed: searchParams.get('room') ? [searchParams.get('room')!] : ['reception'],
+  })
+  useEffect(() => {
+    guestAccessRef.current = { mode: guestAccessMode, allowed: allowedRooms }
+  }, [guestAccessMode, allowedRooms])
 
   // Map walking states
   const initialRoomParam = searchParams.get('room')
@@ -262,6 +325,11 @@ export default function OfficePage() {
   const [isWalking, setIsWalking] = useState(false)
   const [facingDirection, setFacingDirection] = useState<'left' | 'right'>('right')
   const [activeZone, setActiveZone] = useState<string | null>(() => initialZoneObj?.name ?? 'Reception Area')
+  const activeZoneRef = useRef<string | null>(activeZone)
+  const moveToZoneRef = useRef<(zone: OfficeZone, bypassLock?: boolean) => void>(() => {})
+  useEffect(() => {
+    activeZoneRef.current = activeZone
+  }, [activeZone])
   const [zoom, setZoom] = useState<number>(0.78)
 
   useEffect(() => {
@@ -396,6 +464,358 @@ export default function OfficePage() {
   }, [me?.id])
 
   useEffect(() => {
+    roomLocksRef.current = roomLocks
+  }, [roomLocks])
+
+  const isZoneBlockedByLock = useCallback((zoneName: string | null | undefined): boolean => {
+    if (!zoneName) return false
+    const lock = roomLocksRef.current[zoneName]
+    if (!lock?.is_locked) return false
+    if (activeZoneRef.current === zoneName) return false
+    if (approvedEntryRoomsRef.current.has(zoneName)) return false
+    return true
+  }, [])
+
+  const refreshRoomLocks = useCallback(async () => {
+    try {
+      const snapshot = await roomService.locks()
+      const lockMap: Record<string, RoomLockState> = {}
+      snapshot.locks.forEach((l) => {
+        lockMap[l.room_name] = l
+      })
+      roomLocksRef.current = lockMap
+      setRoomLocks(lockMap)
+      setIncomingKnocks(snapshot.incoming_knocks)
+
+      snapshot.incoming_knocks.forEach((k) => {
+        if (!seenIncomingKnockIdsRef.current.has(k.id)) {
+          seenIncomingKnockIdsRef.current.add(k.id)
+          triggerDesktopNotification('Someone is Knocking', `${k.requester_name} wants to enter ${k.room_name}`)
+        }
+      })
+
+      snapshot.my_knocks.forEach((k) => {
+        const outcomeKey = `${k.id}:${k.status}`
+        if (k.status === 'APPROVED' && !handledKnockOutcomesRef.current.has(outcomeKey)) {
+          handledKnockOutcomesRef.current.add(outcomeKey)
+          setPendingKnockRoom((cur) => (cur === k.room_name ? null : cur))
+          approvedEntryRoomsRef.current.add(k.room_name)
+          notify(`🚪 Entry approved for ${k.room_name}!`)
+          const targetZone = OFFICE_ZONES.find((z) => z.name === k.room_name)
+          if (targetZone) {
+            setViewMode('space')
+            moveToZoneRef.current(targetZone, true)
+          }
+        } else if (k.status === 'DECLINED' && !handledKnockOutcomesRef.current.has(outcomeKey)) {
+          handledKnockOutcomesRef.current.add(outcomeKey)
+          setPendingKnockRoom((cur) => (cur === k.room_name ? null : cur))
+          notify(`🚫 Your knock for ${k.room_name} was declined.`)
+        } else if (k.status === 'CANCELLED' && !handledKnockOutcomesRef.current.has(outcomeKey)) {
+          handledKnockOutcomesRef.current.add(outcomeKey)
+          setPendingKnockRoom((cur) => (cur === k.room_name ? null : cur))
+        }
+      })
+    } catch {
+      /* ignore polling error */
+    }
+  }, [notify, triggerDesktopNotification])
+
+  const handleToggleRoomLock = useCallback(
+    async (nextLocked: boolean) => {
+      if (!isLockableZone(activeZone) || isTogglingLock) return
+      setIsTogglingLock(true)
+      try {
+        const updated = await roomService.toggleLock(activeZone, nextLocked)
+        setRoomLocks((prev) => {
+          const next = { ...prev }
+          if (updated.is_locked) next[activeZone] = updated
+          else delete next[activeZone]
+          roomLocksRef.current = next
+          return next
+        })
+        notify(updated.is_locked ? `🔒 Locked ${activeZone}.` : `🔓 Unlocked ${activeZone}.`)
+        void refreshRoomLocks()
+      } catch (err: unknown) {
+        const detail =
+          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+          `Could not ${nextLocked ? 'lock' : 'unlock'} ${activeZone}.`
+        notify(detail)
+      } finally {
+        setIsTogglingLock(false)
+      }
+    },
+    [activeZone, isTogglingLock, notify, refreshRoomLocks],
+  )
+
+  const handleSendKnock = useCallback(
+    async (roomName: string) => {
+      if (isSendingKnock) return
+      setIsSendingKnock(true)
+      try {
+        await roomService.knock(roomName)
+        setPendingKnockRoom(roomName)
+        setKnockModalRoom(null)
+        notify(`🚪 Knocked on ${roomName}. Waiting for the lock owner...`)
+        void refreshRoomLocks()
+      } catch (err: unknown) {
+        const detail =
+          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+          `Could not knock on ${roomName}.`
+        notify(detail)
+        setKnockModalRoom(null)
+        void refreshRoomLocks()
+      } finally {
+        setIsSendingKnock(false)
+      }
+    },
+    [isSendingKnock, notify, refreshRoomLocks],
+  )
+
+  const handleRespondKnock = useCallback(
+    async (knockId: string, roomName: string, action: 'approve' | 'decline') => {
+      if (respondingKnockIds[knockId]) return
+      setRespondingKnockIds((prev) => ({ ...prev, [knockId]: true }))
+      try {
+        await roomService.respondKnock(knockId, action)
+        setIncomingKnocks((prev) => prev.filter((k) => k.id !== knockId))
+        notify(action === 'approve' ? `✅ Let colleague into ${roomName}.` : `🚫 Declined knock for ${roomName}.`)
+        void refreshRoomLocks()
+      } catch (err: unknown) {
+        const detail =
+          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+          'Only the current lock owner can respond.'
+        notify(detail)
+        void refreshRoomLocks()
+      } finally {
+        setRespondingKnockIds((prev) => {
+          const next = { ...prev }
+          delete next[knockId]
+          return next
+        })
+      }
+    },
+    [respondingKnockIds, notify, refreshRoomLocks],
+  )
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial room-lock snapshot; the interval below keeps it fresh
+    void refreshRoomLocks()
+    const iv = window.setInterval(() => {
+      void refreshRoomLocks()
+    }, 1500)
+    return () => window.clearInterval(iv)
+  }, [refreshRoomLocks])
+
+  useEffect(() => {
+    if (isGuestUser) return
+    let alive = true
+    const loadJoinReqs = () => {
+      roomService
+        .incomingJoinRequests()
+        .then((reqs) => {
+          if (alive) setIncomingMeetingJoinReqs(reqs)
+        })
+        .catch(() => {})
+    }
+    loadJoinReqs()
+    const iv = window.setInterval(loadJoinReqs, 3500)
+    return () => {
+      alive = false
+      window.clearInterval(iv)
+    }
+  }, [isGuestUser])
+
+  const handleRespondMeetingJoin = useCallback(
+    async (req: RoomJoinRequest, action: 'approve' | 'decline') => {
+      if (respondingMeetingReqIds[req.id]) return
+      setRespondingMeetingReqIds((p) => ({ ...p, [req.id]: true }))
+      try {
+        await roomService.respondJoinRequest(req.id, action)
+        setIncomingMeetingJoinReqs((p) => p.filter((r) => r.id !== req.id))
+        notify(
+          action === 'approve'
+            ? `✅ Let ${req.requester_name} into ${req.room_name}.`
+            : `🚫 Declined ${req.requester_name} for ${req.room_name}.`,
+        )
+      } catch {
+        notify('Could not respond to meeting request.')
+      } finally {
+        setRespondingMeetingReqIds((p) => {
+          const next = { ...p }
+          delete next[req.id]
+          return next
+        })
+      }
+    },
+    [respondingMeetingReqIds, notify],
+  )
+
+  const isZoneRestrictedForGuest = useCallback(
+    (zone: OfficeZone | null | undefined): boolean => {
+      if (!isGuestUser || !zone) return false
+      const { mode, allowed } = guestAccessRef.current
+      if (mode === 'all_offices') return false
+      if (zone.id === 'reception' || zone.name === 'Reception Area') return false
+      return !allowed.includes(zone.id) && !allowed.includes(zone.name)
+    },
+    [isGuestUser],
+  )
+
+  const triggerGuestAccessRequest = useCallback(
+    async (zone: OfficeZone) => {
+      setGuestRequestModalZone(zone)
+      setGuestRequestStatus('pending')
+      try {
+        const res = await roomService.requestGuestAccess(zone.id, zone.name)
+        if (res.status === 'approved_room' || res.status === 'approved_all') {
+          setGuestRequestStatus(res.status)
+          if (res.status === 'approved_all') {
+            setGuestAccessMode('all_offices')
+            guestAccessRef.current.mode = 'all_offices'
+          } else {
+            setAllowedRooms((prev) => {
+              const next = prev.includes(zone.id) ? prev : [...prev, zone.id]
+              guestAccessRef.current.allowed = next
+              return next
+            })
+          }
+          moveToZoneRef.current(zone)
+          window.setTimeout(() => setGuestRequestModalZone(null), 1000)
+          return
+        }
+        notify(`Permission request for ${zone.name} sent to Admin / Team Lead.`)
+      } catch {
+        /* ignore request send error */
+      }
+    },
+    [notify],
+  )
+
+  const handleRespondGuestRequest = useCallback(
+    async (requestId: string, action: 'approve_room' | 'approve_all' | 'reject') => {
+      if (respondingGuestIds[requestId]) return
+      setRespondingGuestIds((prev) => ({ ...prev, [requestId]: true }))
+      try {
+        const res = await roomService.respondGuestAccess(requestId, action)
+        setPendingGuestRequests((prev) => prev.filter((r) => r.id !== requestId))
+        if (action === 'approve_room') {
+          notify(`Allowed ${res.guest_name} into ${res.requested_room_name} only.`)
+        } else if (action === 'approve_all') {
+          notify(`Granted full office access to ${res.guest_name}!`)
+        } else {
+          notify(`Declined access request for ${res.guest_name}.`)
+        }
+      } catch (err: unknown) {
+        const detail =
+          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+          'Only Admins, Managers, or Team Leads can respond.'
+        notify(detail)
+      } finally {
+        setRespondingGuestIds((prev) => {
+          const next = { ...prev }
+          delete next[requestId]
+          return next
+        })
+      }
+    },
+    [respondingGuestIds, notify],
+  )
+
+  // Guest: load granted access mode & allowed rooms
+  useEffect(() => {
+    if (!isGuestUser) return
+    let alive = true
+    const loadStatus = () => {
+      roomService
+        .guestAccessStatus()
+        .then((res) => {
+          if (!alive) return
+          setGuestAccessMode(res.access_mode)
+          setAllowedRooms(res.allowed_rooms)
+          guestAccessRef.current = { mode: res.access_mode, allowed: res.allowed_rooms }
+        })
+        .catch(() => {})
+    }
+    loadStatus()
+    const iv = window.setInterval(loadStatus, 4000)
+    return () => {
+      alive = false
+      window.clearInterval(iv)
+    }
+  }, [isGuestUser])
+
+  // Guest: fast poll while waiting on permission modal
+  useEffect(() => {
+    if (!isGuestUser || !guestRequestModalZone || guestRequestStatus !== 'pending') return
+    let alive = true
+    const pollStatus = async () => {
+      try {
+        const res = await roomService.guestAccessStatus()
+        if (!alive) return
+        if (res.access_mode === 'all_offices') {
+          setGuestAccessMode('all_offices')
+          setAllowedRooms(res.allowed_rooms)
+          guestAccessRef.current = { mode: 'all_offices', allowed: res.allowed_rooms }
+          setGuestRequestStatus('approved_all')
+          notify('🎉 Full office access approved! You can now enter any room.')
+          moveToZoneRef.current(guestRequestModalZone)
+          window.setTimeout(() => setGuestRequestModalZone(null), 1600)
+          return
+        }
+        const latest = res.latest_request
+        if (latest && latest.requested_room === guestRequestModalZone.id) {
+          if (latest.status === 'approved_room') {
+            setAllowedRooms(res.allowed_rooms)
+            guestAccessRef.current = { mode: res.access_mode, allowed: res.allowed_rooms }
+            setGuestRequestStatus('approved_room')
+            notify(`✅ Entry granted for ${guestRequestModalZone.name}!`)
+            moveToZoneRef.current(guestRequestModalZone)
+            window.setTimeout(() => setGuestRequestModalZone(null), 1600)
+          } else if (latest.status === 'rejected') {
+            setGuestRequestStatus('rejected')
+            notify(`🚫 Access to ${guestRequestModalZone.name} was declined.`)
+          }
+        }
+      } catch {
+        /* ignore poll errors */
+      }
+    }
+    const iv = window.setInterval(() => void pollStatus(), 1500)
+    return () => {
+      alive = false
+      window.clearInterval(iv)
+    }
+  }, [isGuestUser, guestRequestModalZone, guestRequestStatus, notify])
+
+  // Admin / Manager / Team Lead: poll pending Guest access requests
+  useEffect(() => {
+    if (!isAdminOrOwner) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear the list when the viewer is not an approver
+      setPendingGuestRequests([])
+      return
+    }
+    let alive = true
+    const loadPending = () => {
+      roomService
+        .pendingGuestAccess()
+        .then((rows) => {
+          if (alive) setPendingGuestRequests(rows)
+        })
+        .catch(() => {})
+    }
+    loadPending()
+    const iv = window.setInterval(loadPending, 2000)
+    return () => {
+      alive = false
+      window.clearInterval(iv)
+    }
+  }, [isAdminOrOwner])
+
+  useEffect(() => {
+    if (leavingTimerRef.current !== null) {
+      window.clearTimeout(leavingTimerRef.current)
+      leavingTimerRef.current = null
+    }
     let alive = true
     presenceService
       .update({ x: myPos.x, y: myPos.y, desk: activeZone ?? 'Reception Area', is_muted: true, is_camera_on: false, status: 'ONLINE' })
@@ -414,7 +834,21 @@ export default function OfficePage() {
       presenceService.update({}).catch(() => {})
     }, 20000)
     const handlePageHide = () => {
-      presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
+      const token = tokenStore.getAccessToken()
+      const baseUrl = (env.apiBaseUrl || '').replace(/\/$/, '')
+      if (token && baseUrl && typeof fetch === 'function') {
+        void fetch(`${baseUrl}/presence/update`, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status: 'OFFLINE', is_camera_on: false, is_muted: true }),
+        }).catch(() => {})
+      } else {
+        presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
+      }
     }
     window.addEventListener('pagehide', handlePageHide)
     return () => {
@@ -422,6 +856,9 @@ export default function OfficePage() {
       window.clearInterval(iv)
       window.clearInterval(heartbeatIv)
       window.removeEventListener('pagehide', handlePageHide)
+      leavingTimerRef.current = window.setTimeout(() => {
+        presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
+      }, 150)
     }
     // Initial mount presence seed + poll
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -469,9 +906,12 @@ export default function OfficePage() {
 
         room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
           if (pub.source === Track.Source.ScreenShare) {
-            setActiveScreenTrack(track as VideoTrack)
-            setRemoteScreenSharer({ id: participant.identity, name: participant.name || 'Teammate' })
-            setIsScreenSharing(true)
+            if (!isLocalScreenSharingRef.current) {
+              setActiveScreenTrack(track as VideoTrack)
+              setScreenStream(null)
+              setRemoteScreenSharer({ id: participant.identity, name: participant.name || 'Teammate' })
+              setIsScreenSharing(true)
+            }
           } else if (pub.source === Track.Source.Camera) {
             console.info('[Trackora LiveKit] remote CAMERA subscribed from', participant.identity)
             setTrackForParticipant(participant, 'video', track as VideoTrack)
@@ -482,13 +922,27 @@ export default function OfficePage() {
 
         room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
           if (pub.source === Track.Source.ScreenShare || track === activeScreenTrackRef.current) {
-            setActiveScreenTrack(null)
-            setRemoteScreenSharer(null)
-            setIsScreenSharing(false)
+            if (!isLocalScreenSharingRef.current) {
+              setActiveScreenTrack(null)
+              setScreenStream(null)
+              setRemoteScreenSharer(null)
+              setIsScreenSharing(false)
+            }
           } else if (pub.source === Track.Source.Camera) {
             setTrackForParticipant(participant, 'video', null)
           } else if (pub.source === Track.Source.Microphone) {
             setTrackForParticipant(participant, 'audio', null)
+          }
+        })
+
+        room.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
+          setTrackForParticipant(participant, 'video', null)
+          setTrackForParticipant(participant, 'audio', null)
+          if (remoteScreenSharerRef.current?.id === participant.identity && !isLocalScreenSharingRef.current) {
+            setActiveScreenTrack(null)
+            setScreenStream(null)
+            setRemoteScreenSharer(null)
+            setIsScreenSharing(false)
           }
         })
 
@@ -518,6 +972,10 @@ export default function OfficePage() {
           if (mic && mic.readyState === 'live' && !lp.getTrackPublication(Track.Source.Microphone)) {
             await lp.publishTrack(mic, { name: 'microphone', source: Track.Source.Microphone }).catch(() => {})
           }
+          const scr = localScreenStreamRef.current?.getVideoTracks()[0]
+          if (scr && scr.readyState === 'live' && !lp.getTrackPublication(Track.Source.ScreenShare)) {
+            await lp.publishTrack(scr, { name: 'screen-share', source: Track.Source.ScreenShare }).catch(() => {})
+          }
         }
         let publishing: Promise<void> = Promise.resolve()
         const queuePublish = () => { publishing = publishing.then(publishLocalMedia).catch(() => {}) }
@@ -531,6 +989,22 @@ export default function OfficePage() {
         await room.connect(tokenRes.server_url, tokenRes.token)
         if (!alive) return
         queuePublish()
+        // Sync any already-subscribed remote tracks (e.g. a presenter who started sharing before we joined).
+        room.remoteParticipants.forEach((rp) => {
+          rp.trackPublications.forEach((pub) => {
+            if (!pub.isSubscribed || !pub.track || pub.isMuted) return
+            if (pub.source === Track.Source.ScreenShare && !isLocalScreenSharingRef.current) {
+              setActiveScreenTrack(pub.track as VideoTrack)
+              setScreenStream(null)
+              setRemoteScreenSharer({ id: rp.identity, name: rp.name || 'Teammate' })
+              setIsScreenSharing(true)
+            } else if (pub.source === Track.Source.Camera) {
+              setTrackForParticipant(rp, 'video', pub.track as VideoTrack)
+            } else if (pub.source === Track.Source.Microphone) {
+              setTrackForParticipant(rp, 'audio', pub.track as AudioTrack)
+            }
+          })
+        })
         console.info('[Trackora LiveKit] CONNECTED to room', primaryRoomId, '- existing remotes:', Array.from(room.remoteParticipants.values()).map((rp) => rp.identity))
         room.on(RoomEvent.ParticipantConnected, (rp: RemoteParticipant) => console.info('[Trackora LiveKit] participant JOINED:', rp.identity, rp.name))
       } catch (e) {
@@ -576,13 +1050,19 @@ export default function OfficePage() {
     setActiveScreenTrack(null)
     setIsScreenSharing(false)
     setIsLocalScreenSharing(false)
+    setRemoteScreenSharer(null)
+    setShowCallScreenPreview(false)
   }, [closeDocumentPip])
 
   const leaveOffice = useCallback(() => {
     presenceService.update({ status: 'OFFLINE', is_camera_on: false, is_muted: true }).catch(() => {})
     cleanupMedia()
+    if (isGuestUser) {
+      void useAuthStore.getState().logout().finally(() => navigate('/login', { replace: true }))
+      return
+    }
     navigate(base === '/me/rooms' ? '/me' : '/dashboard')
-  }, [cleanupMedia, navigate, base])
+  }, [cleanupMedia, navigate, base, isGuestUser])
 
   useEffect(() => () => cleanupMedia(), [cleanupMedia])
 
@@ -632,10 +1112,13 @@ export default function OfficePage() {
           localAudioStreamRef.current = stream
           activeTrack = stream.getAudioTracks()[0] ?? null
           if (roomRef.current?.state === 'connected' && activeTrack) {
-            void roomRef.current.localParticipant.publishTrack(activeTrack, { name: 'microphone', source: Track.Source.Microphone }).catch(() => {})
+            await roomRef.current.localParticipant
+              .publishTrack(activeTrack, { name: 'microphone', source: Track.Source.Microphone })
+              .catch(() => {})
           }
-        } catch {
-          notify('Microphone permission not granted or unavailable.')
+        } catch (err) {
+          const denied = err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')
+          notify(denied ? 'Microphone permission denied. Allow mic access in browser settings.' : 'Microphone unavailable or busy.')
           return
         }
       }
@@ -674,12 +1157,20 @@ export default function OfficePage() {
         let stream: MediaStream | null = null
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } })
-        } catch {
+        } catch (primaryErr) {
+          const primaryDenied =
+            primaryErr instanceof DOMException &&
+            (primaryErr.name === 'NotAllowedError' || primaryErr.name === 'PermissionDeniedError')
+          if (primaryDenied) throw primaryErr
           try {
             stream = await navigator.mediaDevices.getUserMedia({ video: true })
-          } catch {
+          } catch (fallbackErr) {
+            const fallbackDenied =
+              fallbackErr instanceof DOMException &&
+              (fallbackErr.name === 'NotAllowedError' || fallbackErr.name === 'PermissionDeniedError')
+            if (fallbackDenied) throw fallbackErr
             stream = createVirtualCameraStream(myDisplayName)
-            notify('Physical camera busy — virtual camera active.')
+            notify('Physical camera busy or missing — virtual camera active.')
           }
         }
         if (stream) {
@@ -718,32 +1209,69 @@ export default function OfficePage() {
   }
 
   const stopScreenShare = useCallback(() => {
-    if (roomRef.current) void roomRef.current.localParticipant.setScreenShareEnabled(false).catch(() => {})
+    const lp = roomRef.current?.localParticipant
+    if (lp) {
+      lp.videoTrackPublications.forEach((pub) => {
+        if (pub.source === Track.Source.ScreenShare && pub.track) {
+          void lp.unpublishTrack(pub.track).catch(() => {})
+        }
+      })
+      void lp.setScreenShareEnabled(false).catch(() => {})
+    }
     localScreenStreamRef.current?.getTracks().forEach((t) => t.stop())
     localScreenStreamRef.current = null
     setIsLocalScreenSharing(false)
-    if (!remoteScreenSharer) {
+    setShowCallScreenPreview(false)
+    if (!remoteScreenSharerRef.current) {
       setActiveScreenTrack(null)
       setScreenStream(null)
       setIsScreenSharing(false)
     }
-  }, [remoteScreenSharer])
+  }, [])
 
   const toggleScreenShare = async () => {
     if (isLocalScreenSharing) {
       stopScreenShare()
       return
     }
+    let activeRemotePresenter = remoteScreenSharer
+    if (!activeRemotePresenter && roomRef.current) {
+      for (const rp of roomRef.current.remoteParticipants.values()) {
+        const pub = rp.getTrackPublication(Track.Source.ScreenShare)
+        if (pub?.track && !pub.isMuted) {
+          activeRemotePresenter = { id: rp.identity, name: rp.name || 'Teammate' }
+          setActiveScreenTrack(pub.track as VideoTrack)
+          setScreenStream(null)
+          setRemoteScreenSharer(activeRemotePresenter)
+          setIsScreenSharing(true)
+          break
+        }
+      }
+    }
+    if (isScreenSharing || activeRemotePresenter) {
+      notify(`Only ${activeRemotePresenter?.name || screenPresenterName} can stop the current screen share.`)
+      return
+    }
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
       localScreenStreamRef.current = displayStream
+      const track = displayStream.getVideoTracks()[0] ?? null
       setScreenStream(displayStream)
-      setActiveScreenTrack(displayStream)
+      setActiveScreenTrack(track || displayStream)
+      setShowCallScreenPreview(false)
       setIsLocalScreenSharing(true)
       setIsScreenSharing(true)
       setRemoteScreenSharer(null)
-      const track = displayStream.getVideoTracks()[0]
-      if (track) track.onended = () => stopScreenShare()
+      if (track) {
+        track.onended = () => stopScreenShare()
+        if (roomRef.current?.state === 'connected') {
+          await roomRef.current.localParticipant
+            .publishTrack(track, { name: 'screen-share', source: Track.Source.ScreenShare })
+            .catch(() => {})
+        } else {
+          republishRef.current()
+        }
+      }
       notify('Screen sharing started.')
       void openDocumentPip()
     } catch {
@@ -806,6 +1334,14 @@ export default function OfficePage() {
         nx = Math.max(50, Math.min(FLOOR_WIDTH - 50, nx))
         ny = Math.max(50, Math.min(FLOOR_HEIGHT - 50, ny))
         const hitZone = OFFICE_ZONES.find((z) => nx >= z.x - 15 && nx <= z.x + z.width + 15 && ny >= z.y - 15 && ny <= z.y + z.height + 15)
+        if (hitZone && isZoneRestrictedForGuest(hitZone)) {
+          void triggerGuestAccessRequest(hitZone)
+          return prev
+        }
+        if (hitZone && isZoneBlockedByLock(hitZone.name)) {
+          setKnockModalRoom(hitZone.name)
+          return prev
+        }
         setActiveZone(hitZone?.name ?? null)
         syncPresence(nx, ny, hitZone?.name)
         return { x: nx, y: ny }
@@ -813,12 +1349,23 @@ export default function OfficePage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [syncPresence])
+  }, [syncPresence, isZoneBlockedByLock, isZoneRestrictedForGuest, triggerGuestAccessRequest])
 
   const announceVisitRef = useRef<(x: number, y: number, zone?: string | null) => void>(() => {})
 
   const moveToZone = useCallback(
-    (zone: OfficeZone) => {
+    (zone: OfficeZone, bypassLock = false) => {
+      if (isZoneRestrictedForGuest(zone)) {
+        void triggerGuestAccessRequest(zone)
+        return
+      }
+      if (!bypassLock && isZoneBlockedByLock(zone.name)) {
+        setKnockModalRoom(zone.name)
+        return
+      }
+      if (bypassLock) {
+        approvedEntryRoomsRef.current.delete(zone.name)
+      }
       const seatX = Math.round(zone.x + zone.width / 2)
       const seatY = Math.round(zone.y + zone.height / 2)
       setFacingDirection(seatX < myPos.x ? 'left' : 'right')
@@ -828,9 +1375,14 @@ export default function OfficePage() {
       setActiveChannelName(null)
       syncPresence(seatX, seatY, zone.name)
       announceVisitRef.current(seatX, seatY, zone.name)
+      void refreshRoomLocks()
     },
-    [myPos.x, syncPresence],
+    [myPos.x, syncPresence, isZoneBlockedByLock, isZoneRestrictedForGuest, triggerGuestAccessRequest, refreshRoomLocks],
   )
+
+  useEffect(() => {
+    moveToZoneRef.current = moveToZone
+  }, [moveToZone])
 
   const handleFloorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!canvasRef.current) return
@@ -842,10 +1394,18 @@ export default function OfficePage() {
     if (cx < 0 || cx > FLOOR_WIDTH || cy < 0 || cy > FLOOR_HEIGHT) return
     const tx = Math.max(40, Math.min(FLOOR_WIDTH - 40, Math.round(cx)))
     const ty = Math.max(40, Math.min(FLOOR_HEIGHT - 40, Math.round(cy)))
+    const hitZone = OFFICE_ZONES.find((z) => tx >= z.x - 10 && tx <= z.x + z.width + 10 && ty >= z.y - 10 && ty <= z.y + z.height + 10)
+    if (hitZone && isZoneRestrictedForGuest(hitZone)) {
+      void triggerGuestAccessRequest(hitZone)
+      return
+    }
+    if (hitZone && isZoneBlockedByLock(hitZone.name)) {
+      setKnockModalRoom(hitZone.name)
+      return
+    }
     setFacingDirection(tx < myPos.x ? 'left' : 'right')
     setIsWalking(true)
     setTargetPos({ x: tx, y: ty })
-    const hitZone = OFFICE_ZONES.find((z) => tx >= z.x - 10 && tx <= z.x + z.width + 10 && ty >= z.y - 10 && ty <= z.y + z.height + 10)
     setActiveZone(hitZone?.name ?? null)
     syncPresence(tx, ty, hitZone?.name)
     announceVisitRef.current(tx, ty, hitZone?.name ?? null)
@@ -856,14 +1416,22 @@ export default function OfficePage() {
     [presences],
   )
 
-  // Proximity detection
+  // Proximity detection with Lock privacy barrier (outsiders cannot hear/see locked cabins)
   const nearbyPresences = useMemo(() => {
+    const myLock = activeZone ? roomLocks[activeZone] : undefined
     return activeFloorPresences.filter((p) => {
+      const pLock = p.current_desk ? roomLocks[p.current_desk] : undefined
+      if (p.current_desk && pLock?.is_locked && activeZone !== p.current_desk) {
+        return false
+      }
+      if (activeZone && myLock?.is_locked && p.current_desk !== activeZone) {
+        return false
+      }
       const dist = Math.hypot((p.x || 0) - myPos.x, (p.y || 0) - myPos.y)
       const sameZone = Boolean(activeZone && p.current_desk && activeZone === p.current_desk)
       return dist <= 50 || sameZone
     })
-  }, [activeFloorPresences, myPos.x, myPos.y, activeZone])
+  }, [activeFloorPresences, myPos.x, myPos.y, activeZone, roomLocks])
 
   // Proximity: when a teammate newly comes near you, ASK before the camera goes on. The camera never switches on by
   // itself; you choose "Turn on camera" (the browser also asks for camera permission the first time).
@@ -1085,7 +1653,7 @@ export default function OfficePage() {
           if (msgs.length > prevMsgCountRef.current && prevMsgCountRef.current > 0) {
             const last = msgs[msgs.length - 1]
             if (last && last.sender_user_id !== me?.id) {
-              const previewText = last.text.includes('__cosmos_file__') ? 'Shared an attachment' : last.text
+              const previewText = stripHtmlPreview(last.text)
               setFloatingRoomToast({ roomName: currentRoomDisplayName, senderName: last.sender_name, text: previewText })
               triggerDesktopNotification(currentRoomDisplayName, `${last.sender_name}: ${previewText}`)
             }
@@ -1140,20 +1708,6 @@ export default function OfficePage() {
     }
   }
 
-  const handleStartNewCall = async () => {
-    if (backendRooms[0]) {
-      navigate(`${base}/meet/${backendRooms[0].id}`)
-      return
-    }
-    try {
-      const created = await roomService.create({ name: 'Quick Huddle', type: 'TEMPORARY', capacity: 20, description: 'Instant huddle room' })
-      navigate(`${base}/meet/${created.id}`)
-    } catch {
-      setViewMode('call')
-      setIsCallChatOpen(true)
-    }
-  }
-
   const handleUpdateProfile = (patch: Partial<VoProfilePrefs>) => {
     const next = saveVoProfile(me?.id, patch)
     setProfile(next)
@@ -1181,6 +1735,7 @@ export default function OfficePage() {
     [presences],
   )
   const screenPresenterName = isLocalScreenSharing ? myDisplayName : remoteScreenSharer?.name || 'Teammate'
+  const viewerShareLocked = (isScreenSharing || Boolean(remoteScreenSharer)) && !isLocalScreenSharing
   const currentRoomMessages = roomMessagesByKey[roomChatKey] ?? []
 
   return (
@@ -1241,10 +1796,14 @@ export default function OfficePage() {
                 }}
               >
                 <SpaceMenuItem icon={<Settings size={15} />} label="User Preferences" onClick={() => { setIsSpaceMenuOpen(false); setIsUserPrefOpen(true) }} />
-                <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
-                <SpaceMenuItem icon={<UserPlus size={15} />} label="Invite" onClick={() => { setIsSpaceMenuOpen(false); setIsInviteOpen(true) }} />
-                <SpaceMenuItem icon={<DoorOpen size={15} />} label="Rooms Directory" external onClick={() => { setIsSpaceMenuOpen(false); navigate(`${base}/list`) }} />
-                <SpaceMenuItem icon={<Users size={15} />} label="Space Members" external onClick={() => { setIsSpaceMenuOpen(false); navigate(`${base}/members`) }} />
+                {!isGuestUser && (
+                  <>
+                    <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
+                    <SpaceMenuItem icon={<UserPlus size={15} />} label="Invite" onClick={() => { setIsSpaceMenuOpen(false); setIsInviteOpen(true) }} />
+                    <SpaceMenuItem icon={<DoorOpen size={15} />} label="Rooms Directory" external onClick={() => { setIsSpaceMenuOpen(false); navigate(`${base}/list`) }} />
+                    <SpaceMenuItem icon={<Users size={15} />} label="Space Members" external onClick={() => { setIsSpaceMenuOpen(false); navigate(`${base}/members`) }} />
+                  </>
+                )}
                 <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
                 <SpaceMenuItem
                   icon={<LayoutGrid size={15} />}
@@ -1252,8 +1811,13 @@ export default function OfficePage() {
                   onClick={() => {
                     setIsSpaceMenuOpen(false)
                     setViewMode('space')
-                    setTargetPos({ x: 705, y: 450 })
-                    syncPresence(705, 450)
+                    if (isGuestUser) {
+                      const rec = OFFICE_ZONES.find((z) => z.id === 'reception')
+                      if (rec) moveToZone(rec)
+                    } else {
+                      setTargetPos({ x: 705, y: 450 })
+                      syncPresence(705, 450)
+                    }
                   }}
                 />
                 <SpaceMenuItem icon={<Clock size={15} />} label="Office hours" onClick={() => { setIsSpaceMenuOpen(false); setIsOfficeHoursOpen(true) }} />
@@ -1265,7 +1829,9 @@ export default function OfficePage() {
                   </>
                 )}
                 <div style={{ height: 1, backgroundColor: '#f1f5f9', margin: '4px 0' }} />
-                <SpaceMenuItem icon={<Home size={15} />} label="Dashboard" external onClick={() => { setIsSpaceMenuOpen(false); navigate('/dashboard') }} />
+                {!isGuestUser && (
+                  <SpaceMenuItem icon={<Home size={15} />} label="Dashboard" external onClick={() => { setIsSpaceMenuOpen(false); navigate('/dashboard') }} />
+                )}
                 <SpaceMenuItem icon={<LogOut size={15} />} label="Exit Space" danger onClick={leaveOffice} />
               </div>
             </>
@@ -1321,14 +1887,83 @@ export default function OfficePage() {
           </button>
         </div>
 
-        {/* Right: Rooms / Members quick access + Window Controls */}
+        {/* Right: Cabin Lock + Rooms / Members quick access + Window Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button type="button" onClick={() => navigate(`${base}/list`)} style={topPillBtn}>
-            <DoorOpen size={14} /> Rooms
-          </button>
-          <button type="button" onClick={() => navigate(`${base}/members`)} style={topPillBtn}>
-            <Users size={14} /> Members
-          </button>
+          {isGuestUser ? (
+            <span
+              style={{
+                ...topPillBtn,
+                backgroundColor: guestAccessMode === 'all_offices' ? '#ecfdf5' : '#fffbeb',
+                borderColor: guestAccessMode === 'all_offices' ? '#a7f3d0' : '#fde68a',
+                color: guestAccessMode === 'all_offices' ? '#047857' : '#b45309',
+                cursor: 'default',
+              }}
+            >
+              <Shield size={14} />{' '}
+              {guestAccessMode === 'all_offices'
+                ? 'Guest: Full Office Access'
+                : `Guest: ${activeZone || 'Reception Area'}`}
+            </span>
+          ) : (
+            <>
+              {isLockableZone(activeZone) && (() => {
+                const zoneLock = roomLocks[activeZone]
+                const isLockedHere = Boolean(zoneLock?.is_locked)
+                const isMyLock = Boolean(isLockedHere && zoneLock?.locked_by_user_id === me?.id)
+                if (isMyLock) {
+                  return (
+                    <button
+                      type="button"
+                      disabled={isTogglingLock}
+                      onClick={() => void handleToggleRoomLock(false)}
+                      title={`You own the lock on ${activeZone}. Click to unlock.`}
+                      style={{
+                        ...topPillBtn,
+                        backgroundColor: '#fef3c7',
+                        borderColor: '#f59e0b',
+                        color: '#92400e',
+                      }}
+                    >
+                      <Lock size={14} /> {activeZone} Locked (You)
+                    </button>
+                  )
+                }
+                if (isLockedHere) {
+                  return (
+                    <span
+                      title={`Only ${zoneLock?.locked_by_name || 'the lock owner'} can unlock or answer knocks`}
+                      style={{
+                        ...topPillBtn,
+                        backgroundColor: '#fffbeb',
+                        borderColor: '#fde68a',
+                        color: '#b45309',
+                        cursor: 'default',
+                      }}
+                    >
+                      <Lock size={14} /> Locked by {zoneLock?.locked_by_name || 'Owner'}
+                    </span>
+                  )
+                }
+                return (
+                  <button
+                    type="button"
+                    disabled={isTogglingLock}
+                    onClick={() => void handleToggleRoomLock(true)}
+                    title={`Lock ${activeZone} so others must knock to enter`}
+                    style={topPillBtn}
+                  >
+                    <Unlock size={14} /> Lock {activeZone}
+                  </button>
+                )
+              })()}
+              <button type="button" onClick={() => navigate(`${base}/list`)} style={topPillBtn}>
+                <DoorOpen size={14} /> Rooms
+              </button>
+              <button type="button" onClick={() => navigate(`${base}/members`)} style={topPillBtn}>
+                <Users size={14} /> Members
+              </button>
+            </>
+          )}
           <button type="button" title="Pop out window" onClick={() => window.open(window.location.href, '_blank')} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', display: 'flex', padding: 4 }}>
             <ExternalLink size={15} />
           </button>
@@ -1383,39 +2018,22 @@ export default function OfficePage() {
             <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>⌘ K</span>
           </button>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-            <button type="button" onClick={() => setIsAnalyticsOpen(true)} style={sideLinkBtn}>🔔 Activities</button>
-            <button type="button" onClick={() => { setViewMode('call'); setIsCallChatOpen(true) }} style={sideLinkBtn}>💬 Past Meeting Chats</button>
-            <button type="button" onClick={() => navigate(`${base}/list`)} style={sideLinkBtn}>📹 Rooms Directory</button>
-            <button type="button" onClick={() => setIsOfficeHoursOpen(true)} style={sideLinkBtn}>📅 Today&apos;s Calendar</button>
-          </div>
+          {!isGuestUser && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
+              <button type="button" onClick={() => setIsAnalyticsOpen(true)} style={sideLinkBtn}>🔔 Activities</button>
+              <button type="button" onClick={() => { setViewMode('call'); setIsCallChatOpen(true) }} style={sideLinkBtn}>💬 Past Meeting Chats</button>
+              <button type="button" onClick={() => navigate(`${base}/list`)} style={sideLinkBtn}>📹 Rooms Directory</button>
+              <button type="button" onClick={() => setIsOfficeHoursOpen(true)} style={sideLinkBtn}>📅 Today&apos;s Calendar</button>
+            </div>
+          )}
 
           <div style={{ marginBottom: 20 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Rooms</div>
-            <button
-              type="button"
-              onClick={() => void handleStartNewCall()}
-              style={{
-                marginTop: 8,
-                padding: '6px 8px',
-                borderRadius: 6,
-                cursor: 'pointer',
-                color: '#2563eb',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                border: 'none',
-                background: 'transparent',
-                width: '100%',
-              }}
-            >
-              <Video size={15} /> Start New Call
-            </button>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
               {SIDEBAR_ROOMS.map((r) => {
                 const z = OFFICE_ZONES.find((oz) => oz.id === r.id)
                 const isCurrent = activeZone === r.name
+                const isLockedRoom = Boolean(roomLocks[r.name]?.is_locked)
                 return (
                   <button
                     key={r.id}
@@ -1432,7 +2050,7 @@ export default function OfficePage() {
                       cursor: 'pointer',
                       fontSize: 12,
                       fontWeight: isCurrent ? 700 : 500,
-                      color: isCurrent ? '#2563eb' : '#475569',
+                      color: isCurrent ? '#2563eb' : isLockedRoom ? '#b45309' : '#475569',
                       backgroundColor: isCurrent ? '#eff6ff' : 'transparent',
                       display: 'flex',
                       alignItems: 'center',
@@ -1442,36 +2060,39 @@ export default function OfficePage() {
                     }}
                   >
                     <span>{r.icon}</span>
-                    <span>{r.name}</span>
+                    <span style={{ flex: 1 }}>{r.name}</span>
+                    {isLockedRoom && <Lock size={12} color="#d97706" />}
                   </button>
                 )
               })}
             </div>
           </div>
 
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Channels</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-              {['# announcements', '# general', '# introductions'].map((ch) => (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => {
-                    setActiveChannelName(ch)
-                    setViewMode('call')
-                    setIsCallChatOpen(true)
-                  }}
-                  style={{
-                    ...sideLinkBtn,
-                    color: activeChannelName === ch ? '#2563eb' : '#475569',
-                    fontWeight: activeChannelName === ch ? 700 : 500,
-                  }}
-                >
-                  {ch}
-                </button>
-              ))}
+          {!isGuestUser && (
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Channels</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                {['# announcements', '# general', '# introductions'].map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => {
+                      setActiveChannelName(ch)
+                      setViewMode('call')
+                      setIsCallChatOpen(true)
+                    }}
+                    style={{
+                      ...sideLinkBtn,
+                      color: activeChannelName === ch ? '#2563eb' : '#475569',
+                      fontWeight: activeChannelName === ch ? 700 : 500,
+                    }}
+                  >
+                    {ch}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </aside>
 
         {/* MAIN STAGE */}
@@ -1524,7 +2145,14 @@ export default function OfficePage() {
                 )}
 
                 {OFFICE_ZONES.map((zone) => (
-                  <OfficeZoneItem key={zone.id} zone={zone} isCurrentZone={activeZone === zone.name} onSelect={moveToZone} />
+                  <OfficeZoneItem
+                    key={zone.id}
+                    zone={zone}
+                    isCurrentZone={activeZone === zone.name}
+                    isLocked={Boolean(roomLocks[zone.name]?.is_locked)}
+                    lockedByName={roomLocks[zone.name]?.locked_by_name}
+                    onSelect={moveToZone}
+                  />
                 ))}
 
                 {activeFloorPresences.map((p) => {
@@ -1712,45 +2340,127 @@ export default function OfficePage() {
             /* CALL VIEW */
             <div style={{ width: '100%', height: '100%', backgroundColor: '#ffffff', display: 'flex', position: 'relative', overflow: 'hidden' }}>
               <div style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px 24px', position: 'relative' }}>
-                <div style={{ display: 'flex', width: '100%', height: '100%', gap: 18, alignItems: 'center', justifyContent: 'center' }}>
-                  <div
-                    style={{
-                      flex: remoteCallParticipants.length > 0 ? 1 : 'none',
-                      width: '100%',
-                      maxWidth: remoteCallParticipants.length > 0 ? 'none' : isCallChatOpen ? 640 : 780,
-                      height: '100%',
-                      maxHeight: 'calc(100vh - 200px)',
-                      borderRadius: 16,
-                      backgroundColor: isCameraOff && !isScreenSharing ? '#ec4899' : '#000000',
-                      overflow: 'hidden',
-                      position: 'relative',
-                      boxShadow: '0 4px 18px rgba(0, 0, 0, 0.08)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {!isCameraOff || isScreenSharing ? (
-                      <CallViewVideoTile track={isScreenSharing ? (activeScreenTrack as VideoTrack | MediaStreamTrack | null) : localVideoTrack} stream={isScreenSharing ? screenStream : cameraStream} isScreenShare={isScreenSharing} />
-                    ) : (
-                      <img src={getAvatarUrl({ name: myDisplayName, avatar_seed: profile.avatar_seed, avatar_url: profile.avatar_url })} alt={myDisplayName} style={{ width: 210, height: 210, borderRadius: '50%', objectFit: 'cover', border: '4px solid #ffffff' }} />
-                    )}
-                    <div style={{ position: 'absolute', bottom: 16, left: 16, backgroundColor: 'rgba(255, 255, 255, 0.92)', padding: '4px 12px', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {isMuted && <MicOff size={13} color="#ef4444" />}
-                      <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{isScreenSharing ? `${myDisplayName} (Screen)` : myDisplayName}</span>
-                    </div>
-                    <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: isLocalAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
-                  </div>
-
-                  {remoteCallParticipants.map((p) => (
+                {isScreenSharing ? (
+                  <div style={{ display: 'flex', width: '100%', height: '100%', gap: 18, alignItems: 'stretch' }}>
                     <div
-                      key={p.id}
                       style={{
                         flex: 1,
                         height: '100%',
                         maxHeight: 'calc(100vh - 200px)',
                         borderRadius: 16,
-                        backgroundColor: p.isAway ? '#06b6d4' : p.isCameraOn ? '#000000' : p.bgColor || '#0ea5e9',
+                        backgroundColor: '#090d16',
+                        border: '1px solid #1e293b',
+                        overflow: 'hidden',
+                        position: 'relative',
+                        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.16)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {isLocalScreenSharing && !showCallScreenPreview ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 32, color: '#f8fafc', maxWidth: 440 }}>
+                          <div style={{ width: 64, height: 64, borderRadius: '50%', backgroundColor: 'rgba(56, 189, 248, 0.14)', border: '1.5px solid rgba(56, 189, 248, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, marginBottom: 14 }}>
+                            🖥️
+                          </div>
+                          <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 8px', color: '#f8fafc' }}>You&apos;re presenting to everyone</h2>
+                          <p style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 18px', lineHeight: 1.5 }}>
+                            Only you can stop this screen share. Other participants can view your screen live.
+                          </p>
+                          <div style={{ display: 'flex', gap: 10 }}>
+                            <button
+                              type="button"
+                              onClick={stopScreenShare}
+                              style={{ backgroundColor: '#ef4444', color: '#ffffff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              Stop presenting
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowCallScreenPreview(true)}
+                              style={{ backgroundColor: 'rgba(255,255,255,0.08)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}
+                            >
+                              View feed
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <CallViewVideoTile track={activeScreenTrack as VideoTrack | MediaStreamTrack | null} stream={screenStream} isScreenShare />
+                      )}
+
+                      <div style={{ position: 'absolute', top: 16, left: 16, backgroundColor: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255, 255, 255, 0.14)', padding: '6px 14px', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10, zIndex: 5 }}>
+                        <span style={{ color: '#f8fafc', fontWeight: 700, fontSize: 12 }}>
+                          {isLocalScreenSharing ? `${myDisplayName} (You are presenting)` : `${screenPresenterName} is presenting`}
+                        </span>
+                        {isLocalScreenSharing ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={stopScreenShare}
+                              style={{ backgroundColor: '#ef4444', color: '#ffffff', border: 'none', borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              Stop presenting
+                            </button>
+                            {showCallScreenPreview && (
+                              <button
+                                type="button"
+                                onClick={() => setShowCallScreenPreview(false)}
+                                style={{ backgroundColor: 'rgba(255,255,255,0.1)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer' }}
+                              >
+                                Hide feed
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <span style={{ fontSize: 11, color: '#94a3b8' }}>Viewing presentation</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ width: 240, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', maxHeight: 'calc(100vh - 200px)', flexShrink: 0 }}>
+                      {activeCallParticipants.map((p) => (
+                        <div
+                          key={p.id}
+                          style={{
+                            height: 165,
+                            flexShrink: 0,
+                            borderRadius: 14,
+                            backgroundColor: p.isAway ? '#06b6d4' : p.isCameraOn ? '#000000' : p.bgColor || '#0ea5e9',
+                            overflow: 'hidden',
+                            position: 'relative',
+                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {p.isAway ? (
+                            <EmptyOfficeChairView />
+                          ) : p.isCameraOn && (p.videoTrack || p.videoStream) ? (
+                            <CallViewVideoTile track={p.videoTrack} stream={p.videoStream} isLocal={p.isLocal} />
+                          ) : (
+                            <img src={getAvatarUrl({ name: p.name, avatar_seed: p.avatarSeed })} alt={p.name} style={{ width: 78, height: 78, borderRadius: '50%', objectFit: 'cover', border: '3px solid #ffffff' }} />
+                          )}
+                          <div style={{ position: 'absolute', bottom: 10, left: 10, backgroundColor: 'rgba(255, 255, 255, 0.92)', padding: '3px 10px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            {p.isMuted && <MicOff size={12} color="#ef4444" />}
+                            <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 11 }}>{p.name}</span>
+                          </div>
+                          <div style={{ position: 'absolute', bottom: 12, right: 12, width: 8, height: 8, borderRadius: '50%', backgroundColor: p.isAway ? '#ef4444' : '#22c55e', border: '1.5px solid #ffffff' }} />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', width: '100%', height: '100%', gap: 18, alignItems: 'center', justifyContent: 'center' }}>
+                    <div
+                      style={{
+                        flex: remoteCallParticipants.length > 0 ? 1 : 'none',
+                        width: '100%',
+                        maxWidth: remoteCallParticipants.length > 0 ? 'none' : isCallChatOpen ? 640 : 780,
+                        height: '100%',
+                        maxHeight: 'calc(100vh - 200px)',
+                        borderRadius: 16,
+                        backgroundColor: isCameraOff ? '#ec4899' : '#000000',
                         overflow: 'hidden',
                         position: 'relative',
                         boxShadow: '0 4px 18px rgba(0, 0, 0, 0.08)',
@@ -1759,21 +2469,51 @@ export default function OfficePage() {
                         justifyContent: 'center',
                       }}
                     >
-                      {p.isAway ? (
-                        <EmptyOfficeChairView />
-                      ) : p.isCameraOn && (p.videoTrack || p.videoStream) ? (
-                        <CallViewVideoTile track={p.videoTrack} stream={p.videoStream} />
+                      {!isCameraOff ? (
+                        <CallViewVideoTile track={localVideoTrack} stream={cameraStream} isLocal />
                       ) : (
-                        <img src={getAvatarUrl({ name: p.name, avatar_seed: p.avatarSeed })} alt={p.name} style={{ width: 210, height: 210, borderRadius: '50%', objectFit: 'cover', border: '4px solid #ffffff' }} />
+                        <img src={getAvatarUrl({ name: myDisplayName, avatar_seed: profile.avatar_seed, avatar_url: profile.avatar_url })} alt={myDisplayName} style={{ width: 210, height: 210, borderRadius: '50%', objectFit: 'cover', border: '4px solid #ffffff' }} />
                       )}
                       <div style={{ position: 'absolute', bottom: 16, left: 16, backgroundColor: 'rgba(255, 255, 255, 0.92)', padding: '4px 12px', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {p.isMuted && <MicOff size={13} color="#ef4444" />}
-                        <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{p.name}</span>
+                        {isMuted && <MicOff size={13} color="#ef4444" />}
+                        <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{myDisplayName}</span>
                       </div>
-                      <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: p.isAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
+                      <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: isLocalAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
                     </div>
-                  ))}
-                </div>
+
+                    {remoteCallParticipants.map((p) => (
+                      <div
+                        key={p.id}
+                        style={{
+                          flex: 1,
+                          height: '100%',
+                          maxHeight: 'calc(100vh - 200px)',
+                          borderRadius: 16,
+                          backgroundColor: p.isAway ? '#06b6d4' : p.isCameraOn ? '#000000' : p.bgColor || '#0ea5e9',
+                          overflow: 'hidden',
+                          position: 'relative',
+                          boxShadow: '0 4px 18px rgba(0, 0, 0, 0.08)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {p.isAway ? (
+                          <EmptyOfficeChairView />
+                        ) : p.isCameraOn && (p.videoTrack || p.videoStream) ? (
+                          <CallViewVideoTile track={p.videoTrack} stream={p.videoStream} />
+                        ) : (
+                          <img src={getAvatarUrl({ name: p.name, avatar_seed: p.avatarSeed })} alt={p.name} style={{ width: 210, height: 210, borderRadius: '50%', objectFit: 'cover', border: '4px solid #ffffff' }} />
+                        )}
+                        <div style={{ position: 'absolute', bottom: 16, left: 16, backgroundColor: 'rgba(255, 255, 255, 0.92)', padding: '4px 12px', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {p.isMuted && <MicOff size={13} color="#ef4444" />}
+                          <span style={{ color: '#0f172a', fontWeight: 700, fontSize: 12 }}>{p.name}</span>
+                        </div>
+                        <div style={{ position: 'absolute', bottom: 18, right: 18, width: 10, height: 10, borderRadius: '50%', backgroundColor: p.isAway ? '#ef4444' : '#22c55e', border: '2px solid #ffffff' }} />
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {floatingRoomToast && (
                   <div style={{ position: 'absolute', bottom: 24, right: 28, backgroundColor: '#ffffff', borderRadius: 12, padding: '12px 16px', boxShadow: '0 12px 30px rgba(0,0,0,0.16)', border: '1px solid #e2e8f0', minWidth: 260, maxWidth: 360, zIndex: 35 }}>
@@ -1799,7 +2539,12 @@ export default function OfficePage() {
                   onSendMessage={handleSendRoomMessage}
                   onClose={() => setIsCallChatOpen(false)}
                   onEnableNotifications={() => void handleEnableNotifications()}
-                  onPreviewImage={setPreviewLightboxUrl}
+                  onPreviewImage={(url, gallery, idx = 0) =>
+                    setPreviewLightbox({
+                      images: gallery && gallery.length > 0 ? gallery : [{ url }],
+                      index: gallery && gallery.length > 0 ? Math.max(0, Math.min(idx, gallery.length - 1)) : 0,
+                    })
+                  }
                 />
               )}
             </div>
@@ -1943,27 +2688,46 @@ export default function OfficePage() {
 
           <button
             type="button"
+            disabled={viewerShareLocked}
             onClick={() => void toggleScreenShare()}
+            title={
+              isLocalScreenSharing
+                ? 'Stop sharing'
+                : viewerShareLocked
+                  ? `Only ${screenPresenterName} can stop presenting`
+                  : 'Share screen'
+            }
+            aria-label={
+              isLocalScreenSharing
+                ? 'Stop sharing'
+                : viewerShareLocked
+                  ? `Only ${screenPresenterName} can stop presenting`
+                  : 'Share screen'
+            }
             style={{
               ...dockItemBtn,
-              color: isLocalScreenSharing ? '#2563eb' : '#334155',
+              color: isLocalScreenSharing ? '#2563eb' : viewerShareLocked ? '#94a3b8' : '#334155',
               backgroundColor: isLocalScreenSharing ? '#eff6ff' : 'transparent',
               border: isLocalScreenSharing ? '1.5px solid #3b82f6' : '1.5px solid transparent',
               borderRadius: 8,
               padding: isLocalScreenSharing ? '4px 10px' : '4px 0',
+              opacity: viewerShareLocked ? 0.55 : 1,
+              cursor: viewerShareLocked ? 'not-allowed' : 'pointer',
             }}
           >
-            <ScreenIcon size={20} color={isLocalScreenSharing ? '#2563eb' : '#0f172a'} />
-            <span style={dockLabel}>{isLocalScreenSharing ? 'Stop Share' : 'Share'}</span>
+            <ScreenIcon size={20} color={isLocalScreenSharing ? '#2563eb' : viewerShareLocked ? '#94a3b8' : '#0f172a'} />
+            <span style={dockLabel}>{isLocalScreenSharing ? 'Stop Share' : viewerShareLocked ? 'Presenting' : 'Share'}</span>
           </button>
         </div>
 
         {/* Center: Invite + Hand + More */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
-          <button type="button" onClick={() => setIsInviteOpen(true)} style={{ ...dockItemBtn, color: '#334155' }}>
-            <UserPlus size={20} />
-            <span style={dockLabel}>Invite</span>
-          </button>
+          {!isGuestUser && (
+            <button type="button" onClick={() => setIsInviteOpen(true)} style={{ ...dockItemBtn, color: '#334155' }}>
+              <UserPlus size={20} />
+              <span style={dockLabel}>Invite</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -2017,10 +2781,12 @@ export default function OfficePage() {
             <span style={dockLabel}>Captions</span>
           </button>
 
-          <button type="button" onClick={() => navigate(`${base}/list`)} style={{ ...dockItemBtn, color: '#475569' }}>
-            <LayoutGrid size={20} />
-            <span style={dockLabel}>Rooms</span>
-          </button>
+          {!isGuestUser && (
+            <button type="button" onClick={() => navigate(`${base}/list`)} style={{ ...dockItemBtn, color: '#475569' }}>
+              <LayoutGrid size={20} />
+              <span style={dockLabel}>Rooms</span>
+            </button>
+          )}
 
           <button type="button" onClick={leaveOffice} style={{ ...dockItemBtn, color: '#ef4444' }}>
             <LogOut size={20} />
@@ -2089,16 +2855,524 @@ export default function OfficePage() {
         </div>
       )}
 
-      {previewLightboxUrl && (
-        <div onClick={() => setPreviewLightboxUrl(null)} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.88)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <button
-            type="button"
-            onClick={() => setPreviewLightboxUrl(null)}
-            style={{ position: 'absolute', top: 24, right: 28, width: 42, height: 42, borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.25)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+      {/* Owner-only incoming knock notifications (strictly filtered to current lock owner) */}
+      {incomingKnocks.length > 0 && (
+        <div
+          role="dialog"
+          aria-label="Someone is Knocking"
+          style={{
+            position: 'fixed',
+            top: 76,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1050,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            maxWidth: 460,
+            width: 'calc(100vw - 32px)',
+          }}
+        >
+          {incomingKnocks.map((knock) => {
+            const busy = Boolean(respondingKnockIds[knock.id])
+            return (
+              <div
+                key={knock.id}
+                style={{
+                  backgroundColor: '#ffffff',
+                  border: '1.5px solid #f59e0b',
+                  borderRadius: 14,
+                  padding: '12px 16px',
+                  boxShadow: '0 14px 32px rgba(15, 23, 42, 0.2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                    🚪 Someone is Knocking
+                  </div>
+                  <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                    <strong>{knock.requester_name}</strong> wants to enter <strong>{knock.room_name}</strong>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondKnock(knock.id, knock.room_name, 'approve')}
+                    style={{
+                      border: 'none',
+                      borderRadius: 8,
+                      backgroundColor: '#16a34a',
+                      color: '#ffffff',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                      opacity: busy ? 0.65 : 1,
+                    }}
+                  >
+                    Let In
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondKnock(knock.id, knock.room_name, 'decline')}
+                    style={{
+                      border: '1px solid #fecaca',
+                      borderRadius: 8,
+                      backgroundColor: '#fef2f2',
+                      color: '#b91c1c',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                      opacity: busy ? 0.65 : 1,
+                    }}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Room-creator notifications when unassigned members ask to join a scheduled meeting */}
+      {incomingMeetingJoinReqs.length > 0 && (
+        <div
+          role="dialog"
+          aria-label="Meeting Join Request"
+          style={{
+            position: 'fixed',
+            top: incomingKnocks.length > 0 ? 156 : 76,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1050,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            maxWidth: 460,
+            width: 'calc(100vw - 32px)',
+          }}
+        >
+          {incomingMeetingJoinReqs.map((req) => {
+            const busy = Boolean(respondingMeetingReqIds[req.id])
+            return (
+              <div
+                key={req.id}
+                style={{
+                  backgroundColor: '#ffffff',
+                  border: '1.5px solid #2563eb',
+                  borderRadius: 14,
+                  padding: '12px 16px',
+                  boxShadow: '0 14px 32px rgba(15, 23, 42, 0.2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                    📹 Meeting Join Request
+                  </div>
+                  <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                    <strong>{req.requester_name}</strong>
+                    {req.requester_department ? ` (${req.requester_department})` : ''} wants to join{' '}
+                    <strong>{req.room_name}</strong>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondMeetingJoin(req, 'approve')}
+                    style={{
+                      border: 'none',
+                      borderRadius: 8,
+                      backgroundColor: '#16a34a',
+                      color: '#ffffff',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                      opacity: busy ? 0.65 : 1,
+                    }}
+                  >
+                    Let In
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondMeetingJoin(req, 'decline')}
+                    style={{
+                      border: '1px solid #fecaca',
+                      borderRadius: 8,
+                      backgroundColor: '#fef2f2',
+                      color: '#b91c1c',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                      opacity: busy ? 0.65 : 1,
+                    }}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Waiting indicator while a colleague outside a locked cabin waits for approval */}
+      {pendingKnockRoom && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 84,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 65,
+            backgroundColor: '#fffbeb',
+            border: '1px solid #f59e0b',
+            color: '#92400e',
+            borderRadius: 12,
+            padding: '8px 16px',
+            fontSize: 12,
+            fontWeight: 600,
+            boxShadow: '0 8px 20px rgba(0,0,0,0.12)',
+          }}
+        >
+          🚪 Knocking on {pendingKnockRoom}... waiting for the lock owner
+        </div>
+      )}
+
+      {/* Knock confirmation modal when clicking / walking into a locked cabin */}
+      {knockModalRoom && (
+        <div
+          onClick={() => setKnockModalRoom(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
+            zIndex: 1080,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label={`${knockModalRoom} is locked`}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: 16,
+              padding: 24,
+              maxWidth: 380,
+              width: '100%',
+              boxShadow: '0 20px 44px rgba(15, 23, 42, 0.28)',
+              border: '1px solid #e2e8f0',
+            }}
           >
-            <X size={20} />
-          </button>
-          <img src={previewLightboxUrl} alt="Preview" style={{ maxWidth: '90vw', maxHeight: '88vh', objectFit: 'contain', borderRadius: 8 }} onClick={(e) => e.stopPropagation()} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: '#fef3c7', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Lock size={20} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                  {knockModalRoom} is Locked
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
+                  Locked by {roomLocks[knockModalRoom]?.locked_by_name || 'the room lock owner'}
+                </p>
+              </div>
+            </div>
+            <p style={{ margin: '0 0 18px', fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
+              Send a knock request to the current lock owner so they can let you in.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setKnockModalRoom(null)}
+                style={{
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  backgroundColor: '#ffffff',
+                  color: '#475569',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  padding: '8px 14px',
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSendingKnock}
+                onClick={() => void handleSendKnock(knockModalRoom)}
+                style={{
+                  border: 'none',
+                  borderRadius: 8,
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  padding: '8px 16px',
+                  cursor: isSendingKnock ? 'not-allowed' : 'pointer',
+                  opacity: isSendingKnock ? 0.7 : 1,
+                }}
+              >
+                {isSendingKnock ? 'Sending...' : 'Knock to Enter'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin / Manager / Team Lead: Floating Guest Room Access Requests */}
+      {isAdminOrOwner && pendingGuestRequests.length > 0 && (
+        <div
+          role="dialog"
+          aria-label="Guest Access Request"
+          style={{
+            position: 'fixed',
+            top: 76,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1060,
+            width: 500,
+            maxWidth: 'calc(100vw - 32px)',
+            backgroundColor: '#0f172a',
+            border: '2px solid #3b82f6',
+            borderRadius: 16,
+            boxShadow: '0 16px 36px rgba(0, 0, 0, 0.45)',
+            padding: '16px 20px',
+            color: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          {pendingGuestRequests.map((req) => {
+            const busy = Boolean(respondingGuestIds[req.id])
+            return (
+              <div key={req.id}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <span style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
+                    🔔 Guest Access Request
+                  </span>
+                  <span style={{ fontSize: 11, fontWeight: 700, backgroundColor: '#fef3c7', color: '#92400e', padding: '2px 8px', borderRadius: 6 }}>
+                    Awaiting Decision
+                  </span>
+                </div>
+                <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 12 }}>
+                  <strong style={{ color: '#ffffff' }}>{req.guest_name}</strong> is asking permission to move to{' '}
+                  <strong style={{ color: '#38bdf8' }}>{req.requested_room_name}</strong>.
+                </div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondGuestRequest(req.id, 'reject')}
+                    style={{
+                      border: '1px solid #ef4444',
+                      borderRadius: 8,
+                      backgroundColor: 'transparent',
+                      color: '#fca5a5',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    Reject
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondGuestRequest(req.id, 'approve_room')}
+                    style={{
+                      border: 'none',
+                      borderRadius: 8,
+                      backgroundColor: '#16a34a',
+                      color: '#ffffff',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    Approve This Room
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRespondGuestRequest(req.id, 'approve_all')}
+                    style={{
+                      border: 'none',
+                      borderRadius: 8,
+                      backgroundColor: '#2563eb',
+                      color: '#ffffff',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '7px 12px',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    Approve All (Full Space)
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Guest: Room Permission Waiting / Outcome Modal */}
+      {guestRequestModalZone && (
+        <div
+          onClick={() => {
+            if (guestRequestStatus !== 'approved_room' && guestRequestStatus !== 'approved_all') {
+              setGuestRequestModalZone(null)
+            }
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            zIndex: 1090,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label="Guest Room Access"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: 16,
+              padding: 24,
+              maxWidth: 420,
+              width: '100%',
+              boxShadow: '0 20px 44px rgba(15, 23, 42, 0.28)',
+              border: '1px solid #e2e8f0',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ width: 44, height: 44, margin: '0 auto 12px', borderRadius: 12, backgroundColor: guestRequestStatus === 'rejected' ? '#fef2f2' : guestRequestStatus === 'pending' ? '#fffbeb' : '#ecfdf5', color: guestRequestStatus === 'rejected' ? '#dc2626' : guestRequestStatus === 'pending' ? '#d97706' : '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Shield size={22} />
+            </div>
+            <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+              {guestRequestStatus === 'pending'
+                ? `Requesting Access to ${guestRequestModalZone.name}`
+                : guestRequestStatus === 'rejected'
+                  ? `Access to ${guestRequestModalZone.name} Declined`
+                  : `Permission Granted!`}
+            </h3>
+            <p style={{ margin: '0 0 18px', fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
+              {guestRequestStatus === 'pending'
+                ? 'Waiting for an Admin, Manager, or Team Lead to approve this room or grant full office access.'
+                : guestRequestStatus === 'rejected'
+                  ? 'Your request was declined. You remain restricted to your permitted room(s).'
+                  : `Entering ${guestRequestModalZone.name}...`}
+            </p>
+            {(guestRequestStatus === 'pending' || guestRequestStatus === 'rejected') && (
+              <button
+                type="button"
+                onClick={() => setGuestRequestModalZone(null)}
+                style={{
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  backgroundColor: '#ffffff',
+                  color: '#334155',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  padding: '8px 18px',
+                  cursor: 'pointer',
+                }}
+              >
+                Close
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {previewLightbox && previewLightbox.images[previewLightbox.index] && (
+        <div
+          onClick={() => setPreviewLightbox(null)}
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.9)', zIndex: 9999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ position: 'absolute', top: 20, left: 28, right: 28, display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#ffffff' }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 600, color: '#e2e8f0' }}>
+              {previewLightbox.images.length > 1
+                ? `${previewLightbox.index + 1} / ${previewLightbox.images.length}${previewLightbox.images[previewLightbox.index].name ? ` · ${previewLightbox.images[previewLightbox.index].name}` : ''}`
+                : previewLightbox.images[previewLightbox.index].name || 'Preview'}
+            </div>
+            <button
+              type="button"
+              aria-label="Close image preview"
+              onClick={() => setPreviewLightbox(null)}
+              style={{ width: 40, height: 40, borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.22)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <X size={20} />
+            </button>
+          </div>
+
+          {previewLightbox.images.length > 1 && (
+            <button
+              type="button"
+              aria-label="Previous image"
+              onClick={(e) => {
+                e.stopPropagation()
+                setPreviewLightbox((cur) =>
+                  cur ? { ...cur, index: (cur.index - 1 + cur.images.length) % cur.images.length } : null,
+                )
+              }}
+              style={{ position: 'absolute', left: 20, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.2)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <ChevronLeft size={24} />
+            </button>
+          )}
+
+          <img
+            src={previewLightbox.images[previewLightbox.index].url}
+            alt={previewLightbox.images[previewLightbox.index].name || 'Preview'}
+            style={{ maxWidth: '84vw', maxHeight: '82vh', objectFit: 'contain', borderRadius: 8 }}
+            onClick={(e) => e.stopPropagation()}
+          />
+
+          {previewLightbox.images.length > 1 && (
+            <button
+              type="button"
+              aria-label="Next image"
+              onClick={(e) => {
+                e.stopPropagation()
+                setPreviewLightbox((cur) =>
+                  cur ? { ...cur, index: (cur.index + 1) % cur.images.length } : null,
+                )
+              }}
+              style={{ position: 'absolute', right: 20, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.2)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <ChevronRight size={24} />
+            </button>
+          )}
         </div>
       )}
 

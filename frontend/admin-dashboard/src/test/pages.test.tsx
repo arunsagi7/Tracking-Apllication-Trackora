@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ActivityLogsPage from '@/pages/ActivityLogs/ActivityLogsPage'
 import DashboardPage from '@/pages/Dashboard/DashboardPage'
 import RecordingsPage from '@/pages/Recordings/RecordingsPage'
-import ScreenshotsPage from '@/pages/Screenshots/ScreenshotsPage'
 import { activityService } from '@/services/activityService'
 import { analyticsService } from '@/services/analyticsService'
 import * as fx from '@/test/fixtures'
@@ -136,7 +135,7 @@ describe('Activity logs', () => {
 
 describe('Features Trackora does not have', () => {
   it('say so instead of showing sample employees', () => {
-    for (const Page of [ScreenshotsPage, RecordingsPage]) {
+    for (const Page of [RecordingsPage]) {
       const { unmount } = render(<Page />)
       expect(screen.getByText(/not (available|collected)/i)).toBeInTheDocument()
       expect(screen.queryByText(/demo|sample|placeholder/i)).not.toBeInTheDocument()

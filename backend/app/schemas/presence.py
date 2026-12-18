@@ -20,6 +20,7 @@ class PresenceResponse(InputModel):
     y: int
     is_camera_on: bool
     is_muted: bool
+    desk_entered_at: datetime | None = None
     updated_at: datetime
 
 

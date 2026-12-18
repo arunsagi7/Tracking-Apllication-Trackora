@@ -9,7 +9,7 @@ from app.schemas.common import InputModel
 
 
 class MessageCreate(InputModel):
-    text: Annotated[str, Field(min_length=1, max_length=1_000_000)]
+    text: Annotated[str, Field(min_length=1, max_length=5_000_000)]
 
 
 class MessageResponse(InputModel):
@@ -28,3 +28,4 @@ class ContactResponse(InputModel):
     name: str
     email: str
     role: UserRole
+    department_name: str | None = None

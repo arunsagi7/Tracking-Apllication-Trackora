@@ -15,6 +15,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -144,6 +145,12 @@ class WorkSession(TimestampMixin, Base):
         Enum(SessionStatus, name="session_status"), default=SessionStatus.ACTIVE
     )
     total_work_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    # Desktop "still on" heartbeat (automatic mode). When it stops for longer than the grace period the
+    # session is auto-closed as of this time, so time is not counted while the machine is off.
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # True when the session was closed automatically (midnight is not auto; an offline close is). The desktop
+    # app uses this to decide it may clock the employee back in on its own when they return the same day.
+    auto_closed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     attendance: Mapped["Attendance"] = relationship(back_populates="sessions", foreign_keys=[attendance_id, organization_id], overlaps="sessions")
     breaks: Mapped[list["BreakSession"]] = relationship(

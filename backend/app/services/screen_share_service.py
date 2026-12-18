@@ -228,7 +228,8 @@ class ScreenShareService:
         auth = live_monitoring.open_authorization(self.db, self.organization_id)
         acceptance = select(MonitoringPolicyAcceptance.employee_id).where(
             MonitoringPolicyAcceptance.organization_id == self.organization_id,
-            MonitoringPolicyAcceptance.policy_version == (auth.policy_version if auth else policy.POLICY_VERSION))
+            MonitoringPolicyAcceptance.policy_version == live_monitoring.current_policy_version(
+                self.db, self.organization_id))
         if auth is not None:
             acceptance = acceptance.where(MonitoringPolicyAcceptance.accepted_at >= auth.notice_published_at)
         accepted = set(self.db.scalars(acceptance))

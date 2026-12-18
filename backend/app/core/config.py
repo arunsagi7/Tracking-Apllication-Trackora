@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1, le=1440)
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, ge=1, le=90)
+    # Automatic clock-out when the desktop goes offline (laptop shut down / slept / lost network). Only applies
+    # when the organization has automatic clock-in enabled. The session is closed as of the last heartbeat once
+    # the desktop has been silent this long. Keep it a little above the desktop heartbeat interval (60s).
+    AUTO_CLOCKOUT_GRACE_SECONDS: int = Field(default=180, ge=60, le=3600)
     # Login throttling: failures are counted per account ("organization:email") and per client IP.
     LOGIN_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=100)
     LOGIN_MAX_ATTEMPTS_PER_IP: int = Field(default=50, ge=1, le=10000)
@@ -137,6 +141,22 @@ class Settings(BaseSettings):
     RATE_LIMIT_PASSWORD_RESET_MAX: int = Field(default=10, ge=1, le=10000)
     RATE_LIMIT_PASSWORD_WINDOW_MINUTES: int = Field(default=60, ge=1, le=1440)
 
+    # Object storage (any S3-compatible service, for example MEGA S4). All five or none.
+    S3_ENDPOINT_URL: str | None = None
+    S3_REGION: str | None = None
+    S3_ACCESS_KEY_ID: str | None = None
+    S3_SECRET_ACCESS_KEY: SecretStr | None = None
+    S3_SCREENSHOT_BUCKET: str | None = None
+
+    # Work-session screenshots. OFF unless an organization's slug is listed here (comma separated). Listing one
+    # changes that organization's monitoring policy version, so each employee must accept the new wording before
+    # anything is recorded. Changing the interval or the retention changes the version again.
+    SCREENSHOT_ORG_SLUGS: str = ""
+    SCREENSHOT_INTERVAL_MINUTES: int = Field(default=10, ge=1, le=120)
+    SCREENSHOT_RETENTION_DAYS: int = Field(default=30, ge=1, le=365)
+    # Base64 of 32 random bytes. Pictures are encrypted before they leave this server. Losing it makes them unreadable.
+    SCREENSHOT_ENCRYPTION_KEY: SecretStr | None = None
+
     @field_validator("MFA_ENCRYPTION_KEY")
     @classmethod
     def _valid_mfa_key(cls, value: "SecretStr | None") -> "SecretStr | None":
@@ -226,6 +246,49 @@ class Settings(BaseSettings):
                 "values), or disable REQUIRE_EMAIL_VERIFICATION. Refusing to start."
             )
         return self
+
+    @field_validator("SCREENSHOT_ENCRYPTION_KEY")
+    @classmethod
+    def _valid_screenshot_key(cls, value: "SecretStr | None") -> "SecretStr | None":
+        if value is None or not value.get_secret_value():
+            return None
+        import base64 as _b64
+        try:
+            raw = _b64.b64decode(value.get_secret_value(), validate=True)
+        except Exception as exc:  # noqa: BLE001 - never echo the key
+            raise ValueError("SCREENSHOT_ENCRYPTION_KEY must be valid Base64") from exc
+        if len(raw) != 32:
+            raise ValueError("SCREENSHOT_ENCRYPTION_KEY must decode to 32 bytes (256-bit)")
+        return value
+
+    @model_validator(mode="after")
+    def _storage_all_or_nothing(self) -> "Settings":
+        values = {
+            "S3_ENDPOINT_URL": self.S3_ENDPOINT_URL, "S3_REGION": self.S3_REGION,
+            "S3_ACCESS_KEY_ID": self.S3_ACCESS_KEY_ID,
+            "S3_SECRET_ACCESS_KEY": self.S3_SECRET_ACCESS_KEY.get_secret_value() if self.S3_SECRET_ACCESS_KEY else None,
+            "S3_SCREENSHOT_BUCKET": self.S3_SCREENSHOT_BUCKET,
+        }
+        given = {k for k, v in values.items() if v}
+        if given and given != set(values):
+            missing = ", ".join(sorted(set(values) - given))
+            raise ValueError(f"Object storage is partly configured; also set {missing} (or remove the others)")
+        url = self.S3_ENDPOINT_URL or ""
+        if url and not url.startswith("https://") and self.ENVIRONMENT not in ("development", "testing"):
+            raise ValueError("S3_ENDPOINT_URL must start with https://")
+        if self.screenshot_org_slugs and not (self.storage_configured and self.SCREENSHOT_ENCRYPTION_KEY):
+            raise ValueError("SCREENSHOT_ORG_SLUGS is set, but screenshots also need every S3_* value and "
+                             "SCREENSHOT_ENCRYPTION_KEY. Refusing to start")
+        return self
+
+    @property
+    def storage_configured(self) -> bool:
+        return bool(self.S3_ENDPOINT_URL and self.S3_REGION and self.S3_ACCESS_KEY_ID
+                    and self.S3_SECRET_ACCESS_KEY and self.S3_SCREENSHOT_BUCKET)
+
+    @property
+    def screenshot_org_slugs(self) -> frozenset[str]:
+        return frozenset(s.strip().lower() for s in self.SCREENSHOT_ORG_SLUGS.split(",") if s.strip())
 
     @property
     def livekit_configured(self) -> bool:

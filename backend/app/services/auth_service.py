@@ -40,6 +40,7 @@ from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.repositories.organization_repository import OrganizationRepository
 from app.repositories.user_repository import UserRepository
+from app.services.access_policy import is_deactivated_staff
 from app.services.rate_limiter import RateLimiter, RateRule
 from app.schemas.auth import LoginRequest, RegisterRequest
 
@@ -206,7 +207,7 @@ class AuthService:
             raise self._fail(key, ip)
         if not verify_password(password, user.password_hash):
             raise self._fail(key, ip)
-        if not user.is_active:
+        if not user.is_active or is_deactivated_staff(user):
             raise self._fail(key, ip)
         if self.settings.REQUIRE_EMAIL_VERIFICATION and user.email_verified_at is None:
             raise ForbiddenError("Please verify your email address before signing in.")
@@ -244,7 +245,8 @@ class AuthService:
         if stored.expires_at <= _now():
             raise UnauthorizedError(INVALID_REFRESH)
         user = self.users.get(stored.user_id)
-        if user is None or not user.is_active or not user.organization.is_active:
+        if (user is None or not user.is_active or not user.organization.is_active
+                or is_deactivated_staff(user)):
             raise UnauthorizedError(INVALID_REFRESH)
 
         self.tokens.revoke_refresh_token(stored)
@@ -485,7 +487,9 @@ class AuthService:
         row.used_at = now                     # atomic single-use (row is locked FOR UPDATE)
         user.email_verified_at = now
         organization = user.organization
-        if organization is not None:
+        # Only a brand-new (PENDING) organization is activated by its first admin verifying. A SUSPENDED
+        # organization must never be re-activated this way; only a platform admin can lift a suspension.
+        if organization is not None and organization.status == "PENDING":
             organization.status = "ACTIVE"
             organization.is_active = True
         self.db.commit()

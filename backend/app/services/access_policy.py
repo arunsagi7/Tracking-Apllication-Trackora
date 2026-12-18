@@ -9,7 +9,7 @@
 import uuid
 
 from app.models.employee import Employee
-from app.models.enums import UserRole
+from app.models.enums import EmploymentStatus, UserRole
 from app.models.user import User
 
 # Fields a MANAGER may change on an employee of their department. Anything structural
@@ -19,6 +19,16 @@ MANAGER_EDITABLE_FIELDS = frozenset({"designation", "phone", "employment_status"
 
 def manager_department_id(user: User) -> uuid.UUID | None:
     return user.employee.department_id if user.employee else None
+
+
+def is_deactivated_staff(user: User) -> bool:
+    """Staff whose employee profile is INACTIVE have left: they may not sign in or use the API.
+
+    ADMIN / SUPER_ADMIN accounts are switched off with ``is_active`` instead, so an administrator can never lock the
+    organization out by editing their own employee profile.
+    """
+    return (user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN) and user.employee is not None
+            and user.employee.employment_status == EmploymentStatus.INACTIVE)
 
 
 def can_view_employee(user: User, employee: Employee) -> bool:

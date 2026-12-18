@@ -168,6 +168,13 @@ public sealed class SessionStatusService : ISessionStatusService
         _session.SetStatus(status);
         return status;
     }
+
+    public async Task<MyStatus> HeartbeatAsync(CancellationToken ct = default)
+    {
+        var status = await _api.SendAsync<MyStatus>(HttpMethod.Post, "attendance/heartbeat", ct: ct).ConfigureAwait(false);
+        _session.SetStatus(status);
+        return status;
+    }
 }
 
 public sealed class AttendanceService : IAttendanceService

@@ -26,17 +26,17 @@ class PresenceRepository:
 
     def list_with_user(self, organization_id: uuid.UUID) -> list[Row]:
         stmt = (
-            select(Presence, Employee.first_name, Employee.last_name, User.email, User.role)
+            select(Presence, Employee.first_name, Employee.last_name, User.full_name, User.email, User.role)
             .join(User, Presence.user_id == User.id)
             .outerjoin(Employee, User.id == Employee.user_id)
             .where(Presence.organization_id == organization_id)
-            .order_by(Employee.first_name, User.email)
+            .order_by(Employee.first_name, User.full_name, User.email)
         )
         return list(self.db.execute(stmt).all())
 
     def row_for_user(self, organization_id: uuid.UUID, user_id: uuid.UUID) -> Row | None:
         stmt = (
-            select(Presence, Employee.first_name, Employee.last_name, User.email, User.role)
+            select(Presence, Employee.first_name, Employee.last_name, User.full_name, User.email, User.role)
             .join(User, Presence.user_id == User.id)
             .outerjoin(Employee, User.id == Employee.user_id)
             .where(Presence.organization_id == organization_id, Presence.user_id == user_id)

@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -41,7 +42,8 @@ from app.schemas.attendance import (
 from app.services import attendance_rules as rules_lib
 from app.services.access_policy import manager_department_id
 from app.services.attendance_rules import AttendanceRules
-from app.services.session_maintenance import close_stale_sessions
+from app.core.config import get_settings
+from app.services.session_maintenance import close_offline_sessions, close_stale_sessions
 
 PERSISTED_STATUSES = {AttendanceStatus.PRESENT, AttendanceStatus.LATE, AttendanceStatus.HALF_DAY}
 PRESENT_STATUSES = (AttendanceStatus.PRESENT, AttendanceStatus.LATE, AttendanceStatus.HALF_DAY)
@@ -69,9 +71,13 @@ class AttendanceService:
 
     def _close_stale(self, employee: Employee | None = None) -> None:
         """Close sessions left open past local midnight (one employee, or the whole organization)."""
-        close_stale_sessions(
-            self.db, self.organization_id, self.rules(), self._now(),
-            employee_id=employee.id if employee is not None else None,
+        rules = self.rules()
+        now = self._now()
+        emp_id = employee.id if employee is not None else None
+        close_stale_sessions(self.db, self.organization_id, rules, now, employee_id=emp_id)
+        close_offline_sessions(
+            self.db, self.organization_id, rules, now,
+            timedelta(seconds=get_settings().AUTO_CLOCKOUT_GRACE_SECONDS), employee_id=emp_id,
         )
 
     def _my_employee(self) -> Employee:
@@ -120,6 +126,7 @@ class AttendanceService:
             WorkSession(
                 organization_id=self.organization_id, employee_id=employee.id, attendance_id=attendance.id,
                 clock_in_at=now, status=SessionStatus.ACTIVE, total_work_seconds=0,
+                last_heartbeat_at=now,
             )
         )
         try:
@@ -166,6 +173,19 @@ class AttendanceService:
         self._end_screen_share(employee, "CLOCK_OUT")
         self._sync_office_presence("OFFLINE")
         self.db.commit()
+        return self.my_status()
+
+    def heartbeat(self) -> MyStatus:
+        """The desktop app's "I am still on" ping while clocked in. Refreshes the session's heartbeat so the
+        automatic offline clock-out does not fire. If the heartbeats had already stopped long enough, the
+        session was closed by ``_close_stale`` above (as of the last heartbeat) and the returned status tells
+        the app it may clock the employee in again."""
+        employee = self._my_employee()
+        self._close_stale(employee)
+        session = self.repo.active_session(employee.id, lock=True)
+        if session is not None:
+            session.last_heartbeat_at = self._now()
+            self.db.commit()
         return self.my_status()
 
     def break_start(self) -> MyStatus:
@@ -247,6 +267,17 @@ class AttendanceService:
             today_work = attendance.total_work_seconds if attendance else 0
             today_break = attendance.total_break_seconds if attendance else 0
             state = WorkState.CLOCKED_OUT if attendance and attendance.first_clock_in else WorkState.NOT_CLOCKED_IN
+        # Automatic mode only: if the last session today ended because the desktop went offline (not a manual
+        # clock-out), tell the app it may clock the employee back in on its own now that they are back.
+        auto_clocked_out = False
+        if session is None and rules.auto_clock_in and attendance is not None:
+            latest = self.db.scalar(
+                select(WorkSession)
+                .where(WorkSession.organization_id == self.organization_id,
+                       WorkSession.attendance_id == attendance.id)
+                .order_by(WorkSession.clock_in_at.desc()).limit(1)
+            )
+            auto_clocked_out = bool(latest is not None and latest.auto_closed)
         return MyStatus(
             state=state, server_time=now, timezone=rules.timezone_name,
             attendance_date=attendance.attendance_date if attendance else None,
@@ -262,6 +293,7 @@ class AttendanceService:
                 break_end=state == WorkState.ON_BREAK,
             ),
             auto_clock_in=rules.auto_clock_in,
+            auto_clocked_out=auto_clocked_out,
         )
 
     def _history_range(self, date_from: date | None, date_to: date | None, max_days: int) -> tuple[date, date]:
@@ -360,6 +392,7 @@ class AttendanceService:
             return []
         employees = self.repo.trackable_employees(self.organization_id, department_id, search, employee_id)
         recorded = self.repo.recorded_keys(self.organization_id, start, end)
+        leave_ranges = self.repo.approved_leave_ranges(self.organization_id, start, end, department_id, employee_id)
         today = rules_lib.local_date(now, rules)
         out: list[AttendanceRecord] = []
         day = start
@@ -370,7 +403,8 @@ class AttendanceService:
                         continue
                     if employee.date_of_joining and employee.date_of_joining > day:
                         continue
-                    if employee.employment_status == EmploymentStatus.ON_LEAVE:
+                    on_approved_leave = any(s <= day <= e for s, e in leave_ranges.get(employee.id, ()))
+                    if employee.employment_status == EmploymentStatus.ON_LEAVE or on_approved_leave:
                         derived = AttendanceStatus.ON_LEAVE
                     elif rules_lib.absence_is_countable(day, now, rules):
                         derived = AttendanceStatus.ABSENT

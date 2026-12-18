@@ -39,6 +39,12 @@ public interface IEmployeeProfileService
 public interface ISessionStatusService
 {
     Task<MyStatus> GetMyStatusAsync(CancellationToken ct = default);
+
+    /// <summary>The desktop "still on" ping sent regularly while clocked in. The server uses it to decide
+    /// whether this machine is still online; if the pings stop for longer than the server's grace period,
+    /// the open session is auto clocked-out as of the last ping, so time is not counted while the laptop
+    /// is off. Returns the refreshed status (same shape as my-status).</summary>
+    Task<MyStatus> HeartbeatAsync(CancellationToken ct = default);
 }
 
 public interface IAttendanceService

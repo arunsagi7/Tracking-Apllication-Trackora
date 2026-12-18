@@ -128,3 +128,59 @@ DIRECT_POLICY_SENSITIVE = [
 # Policy versions whose wording discloses website-domain recording. The server stores a domain only for an employee
 # whose accepted policy is one of these, and tells the desktop app not to read browsers otherwise (fail closed).
 WEBSITE_TRACKING_VERSIONS = frozenset({POLICY_VERSION, DIRECT_POLICY_VERSION})
+
+
+# ---- Screenshots: organizations listed in SCREENSHOT_ORG_SLUGS ---------------------------------------------
+#
+# The version is the base version plus the interval and retention (for example "2026-12-v8-s10m30d"), so an
+# acceptance of a policy that says "no screenshots", or of different numbers, never covers screenshots.
+# DRAFT WORDING: have it approved by the organization's legal review before switching it on.
+
+_SCREENSHOT_MARK = "-s"
+
+
+def with_screenshots(version: str, interval_minutes: int, retention_days: int) -> str:
+    return f"{version}{_SCREENSHOT_MARK}{interval_minutes}m{retention_days}d"
+
+
+def base_version(version: str) -> str:
+    return version.split(_SCREENSHOT_MARK, 1)[0]
+
+
+def covers_screenshots(version: str) -> bool:
+    return _SCREENSHOT_MARK in version
+
+
+SCREENSHOT_NOT_COLLECTED = [
+    "Keystrokes, or passwords as you type them. Anything visible on your screen can appear in a screenshot.",
+    "Continuous video of your screen. A live view is never recorded or saved.",
+    "Screenshots outside a work session, during a break, or after clock-out or sign-out.",
+    "Window titles, page titles or full web addresses as data (they can be visible in a screenshot).",
+    "Sound from your computer or microphone, or your camera.",
+    "Anything while you are not clocked in or while you are on a break.",
+]
+
+
+def screenshot_summary(interval_minutes: int) -> str:
+    return (f" Trackora also takes a screenshot of your screen about every {interval_minutes} minutes while you are "
+            "clocked in and not on a break.")
+
+
+def screenshot_collected(interval_minutes: int) -> str:
+    return (f"A screenshot of your screen about every {interval_minutes} minutes while you are clocked in and not on a "
+            "break. It shows whatever is visible at that moment, which can include documents, messages or personal "
+            "information. The desktop app shows that screenshots are on.")
+
+
+def screenshot_retention(retention_days: int) -> list[str]:
+    return [
+        "Screenshots are encrypted and stored with a cloud storage provider chosen by the operator of Trackora.",
+        "Only administrators of your organization can open a screenshot, and each time one is opened it is logged.",
+        f"Screenshots are deleted after {retention_days} days.",
+    ]
+
+
+SCREENSHOT_SENSITIVE = [
+    "Please keep personal matters (banking, health, private messages) off your work screen during work time, or take "
+    "a break first: nothing is captured on a break.",
+]

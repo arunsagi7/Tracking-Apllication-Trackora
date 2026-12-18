@@ -14,10 +14,11 @@ namespace Trackora.Tests;
 /// </summary>
 public sealed class AutoClockInTests
 {
-    private static MyStatus Status(WorkState state, bool auto, bool clockInAllowed = true) =>
+    private static MyStatus Status(WorkState state, bool auto, bool clockInAllowed = true,
+                                   bool autoClockedOut = false) =>
         new(state, DateTimeOffset.UnixEpoch, "Asia/Kolkata", null, null, null, null, 0, 0, null, null,
             new AllowedActions(ClockIn: clockInAllowed, ClockOut: false, BreakStart: false, BreakEnd: false),
-            AutoClockIn: auto);
+            AutoClockIn: auto, AutoClockedOut: autoClockedOut);
 
     // ---- the eligible case ----------------------------------------------------------------
 
@@ -50,6 +51,33 @@ public sealed class AutoClockInTests
         // no local flag to bypass by restarting.
         var afterClockOut = Status(WorkState.ClockedOut, auto: true, clockInAllowed: true);
         Assert.False(AutoClockInPolicy.ShouldAutoClockIn(afterClockOut, authenticated: true, policyAccepted: true));
+    }
+
+    // ---- resume after an offline auto clock-out (same day) --------------------------------
+
+    [Fact]
+    public void Offline_auto_clock_out_resumes_same_day()
+    {
+        // The machine went offline, the server auto-closed the session (AutoClockedOut == true), and now the
+        // machine is back: the desktop clocks in again, resuming the day and excluding the offline gap.
+        var resumed = Status(WorkState.ClockedOut, auto: true, clockInAllowed: true, autoClockedOut: true);
+        Assert.True(AutoClockInPolicy.ShouldAutoClockIn(resumed, authenticated: true, policyAccepted: true));
+    }
+
+    [Fact]
+    public void Resume_needs_the_offline_flag_not_just_clocked_out()
+    {
+        // ClockedOut alone (a manual clock-out) must NOT resume; only an offline auto clock-out does.
+        var manual = Status(WorkState.ClockedOut, auto: true, clockInAllowed: true, autoClockedOut: false);
+        Assert.False(AutoClockInPolicy.ShouldAutoClockIn(manual, authenticated: true, policyAccepted: true));
+    }
+
+    [Fact]
+    public void Offline_resume_still_requires_org_setting()
+    {
+        // Even with the offline flag, the org must still have automatic mode on.
+        var resumed = Status(WorkState.ClockedOut, auto: false, clockInAllowed: true, autoClockedOut: true);
+        Assert.False(AutoClockInPolicy.ShouldAutoClockIn(resumed, authenticated: true, policyAccepted: true));
     }
 
     [Fact]

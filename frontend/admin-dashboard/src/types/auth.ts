@@ -1,6 +1,6 @@
 /** Shapes returned by the Trackora FastAPI auth endpoints (see backend app/schemas/auth.py). */
 
-export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE' | 'GUEST'
 
 export interface OrganizationSummary {
   id: string
@@ -35,6 +35,13 @@ export interface LoginCredentials {
   organization_slug: string
   email: string
   password: string
+}
+
+/** POST /auth/login — either the full token pair, or an MFA challenge to complete at /auth/mfa/login. */
+export interface LoginResponse extends Partial<TokenResponse> {
+  mfa_required: boolean
+  mfa_token?: string
+  mfa_methods?: string[]
 }
 
 /** Backend error envelope: {"error": {"code", "message", "details"?}} */

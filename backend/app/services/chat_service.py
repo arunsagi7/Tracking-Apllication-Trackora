@@ -3,10 +3,10 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.chat_message import ChatMessage
 from app.models.notification import Notification, NotificationEventType
-from app.models.room import Room
+from app.models.room import Room, RoomAllowedMember
 from app.models.user import User
 from app.repositories.chat_repository import ChatRepository
 from app.repositories.notification_repository import NotificationRepository
@@ -42,6 +42,16 @@ class ChatService:
         )
         if room is None:
             raise NotFoundError("Room not found")
+        if room.is_restricted and room.created_by_user_id != self.user.id:
+            allowed = self.db.scalar(
+                select(RoomAllowedMember.id).where(
+                    RoomAllowedMember.organization_id == self.organization_id,
+                    RoomAllowedMember.room_id == room.id,
+                    RoomAllowedMember.user_id == self.user.id,
+                )
+            )
+            if allowed is None:
+                raise ForbiddenError("Ask the room creator for permission before accessing this meeting room chat")
         return room
 
     def list_room_messages(self, room_id: uuid.UUID) -> list[MessageResponse]:
@@ -110,6 +120,14 @@ class ChatService:
 
     def contacts(self) -> list[ContactResponse]:
         out = []
-        for uid, first, last, full_name, email, role in self.repo.contacts(self.organization_id, self.user.id):
-            out.append(ContactResponse(user_id=uid, name=_sender_name(first, last, full_name, email), email=email, role=role))
+        for uid, first, last, full_name, email, role, dept_name in self.repo.contacts(self.organization_id, self.user.id):
+            out.append(
+                ContactResponse(
+                    user_id=uid,
+                    name=_sender_name(first, last, full_name, email),
+                    email=email,
+                    role=role,
+                    department_name=dept_name,
+                )
+            )
         return out

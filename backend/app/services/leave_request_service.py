@@ -134,6 +134,8 @@ class LeaveRequestService:
             own = manager_department_id(self.user)
             if own is None or employee.department_id != own:
                 raise NotFoundError("Leave request not found")
+        if employee.user_id == self.user.id:
+            raise ForbiddenError("You cannot decide your own leave request")
         if leave.status != LeaveStatus.PENDING:
             raise ConflictError("This request has already been decided")
         if data.status not in (LeaveStatus.APPROVED, LeaveStatus.REJECTED):

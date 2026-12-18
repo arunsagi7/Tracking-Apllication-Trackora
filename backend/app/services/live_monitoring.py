@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core import monitoring_policy as policy
 from app.core.config import get_settings
 from app.models.activity import MonitoringPolicyAcceptance
+from app.models.organization import Organization
 from app.models.screen_share import LiveMonitoringAuthorization
 
 DirectState = Literal["CONSENT_ONLY", "NOTICE_PERIOD", "DIRECT_ACTIVE", "DISABLED_ON_SERVER"]
@@ -34,9 +35,24 @@ def open_authorization(db: Session, organization_id: uuid.UUID) -> LiveMonitorin
         LiveMonitoringAuthorization.revoked_at.is_(None)))
 
 
+def screenshots_on(db: Session, organization_id: uuid.UUID) -> bool:
+    """Screenshots are switched on for this organization (they still need the employee's acceptance)."""
+    slugs = get_settings().screenshot_org_slugs
+    if not slugs:
+        return False
+    return db.scalar(select(Organization.slug).where(Organization.id == organization_id)) in slugs
+
+
+def _version(db: Session, organization_id: uuid.UUID, auth: LiveMonitoringAuthorization | None) -> str:
+    version = auth.policy_version if auth is not None else policy.POLICY_VERSION
+    if screenshots_on(db, organization_id):
+        s = get_settings()
+        version = policy.with_screenshots(version, s.SCREENSHOT_INTERVAL_MINUTES, s.SCREENSHOT_RETENTION_DAYS)
+    return version
+
+
 def current_policy_version(db: Session, organization_id: uuid.UUID) -> str:
-    auth = open_authorization(db, organization_id)
-    return auth.policy_version if auth is not None else policy.POLICY_VERSION
+    return _version(db, organization_id, open_authorization(db, organization_id))
 
 
 def valid_acceptance(db: Session, organization_id: uuid.UUID, employee_id: uuid.UUID) -> MonitoringPolicyAcceptance | None:
@@ -45,7 +61,7 @@ def valid_acceptance(db: Session, organization_id: uuid.UUID, employee_id: uuid.
     For policy v4 an acceptance only counts if it was given after the current authorization's notice was published.
     """
     auth = open_authorization(db, organization_id)
-    version = auth.policy_version if auth is not None else policy.POLICY_VERSION
+    version = _version(db, organization_id, auth)
     accepted = db.scalar(select(MonitoringPolicyAcceptance).where(
         MonitoringPolicyAcceptance.organization_id == organization_id,
         MonitoringPolicyAcceptance.employee_id == employee_id,
@@ -82,6 +98,17 @@ def direct_state(db: Session, organization_id: uuid.UUID, now: datetime) -> Dire
 def policy_texts(version: str) -> dict:
     """The wording of a policy version, as shown to employees."""
     s = get_settings()
+    if policy.covers_screenshots(version):
+        texts = policy_texts(policy.base_version(version))
+        return {
+            **texts,
+            "summary": texts["summary"] + policy.screenshot_summary(s.SCREENSHOT_INTERVAL_MINUTES),
+            "collected": [policy.screenshot_collected(s.SCREENSHOT_INTERVAL_MINUTES), *texts["collected"]],
+            "not_collected": policy.SCREENSHOT_NOT_COLLECTED,
+            "audit_and_retention": [*policy.screenshot_retention(s.SCREENSHOT_RETENTION_DAYS),
+                                    *texts["audit_and_retention"]],
+            "sensitive_information": [*policy.SCREENSHOT_SENSITIVE, *texts["sensitive_information"]],
+        }
     if version == policy.DIRECT_POLICY_VERSION:
         return dict(
             title=policy.DIRECT_POLICY_TITLE, summary=policy.DIRECT_POLICY_SUMMARY,

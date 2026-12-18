@@ -53,6 +53,10 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "tasks_taskrequestattachment",
         "task_activity_logs", "task_corrections",  # Task audit + corrections (HRMS port, Phases B5/B7)
         "notifications", "rooms", "chat_messages", "presence",  # In-app notifications (HRMS port, Phase B10)
+        "room_locks", "room_knock_requests",  # Virtual office: lock a room, knock to enter
+        "guest_access_grants", "guest_room_access_requests",  # Virtual office: guest access + requests
+        "room_allowed_members", "room_join_requests",  # Virtual office: restricted-room members + join requests
         "sso_handoff_codes",  # Desktop -> web single sign-on
         "idle_time_requests",  # employee asks to count idle time as work; admin decides
+        "screenshots", "screenshot_access_events",  # pictures are in object storage; details and access log here
     }

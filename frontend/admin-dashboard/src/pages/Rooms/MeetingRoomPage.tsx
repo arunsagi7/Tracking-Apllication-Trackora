@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, Crown, Maximize2, MessageSquare, Mic, MicOff, Monitor, PhoneOff, Send, StopCircle, UserX, Users, Video, VideoOff, X,
+  ArrowLeft, Crown, Lock, Maximize2, MessageSquare, Mic, MicOff, Monitor, PhoneOff, Send, StopCircle, UserX, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import { LocalParticipant, Participant, Room, RoomEvent, Track } from 'livekit-client'
 import { getAvatarUrl } from '@/components/virtualOffice/avatarUtils'
 import { useOfficeBase } from '@/hooks/useOfficeBase'
 import { roomService } from '@/services/roomService'
 import { useAuthStore } from '@/stores/authStore'
-import type { ChatMessage } from '@/types/room'
+import type { ChatMessage, RoomJoinRequest, RoomJoinStatusResponse } from '@/types/room'
 import { toUserMessage } from '@/utils/apiError'
 
-type Phase = 'connecting' | 'live' | 'error'
+type Phase = 'connecting' | 'ask' | 'live' | 'error'
 
 interface ParticipantSnapshot {
   participant: Participant
@@ -26,9 +26,15 @@ function ParticipantTile({ participant, isLocal, tick }: { participant: Particip
     const vEl = videoRef.current
     const aEl = audioRef.current
     const cam = participant.getTrackPublication(Track.Source.Camera)?.track
-    if (cam && vEl) cam.attach(vEl)
+    if (cam && vEl) {
+      cam.attach(vEl)
+      void vEl.play().catch(() => {})
+    }
     const mic = participant.getTrackPublication(Track.Source.Microphone)?.track
-    if (mic && aEl && !isLocal) mic.attach(aEl)
+    if (mic && aEl && !isLocal) {
+      mic.attach(aEl)
+      void aEl.play().catch(() => {})
+    }
     return () => {
       if (cam && vEl) cam.detach(vEl)
       if (mic && aEl) mic.detach(aEl)
@@ -140,7 +146,11 @@ function ScreenSpotlight({
   useEffect(() => {
     const el = videoRef.current
     if (!el) return
+    el.muted = true
+    el.defaultMuted = true
+    el.playsInline = true
     track.attach(el)
+    void el.play().catch(() => {})
     return () => {
       track.detach(el)
     }
@@ -195,12 +205,17 @@ export default function MeetingRoomPage() {
   const [callSeconds, setCallSeconds] = useState(0)
   const role = useAuthStore((st) => st.user?.role)
   const myId = useAuthStore((st) => st.user?.id)
-  const canEnd = role === 'SUPER_ADMIN' || role === 'ADMIN' || role === 'MANAGER'
+  const canEnd = role === 'SUPER_ADMIN' || role === 'ADMIN' || role === 'MANAGER' || role === 'TEAM_LEAD'
   const [peopleOpen, setPeopleOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [leaveModalOpen, setLeaveModalOpen] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
+  const [joinStatus, setJoinStatus] = useState<RoomJoinStatusResponse | null>(null)
+  const [requestingJoin, setRequestingJoin] = useState(false)
+  const [joinPermitTick, setJoinPermitTick] = useState(0)
+  const [incomingJoinRequests, setIncomingJoinRequests] = useState<RoomJoinRequest[]>([])
+  const [respondingReqIds, setRespondingReqIds] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     const iv = window.setInterval(() => setCallSeconds((s) => s + 1), 1000)
@@ -242,6 +257,8 @@ export default function MeetingRoomPage() {
         }
       }
       setScreenInfo(activeScreen)
+      const localScreenPub = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)
+      setSharingScreen(Boolean(localScreenPub?.track && !localScreenPub.isMuted))
       setTick((t) => t + 1)
     }
 
@@ -260,13 +277,38 @@ export default function MeetingRoomPage() {
 
     ;(async () => {
       try {
+        try {
+          const st = await roomService.joinStatus(id)
+          if (disposed) return
+          setJoinStatus(st)
+          setRoomName(st.room_name)
+          if (!st.can_join) {
+            setPhase('ask')
+            return
+          }
+        } catch {
+          /* fall through to token check if joinStatus endpoint unavailable */
+        }
+
         const { token, server_url, room_name } = await roomService.token(id)
         if (disposed) return
         setRoomName(room_name)
         await room.connect(server_url, token)
-        await room.localParticipant.setCameraEnabled(true)
-        await room.localParticipant.setMicrophoneEnabled(true)
+        let camOk = true
+        let micOk = true
+        try {
+          await room.localParticipant.setCameraEnabled(true)
+        } catch {
+          camOk = false
+        }
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true)
+        } catch {
+          micOk = false
+        }
         if (!disposed) {
+          setCamOn(camOk)
+          setMicOn(micOk)
           setPhase('live')
           syncFromRoom()
         }
@@ -283,7 +325,79 @@ export default function MeetingRoomPage() {
       void room.disconnect()
       roomRef.current = null
     }
-  }, [id, navigate, base])
+  }, [id, navigate, base, joinPermitTick])
+
+  useEffect(() => {
+    if (phase !== 'ask') return
+    let active = true
+    const poll = () => {
+      roomService
+        .joinStatus(id)
+        .then((st) => {
+          if (!active) return
+          setJoinStatus(st)
+          if (st.can_join) {
+            setPhase('connecting')
+            setJoinPermitTick((t) => t + 1)
+          }
+        })
+        .catch(() => {})
+    }
+    const iv = window.setInterval(poll, 2500)
+    return () => {
+      active = false
+      window.clearInterval(iv)
+    }
+  }, [phase, id])
+
+  useEffect(() => {
+    if (phase !== 'live') return
+    let active = true
+    const pollIncoming = () => {
+      roomService
+        .incomingJoinRequests()
+        .then((reqs) => {
+          if (active) setIncomingJoinRequests(reqs.filter((r) => r.room_id === id))
+        })
+        .catch(() => {})
+    }
+    pollIncoming()
+    const iv = window.setInterval(pollIncoming, 3000)
+    return () => {
+      active = false
+      window.clearInterval(iv)
+    }
+  }, [phase, id])
+
+  const sendAskToJoin = async () => {
+    if (requestingJoin) return
+    setRequestingJoin(true)
+    try {
+      const req = await roomService.requestJoin(id)
+      setJoinStatus((prev) =>
+        prev ? { ...prev, request: req } : { room_id: id, room_name: roomName || 'Meeting Room', is_restricted: true, can_join: false, request: req },
+      )
+    } catch (e) {
+      setError(toUserMessage(e))
+    } finally {
+      setRequestingJoin(false)
+    }
+  }
+
+  const respondToJoinRequest = async (reqId: string, action: 'approve' | 'decline') => {
+    if (respondingReqIds[reqId]) return
+    setRespondingReqIds((p) => ({ ...p, [reqId]: true }))
+    try {
+      await roomService.respondJoinRequest(reqId, action)
+      setIncomingJoinRequests((p) => p.filter((r) => r.id !== reqId))
+    } finally {
+      setRespondingReqIds((p) => {
+        const next = { ...p }
+        delete next[reqId]
+        return next
+      })
+    }
+  }
 
   useEffect(() => {
     if (phase !== 'live') return
@@ -319,22 +433,33 @@ export default function MeetingRoomPage() {
   const toggleMic = async () => {
     const lp = roomRef.current?.localParticipant
     if (!lp) return
-    await lp.setMicrophoneEnabled(!micOn)
-    setMicOn((v) => !v)
-    setTick((t) => t + 1)
+    const next = !micOn
+    try {
+      await lp.setMicrophoneEnabled(next)
+      setMicOn(next)
+      setTick((t) => t + 1)
+    } catch {
+      setMicOn(false)
+    }
   }
 
   const toggleCam = async () => {
     const lp = roomRef.current?.localParticipant
     if (!lp) return
-    await lp.setCameraEnabled(!camOn)
-    setCamOn((v) => !v)
-    setTick((t) => t + 1)
+    const next = !camOn
+    try {
+      await lp.setCameraEnabled(next)
+      setCamOn(next)
+      setTick((t) => t + 1)
+    } catch {
+      setCamOn(false)
+    }
   }
 
   const toggleScreenShare = async () => {
     const lp = roomRef.current?.localParticipant
     if (!lp) return
+    if (screenInfo && !screenInfo.isLocal) return
     const next = !sharingScreen
     try {
       await lp.setScreenShareEnabled(next, { audio: false })
@@ -376,6 +501,49 @@ export default function MeetingRoomPage() {
     )
   }
 
+  if (phase === 'ask') {
+    const reqStatus = joinStatus?.request?.status
+    const hostLabel = joinStatus?.created_by_name || 'the meeting creator'
+    return (
+      <div style={{ background: '#0d1117', minHeight: 'calc(100vh - 64px)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: '#e5e7eb' }}>
+        <div style={{ maxWidth: 440, width: '100%', background: '#161b22', border: '1px solid #30363d', borderRadius: 16, padding: 28, boxShadow: '0 20px 44px rgba(0,0,0,0.4)' }}>
+          <div style={{ width: 52, height: 52, borderRadius: 14, background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fbbf24', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
+            <Lock size={24} />
+          </div>
+          <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700, color: '#f8fafc' }}>
+            {joinStatus?.room_name || roomName || 'Private Team Meeting'}
+          </h2>
+          <p style={{ margin: '0 0 18px', fontSize: 13, color: '#94a3b8', lineHeight: 1.5 }}>
+            {reqStatus === 'PENDING'
+              ? `Waiting for ${hostLabel} to approve your request. You will join automatically once let in.`
+              : reqStatus === 'DECLINED'
+                ? `${hostLabel} declined your request to enter this meeting.`
+                : `You were not on the assigned invite list for this meeting. Ask ${hostLabel} for permission to join.`}
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => navigate(`${base}/list`)}
+              style={{ borderRadius: 8, border: '1px solid #30363d', background: '#0d1117', color: '#cbd5e1', padding: '9px 16px', cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
+            >
+              Back to rooms
+            </button>
+            {reqStatus !== 'PENDING' && (
+              <button
+                type="button"
+                disabled={requestingJoin}
+                onClick={() => void sendAskToJoin()}
+                style={{ borderRadius: 8, border: 'none', background: '#1677ff', color: '#ffffff', padding: '9px 18px', cursor: requestingJoin ? 'not-allowed' : 'pointer', fontSize: 13, fontWeight: 600, opacity: requestingJoin ? 0.65 : 1 }}
+              >
+                {requestingJoin ? 'Sending…' : reqStatus === 'DECLINED' ? 'Ask Again' : 'Ask to Join'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const cols =
     participants.length <= 1 ? '1fr' : participants.length === 2 ? 'repeat(auto-fit, minmax(380px, 1fr))' : 'repeat(auto-fit, minmax(320px, 1fr))'
 
@@ -409,7 +577,48 @@ export default function MeetingRoomPage() {
         </div>
       </div>
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden', position: 'relative' }}>
+        {incomingJoinRequests.length > 0 && (
+          <div style={{ position: 'absolute', top: 16, right: 20, zIndex: 30, display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 360 }}>
+            {incomingJoinRequests.map((req) => {
+              const busy = Boolean(respondingReqIds[req.id])
+              return (
+                <div
+                  key={req.id}
+                  role="dialog"
+                  aria-label="Someone Wants to Join Meeting"
+                  style={{ background: '#1e293b', border: '1px solid #f59e0b', borderRadius: 12, padding: '12px 14px', boxShadow: '0 12px 30px rgba(0,0,0,0.45)', color: '#f8fafc' }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
+                    Someone wants to join
+                  </div>
+                  <div style={{ fontSize: 12, color: '#cbd5e1', marginBottom: 10 }}>
+                    <strong>{req.requester_name}</strong>
+                    {req.requester_department ? ` (${req.requester_department})` : ''} is asking to join {req.room_name}.
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void respondToJoinRequest(req.id, 'approve')}
+                      style={{ background: '#1677ff', border: 'none', color: '#fff', borderRadius: 7, padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer' }}
+                    >
+                      Let In
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void respondToJoinRequest(req.id, 'decline')}
+                      style={{ background: '#334155', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 7, padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer' }}
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
         <div style={{ flex: 1, overflow: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16, justifyContent: 'center' }}>
           {phase === 'connecting' ? (
             <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 14 }}>Joining Cosmos meeting room…</p>
@@ -519,7 +728,31 @@ export default function MeetingRoomPage() {
         <button type="button" onClick={() => void toggleCam()} style={dockBtn(!camOn)} title={camOn ? 'Turn off camera' : 'Turn on camera'}>
           {camOn ? <Video size={20} /> : <VideoOff size={20} />}
         </button>
-        <button type="button" onClick={() => void toggleScreenShare()} style={{ ...dockBtn(false), background: sharingScreen ? '#1677ff' : '#30363d' }} title={sharingScreen ? 'Stop sharing' : 'Share screen'}>
+        <button
+          type="button"
+          disabled={Boolean(screenInfo && !screenInfo.isLocal)}
+          onClick={() => void toggleScreenShare()}
+          style={{
+            ...dockBtn(false),
+            background: sharingScreen ? '#1677ff' : '#30363d',
+            opacity: screenInfo && !screenInfo.isLocal ? 0.45 : 1,
+            cursor: screenInfo && !screenInfo.isLocal ? 'not-allowed' : 'pointer',
+          }}
+          title={
+            sharingScreen
+              ? 'Stop sharing'
+              : screenInfo && !screenInfo.isLocal
+                ? `Only ${screenInfo.presenter} can stop presenting`
+                : 'Share screen'
+          }
+          aria-label={
+            sharingScreen
+              ? 'Stop sharing'
+              : screenInfo && !screenInfo.isLocal
+                ? `Only ${screenInfo.presenter} can stop presenting`
+                : 'Share screen'
+          }
+        >
           <Monitor size={20} />
         </button>
         <button type="button" onClick={() => setLeaveModalOpen(true)} style={{ ...dockBtn(true), width: 64, borderRadius: 24 }} title="Leave call">

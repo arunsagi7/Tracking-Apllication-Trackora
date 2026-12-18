@@ -18,7 +18,11 @@ productivity analytics for organizations.
 - A hosted HTTPS deployment. The pieces to deploy now exist — backend and frontend `Dockerfile`s,
   GitHub Actions CI (`.github/workflows/ci.yml`), a manual staging-deploy workflow, and Railway
   Infrastructure-as-Code (`.railway/railway.ts`) — but no environment has been stood up yet
-- Screenshots and screen recording are **deliberately not collected**; the monitoring policy employees accept says so.
+- Screen recording (video) is **deliberately not collected**.
+- Screenshots: the server side, storage and dashboard page exist, but they are **off by default** and the desktop app does
+  not take any yet. They work only for organizations listed in `SCREENSHOT_ORG_SLUGS`, and only for employees who accepted
+  the changed monitoring policy. Pictures are encrypted before upload, admin-only, logged and deleted after the retention
+  period. Settings: `backend/.env.example`.
 
 ## What is monitored
 

@@ -6,6 +6,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   MANAGER: 'Manager',
   TEAM_LEAD: 'Team Lead',
   EMPLOYEE: 'Employee',
+  GUEST: 'Guest',
 }
 
 /** Two-letter avatar text from an email address. */

@@ -15,6 +15,7 @@ from app.models.user import User
 from app.repositories.notification_repository import NotificationRepository
 from app.repositories.presence_repository import PresenceRepository
 from app.schemas.presence import PresenceResponse, PresenceUpdate, VisitResult
+from app.services.room_lock_service import reconcile_room_locks
 
 _STALE_SECONDS = 90
 VISIT_TITLE = "Coming to you"
@@ -36,9 +37,9 @@ def _pick_desk_slot(used_desks: set[str], fallback_index: int) -> tuple[str, int
     return desk_name, dx, dy
 
 
-def _name(first: str | None, last: str | None, email: str) -> str:
+def _name(first: str | None, last: str | None, email: str, full_name: str | None = None) -> str:
     full = f"{first or ''} {last or ''}".strip()
-    return full or email
+    return full or (full_name or "").strip() or email
 
 
 def _is_stale(updated_at: datetime | None, now: datetime) -> bool:
@@ -63,7 +64,7 @@ class PresenceService:
         now: datetime | None = None,
         active_worker_ids: set[uuid.UUID] | None = None,
     ) -> PresenceResponse:
-        pres, first, last, email, role = row
+        pres, first, last, full_name, email, role = row
         check_now = now or clock.utcnow()
         is_working = bool(active_worker_ids and pres.user_id in active_worker_ids)
         is_stale = (
@@ -75,15 +76,19 @@ class PresenceService:
         is_camera_on = False if is_stale else pres.is_camera_on
         is_muted = True if is_stale else pres.is_muted
         return PresenceResponse(
-            user_id=pres.user_id, user_name=_name(first, last, email), user_email=email, user_role=role,
+            user_id=pres.user_id, user_name=_name(first, last, email, full_name), user_email=email, user_role=role,
             status=status, current_desk=pres.current_desk, x=pres.x, y=pres.y,
-            is_camera_on=is_camera_on, is_muted=is_muted, updated_at=pres.updated_at,
+            is_camera_on=is_camera_on, is_muted=is_muted,
+            desk_entered_at=pres.desk_entered_at, updated_at=pres.updated_at,
         )
 
     def _ensure_own(self) -> Presence:
         pres = self.repo.get_for_user(self.organization_id, self.user.id)
         if pres is None:
-            pres = self.repo.add(Presence(organization_id=self.organization_id, user_id=self.user.id))
+            now = clock.utcnow()
+            pres = self.repo.add(
+                Presence(organization_id=self.organization_id, user_id=self.user.id, desk_entered_at=now)
+            )
         return pres
 
     def _sync_active_work_sessions(self, now: datetime) -> set[uuid.UUID]:
@@ -181,8 +186,11 @@ class PresenceService:
         if status == PresenceStatus.OFFLINE:
             pres.is_camera_on = False
             pres.is_muted = True
+            pres.office_heartbeat_at = None
         pres.updated_at = now
         self.db.flush()
+        if status == PresenceStatus.OFFLINE:
+            reconcile_room_locks(self.db, self.organization_id, now=now)
 
     def list(self) -> list[PresenceResponse]:
         # Make sure the caller has an active presence row when viewing the floor,
@@ -191,6 +199,8 @@ class PresenceService:
         pres = self._ensure_own()
         if pres.status == PresenceStatus.OFFLINE or _is_stale(pres.updated_at, now):
             pres.status = PresenceStatus.ONLINE
+        if pres.desk_entered_at is None:
+            pres.desk_entered_at = now
         pres.updated_at = now
         self.db.flush()
         active_worker_ids = self._sync_active_work_sessions(now)
@@ -209,13 +219,22 @@ class PresenceService:
         if data.y is not None:
             pres.y = data.y
         if data.desk is not None:
+            if data.desk != pres.current_desk or pres.desk_entered_at is None:
+                pres.desk_entered_at = now
             pres.current_desk = data.desk
+        elif pres.desk_entered_at is None:
+            pres.desk_entered_at = now
         if data.is_camera_on is not None:
             pres.is_camera_on = bool(data.is_camera_on)
         if data.is_muted is not None:
             pres.is_muted = bool(data.is_muted)
+        if pres.status == PresenceStatus.OFFLINE:
+            pres.office_heartbeat_at = None
+        else:
+            pres.office_heartbeat_at = now
         pres.updated_at = now
         self.db.flush()
+        reconcile_room_locks(self.db, self.organization_id, now=now)
         self.db.commit()
         row = self.repo.row_for_user(self.organization_id, self.user.id)
         return self._to_response(row, now=now)
@@ -254,7 +273,7 @@ class PresenceService:
                 organization_id=self.organization_id, recipient_user_id=r.id, sender_name=sender,
                 title=VISIT_TITLE, message=f"{sender} is coming to you in the virtual office",
                 event_type=NotificationEventType.GENERAL,
-                action_url="/me/rooms" if r.role == UserRole.EMPLOYEE else "/rooms",
+                action_url="/guest/rooms" if r.role == UserRole.GUEST else "/me/rooms" if r.role == UserRole.EMPLOYEE else "/rooms",
                 created_at=now,
             ))
             sent += 1

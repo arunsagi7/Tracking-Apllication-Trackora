@@ -217,7 +217,14 @@ namespace Trackora.Desktop.ViewModels
             try
             {
                 if (_session.Profile is null) await _profiles.GetMyProfileAsync();
-                await _statusService.GetMyStatusAsync();
+                // While clocked in, this regular resync doubles as the desktop "still on" heartbeat so the
+                // server does not auto clock-out this machine as offline. my-status deliberately does NOT
+                // refresh the heartbeat (a left-open web tab must not keep the clock alive), so only the
+                // desktop heartbeat endpoint may. In every other state a plain my-status is enough.
+                if (_session.Status?.State is WorkState.Working or WorkState.OnBreak)
+                    await _statusService.HeartbeatAsync();
+                else
+                    await _statusService.GetMyStatusAsync();
                 _lastSync = DateTime.UtcNow;
                 if (showErrors) Error = null;
                 synced = true;

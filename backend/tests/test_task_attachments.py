@@ -96,3 +96,23 @@ def test_employee_cannot_delete_others_upload(client, org):
     assert client.delete(f"{BASE}/{tid}/attachments/{up['id']}", headers=w["headers"]).status_code == 404
     # Admin can delete it.
     assert client.delete(f"{BASE}/{tid}/attachments/{up['id']}", headers=org_headers(org)).status_code == 204
+
+
+# ---- regression: a team lead cannot delete an attachment on another department's task -------------
+
+def test_team_lead_cannot_delete_other_department_attachment(client, org):
+    dept_a = client.post("/api/v1/departments/", json={"name": "A"}, headers=org_headers(org)).json()["id"]
+    dept_b = client.post("/api/v1/departments/", json={"name": "B"}, headers=org_headers(org)).json()["id"]
+    from tests.conftest import STRONG_PASSWORD, bearer, mint_token
+    lead_b = client.post("/api/v1/employees/", json={"email": f"tlb@{org['slug']}.example.com", "employee_code": "TL-B",
+                         "first_name": "Lee", "role": "TEAM_LEAD", "department_id": dept_b, "team_lead_order": 1,
+                         "password": STRONG_PASSWORD}, headers=org_headers(org)).json()
+    lead_b_h = bearer(mint_token(lead_b["user_id"]))
+    emp_a = make_staff(client, org, "EMPLOYEE", code="E-A", department_id=dept_a)
+    tid = make_task(client, org, emp_a["id"])
+    att = client.post(f"{BASE}/{tid}/attachments", json={"filename": "a.txt", "content_base64": b64(b"hi")},
+                      headers=org_headers(org)).json()
+    # Lead of department B has no manage rights on department A's task, so cannot delete its attachment.
+    assert client.delete(f"{BASE}/{tid}/attachments/{att['id']}", headers=lead_b_h).status_code == 404
+    # The admin can.
+    assert client.delete(f"{BASE}/{tid}/attachments/{att['id']}", headers=org_headers(org)).status_code == 204

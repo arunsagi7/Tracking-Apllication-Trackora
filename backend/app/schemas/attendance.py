@@ -77,6 +77,8 @@ class MyStatus(ORMModel):
     # Org-wide setting: when true, the desktop app clocks the employee in automatically while
     # state == NOT_CLOCKED_IN (a manual clock-out, which yields CLOCKED_OUT, suppresses it until next day).
     auto_clock_in: bool
+    # Automatic mode: the last session ended by an offline auto clock-out, so the app may auto clock-in again.
+    auto_clocked_out: bool = False
 
 
 class AttendanceRecord(ORMModel):

@@ -50,6 +50,12 @@ def my_status(service: AttendanceServiceDep):
     return service.my_status()
 
 
+@router.post("/heartbeat", response_model=MyStatus,
+             summary="Desktop app: 'still on' ping while clocked in (keeps automatic offline clock-out from firing)")
+def heartbeat(service: AttendanceServiceDep):
+    return service.heartbeat()
+
+
 @router.get("/my-attendance", response_model=Page[AttendanceRecord], summary="My daily attendance history")
 def my_attendance(service: AttendanceServiceDep, pagination: PaginationDep, date_from: DateFrom = None, date_to: DateTo = None):
     items, total = service.my_attendance(date_from, date_to, pagination.offset, pagination.page_size)

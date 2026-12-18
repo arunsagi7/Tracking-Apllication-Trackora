@@ -14,7 +14,9 @@ interface AuthState {
   isLoading: boolean
   /** Shown on the login page after the session ended on its own (expired / revoked token). */
   sessionNotice: string | null
-  login: (credentials: LoginCredentials) => Promise<void>
+  login: (credentials: LoginCredentials) => Promise<{ mfaRequired: boolean; mfaToken?: string }>
+  completeMfaLogin: (mfaToken: string, code?: string, recoveryCode?: string) => Promise<void>
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   ssoLogin: (code: string) => Promise<void>
   logout: () => Promise<void>
   fetchCurrentUser: () => Promise<void>
@@ -38,9 +40,32 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async login(credentials) {
     set({ isLoading: true })
     try {
-      const tokens = await authService.login(credentials)
-      tokenStore.set(tokens.access_token, tokens.refresh_token)
+      const res = await authService.login(credentials)
+      if (res.mfa_required) {
+        // The caller shows a second step; no tokens are issued until the code is verified.
+        return { mfaRequired: true, mfaToken: res.mfa_token }
+      }
+      tokenStore.set(res.access_token ?? '', res.refresh_token ?? null)
       // A token alone proves nothing: ask the backend who this is before declaring success.
+      await get().fetchCurrentUser()
+      if (get().status !== 'authenticated') throw new Error('Could not verify the new session.')
+      set({ sessionNotice: null })
+      return { mfaRequired: false }
+    } catch (error) {
+      tokenStore.clear()
+      set({ ...SIGNED_OUT })
+      throw error
+    } finally {
+      set({ isLoading: false })
+    }
+  },
+
+  /** Second login step for MFA users: exchange the mfa_token + code (or recovery code) for a session. */
+  async completeMfaLogin(mfaToken, code, recoveryCode) {
+    set({ isLoading: true })
+    try {
+      const tokens = await authService.mfaLogin(mfaToken, code, recoveryCode)
+      tokenStore.set(tokens.access_token, tokens.refresh_token)
       await get().fetchCurrentUser()
       if (get().status !== 'authenticated') throw new Error('Could not verify the new session.')
       set({ sessionNotice: null })
@@ -51,6 +76,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } finally {
       set({ isLoading: false })
     }
+  },
+
+  /** Self-service password change. All other sessions end; this device keeps working with the fresh pair. */
+  async changePassword(currentPassword, newPassword) {
+    const tokens = await authService.changePassword(currentPassword, newPassword)
+    tokenStore.set(tokens.access_token, tokens.refresh_token)
   },
 
   /** Sign in via a one-time SSO code from the desktop app. Mirrors login(): verify with /auth/me before success. */

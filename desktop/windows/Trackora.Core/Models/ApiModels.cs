@@ -47,6 +47,10 @@ public sealed record MyStatus(
     AllowedActions AllowedActions,
     // Org-wide automatic clock-in (maps from backend auto_clock_in). Optional for back-compat; the
     // server always sends it. The desktop only acts on it while State == NotClockedIn.
-    bool AutoClockIn = false);
+    bool AutoClockIn = false,
+    // Automatic mode only (maps from backend auto_clocked_out): the last session today was closed by the
+    // server because the desktop went offline (laptop off / asleep / no network), NOT a manual clock-out.
+    // When true the desktop may auto clock-in again on the same day, excluding the offline gap.
+    bool AutoClockedOut = false);
 
 public enum AttendanceAction { ClockIn, ClockOut, BreakStart, BreakEnd }

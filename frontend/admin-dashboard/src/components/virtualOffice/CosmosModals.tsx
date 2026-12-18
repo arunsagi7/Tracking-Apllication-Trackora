@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Clock, Copy, Search, X } from 'lucide-react'
+import { roomService } from '@/services/roomService'
 import type { Contact } from '@/types/room'
 import { getAvatarUrl } from './avatarUtils'
 import { OFFICE_ZONES, type OfficeZone } from './officeZonesData'
@@ -59,8 +60,34 @@ export function CosmosModals({
   const [inviteMode, setInviteMode] = useState<'office' | 'guest_room'>('office')
   const [startInGallery, setStartInGallery] = useState(true)
   const [guestRoom, setGuestRoom] = useState('cabin-1')
+  const [guestInviteToken, setGuestInviteToken] = useState<string | null>(null)
+  const [guestInviteLoading, setGuestInviteLoading] = useState(false)
   const [quickQuery, setQuickQuery] = useState('')
   const [chimeEnabled, setChimeEnabled] = useState(true)
+
+  const canInviteExternalGuests =
+    userRole === 'SUPER_ADMIN' || userRole === 'ADMIN' || userRole === 'MANAGER' || userRole === 'TEAM_LEAD'
+
+  useEffect(() => {
+    if (!isInviteOpen || inviteMode !== 'guest_room' || !canInviteExternalGuests) return
+    let alive = true
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- show the loading state while the invite request is in flight
+    setGuestInviteLoading(true)
+    roomService
+      .createGuestInvite(guestRoom)
+      .then((res) => {
+        if (alive) setGuestInviteToken(res.token)
+      })
+      .catch(() => {
+        if (alive) setGuestInviteToken(null)
+      })
+      .finally(() => {
+        if (alive) setGuestInviteLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [isInviteOpen, inviteMode, guestRoom, canInviteExternalGuests])
 
   const filteredContacts = contacts.filter((c) => {
     const q = inviteSearch.trim().toLowerCase()
@@ -68,7 +95,10 @@ export function CosmosModals({
   })
 
   const inviteUrl = `${window.location.origin}${basePath}${startInGallery ? '?gallery=true' : ''}`
-  const guestUrl = `${window.location.origin}${basePath}?room=${guestRoom}`
+  const guestUrl =
+    canInviteExternalGuests && guestInviteToken
+      ? `${window.location.origin}/guest/join?invite=${encodeURIComponent(guestInviteToken)}`
+      : `${window.location.origin}${basePath}?room=${guestRoom}`
 
   const copyLink = (url: string, label: string) => {
     void navigator.clipboard?.writeText(url)
@@ -183,13 +213,29 @@ export function CosmosModals({
                 <option value="war-room">War Room (Strategy & Live Ops)</option>
                 <option value="reception">Reception Area</option>
               </select>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>Room invite link</div>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-                <input readOnly value={guestUrl} style={{ flex: 1, height: 38, borderRadius: 8, fontSize: 13, color: '#334155', backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', padding: '0 10px' }} />
-                <button type="button" onClick={() => copyLink(guestUrl, 'Room link')} style={{ height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>
+                {canInviteExternalGuests ? 'External guest room invite link' : 'Room invite link'}
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                <input
+                  readOnly
+                  value={guestInviteLoading ? 'Generating guest invite link…' : guestUrl}
+                  style={{ flex: 1, height: 38, borderRadius: 8, fontSize: 13, color: '#334155', backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', padding: '0 10px' }}
+                />
+                <button
+                  type="button"
+                  disabled={guestInviteLoading}
+                  onClick={() => copyLink(guestUrl, 'Guest room link')}
+                  style={{ height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
+                >
                   <Copy size={15} />
                 </button>
               </div>
+              {canInviteExternalGuests && (
+                <div style={{ fontSize: 12, color: '#b45309', backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', marginBottom: 14 }}>
+                  🔒 Guests using this link start restricted to the selected room. Moving to other rooms requires approval from an Admin, Manager, or Team Lead.
+                </div>
+              )}
               <button type="button" onClick={() => setInviteMode('office')} style={{ fontSize: 13, fontWeight: 500, color: '#2563eb', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}>
                 ← Back to Office Invitation
               </button>

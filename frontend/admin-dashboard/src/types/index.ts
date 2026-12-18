@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
+import type { UserRole } from '@/types/auth'
 
 export type EmployeeStatus = 'online' | 'idle' | 'offline'
 
@@ -45,5 +46,5 @@ export interface NavItem {
   icon: LucideIcon
   section?: string
   /** If set, only these roles see the item (the backend still enforces access). */
-  roles?: Array<'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'>
+  roles?: UserRole[]
 }

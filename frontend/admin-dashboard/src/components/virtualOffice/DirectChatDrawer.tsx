@@ -4,6 +4,7 @@ import { roomService } from '@/services/roomService'
 import { useAuthStore } from '@/stores/authStore'
 import type { ChatMessage, Contact, PresenceStatus } from '@/types/room'
 import { getAvatarUrl } from './avatarUtils'
+import { splitTextWithLinks } from './chatFormat'
 
 export function DirectChatDrawer({
   open,
@@ -194,9 +195,24 @@ export function DirectChatDrawer({
                               fontSize: 13,
                               lineHeight: 1.4,
                               boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
+                              wordBreak: 'break-word',
                             }}
                           >
-                            {msg.text}
+                            {splitTextWithLinks(msg.text).map((part, idx) =>
+                              part.href ? (
+                                <a
+                                  key={idx}
+                                  href={part.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ color: isMe ? '#ffffff' : '#2563eb', textDecoration: 'underline' }}
+                                >
+                                  {part.text}
+                                </a>
+                              ) : (
+                                <span key={idx}>{part.text}</span>
+                              ),
+                            )}
                           </div>
                           <span style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>
                             {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

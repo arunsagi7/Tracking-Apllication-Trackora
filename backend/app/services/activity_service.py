@@ -133,7 +133,8 @@ class ActivityService:
 
     def _website_tracking(self, acceptance: MonitoringPolicyAcceptance | None) -> bool:
         """Websites are recorded only under a policy version whose wording discloses it (fail closed)."""
-        return acceptance is not None and acceptance.policy_version in monitoring_policy.WEBSITE_TRACKING_VERSIONS
+        return (acceptance is not None and monitoring_policy.base_version(acceptance.policy_version)
+                in monitoring_policy.WEBSITE_TRACKING_VERSIONS)
 
     def policy(self) -> PolicyResponse:
         employee = self._my_employee()

@@ -1238,13 +1238,24 @@ class TaskService:
         return self._response_from_task(task)
 
     # ---- admin / manager: hold / cancel ---------------------------------------------
+    def _stop_clock(self, task: Task) -> None:
+        """Close any running timer / pause on the task and update its totals. Safe when none is open, so
+        leaving a worked state (hold, cancel) never leaves a session open to block the assignee's other tasks."""
+        if task.status not in (TaskStatus.IN_PROGRESS, TaskStatus.PAUSED):
+            return
+        now = clock.utcnow()
+        self.timer.close_open_sessions_for_task(self.organization_id, task.id, now)
+        self.timer.close_open_pauses_for_task(self.organization_id, task.id, now)
+        self._recalc(task)
+
     def hold(self, task_id: uuid.UUID) -> TaskResponse:
         task = self._get_or_404(task_id)
         self._assert_can_manage(task)
         if task.status in (*_CLOSED, TaskStatus.ON_HOLD):
             raise ConflictError("This task cannot be put on hold")
         previous = task.status
-        task.status_before_hold = task.status
+        self._stop_clock(task)
+        task.status_before_hold = previous
         task.status = TaskStatus.ON_HOLD
         self._log(task, TaskActivityAction.HOLD, from_status=previous, to_status=task.status)
         self.db.commit()
@@ -1270,6 +1281,7 @@ class TaskService:
         if task.status in _CLOSED:
             raise ConflictError("This task is already completed or cancelled")
         previous = task.status
+        self._stop_clock(task)
         task.status = TaskStatus.CANCELLED
         task.cancel_reason = data.cancel_reason or ""
         self._log(task, TaskActivityAction.CANCELLED, from_status=previous, to_status=task.status,
@@ -1351,10 +1363,10 @@ class TaskService:
         att = self.attachments.get(self.organization_id, attachment_id)
         if att is None or att.task_id != task_id:
             raise NotFoundError("Attachment not found")
-        # Managers/admins may remove any attachment; an employee may remove only their own uploads.
-        if self.user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.TEAM_LEAD):
-            if att.uploaded_by_user_id != self.user.id:
-                raise NotFoundError("Attachment not found")
+        # Anyone may remove their own upload; removing someone else's needs manage rights on the task
+        # (which are department/scope-aware), so a lead cannot reach into another department's task.
+        if att.uploaded_by_user_id != self.user.id:
+            self._assert_can_manage(task)
         self._log(task, TaskActivityAction.ATTACHMENT_REMOVED, note=att.filename)
         self.attachments.delete(att)
         self.db.commit()
@@ -1386,6 +1398,9 @@ class TaskService:
             requested_end = requested_end.replace(tzinfo=timezone.utc)
         if requested_end <= session.start_time:
             raise BusinessRuleError("The corrected end time must be after the session start")
+        # A correction fixes a past end time; it can never be in the future (that would invent work time).
+        if requested_end > clock.utcnow() + timedelta(minutes=1):
+            raise BusinessRuleError("The corrected end time cannot be in the future")
         if self.corrections.pending_exists_for_session(self.organization_id, session.id):
             raise ConflictError("A correction request is already pending for this session")
         correction = TaskCorrectionRequest(
@@ -1429,6 +1444,9 @@ class TaskService:
         if task is None:
             raise NotFoundError("Correction request not found")
         self._assert_can_manage(task)
+        requester = self.db.get(Employee, correction.requested_by_employee_id)
+        if requester is not None and requester.user_id == self.user.id:
+            raise ForbiddenError("You cannot decide your own time correction")
         if correction.status != CorrectionStatus.PENDING:
             raise ConflictError("This correction request has already been decided")
 

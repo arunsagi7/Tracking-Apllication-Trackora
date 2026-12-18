@@ -4,6 +4,7 @@ from sqlalchemy import Row, and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.chat_message import ChatMessage
+from app.models.department import Department
 from app.models.employee import Employee
 from app.models.user import User
 
@@ -60,8 +61,17 @@ class ChatRepository:
 
     def contacts(self, organization_id: uuid.UUID, me: uuid.UUID) -> list[Row]:
         stmt = (
-            select(User.id, Employee.first_name, Employee.last_name, User.full_name, User.email, User.role)
+            select(
+                User.id,
+                Employee.first_name,
+                Employee.last_name,
+                User.full_name,
+                User.email,
+                User.role,
+                Department.name,
+            )
             .outerjoin(Employee, User.id == Employee.user_id)
+            .outerjoin(Department, Employee.department_id == Department.id)
             .where(User.organization_id == organization_id, User.id != me, User.is_active.is_(True))
             .order_by(Employee.first_name, User.full_name, User.email)
         )

@@ -241,6 +241,34 @@ class AttendanceRepository:
         stmt = self._record_stmt(*args, **kwargs).order_by(Attendance.attendance_date.desc())
         return self.db.execute(stmt).all()
 
+    def approved_leave_ranges(
+        self, organization_id: uuid.UUID, start: date, end: date,
+        department_id: uuid.UUID | None = None, employee_id: uuid.UUID | None = None,
+    ) -> dict[uuid.UUID, list[tuple[date, date]]]:
+        """Approved LEAVE requests (whole-day leave, not hourly permission) overlapping [start, end],
+        as employee_id -> list of (from, to). Used to show those days as ON_LEAVE in attendance."""
+        from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
+
+        stmt = (
+            select(LeaveRequest.employee_id, LeaveRequest.start_date, LeaveRequest.end_date)
+            .join(Employee, Employee.id == LeaveRequest.employee_id)
+            .where(
+                LeaveRequest.organization_id == organization_id,
+                LeaveRequest.status == LeaveStatus.APPROVED,
+                LeaveRequest.request_type == LeaveType.LEAVE,
+                LeaveRequest.start_date.is_not(None), LeaveRequest.end_date.is_not(None),
+                LeaveRequest.start_date <= end, LeaveRequest.end_date >= start,
+            )
+        )
+        if department_id is not None:
+            stmt = stmt.where(Employee.department_id == department_id)
+        if employee_id is not None:
+            stmt = stmt.where(LeaveRequest.employee_id == employee_id)
+        ranges: dict[uuid.UUID, list[tuple[date, date]]] = {}
+        for emp_id, s, e in self.db.execute(stmt):
+            ranges.setdefault(emp_id, []).append((s, e))
+        return ranges
+
     def recorded_keys(
         self, organization_id: uuid.UUID, date_from: date, date_to: date
     ) -> set[tuple[uuid.UUID, date]]:

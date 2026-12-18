@@ -140,10 +140,17 @@ def test_flag_is_reported_in_every_state(client, org, set_now):
     working = status_of(client, worker)
     assert working["state"] == "WORKING" and working["auto_clock_in"] is True
 
-    set_now(f"{MON}T17:00:00")
+    set_now(f"{MON}T09:02:00")
     assert client.post(f"{BASE}/clock-out", headers=worker["headers"]).status_code == 200
     after = status_of(client, worker)
     assert after["state"] == "CLOCKED_OUT" and after["auto_clock_in"] is True
+
+    # A manual clock-out keeps state CLOCKED_OUT (never NOT_CLOCKED_IN) for the rest of the day, which is
+    # what stops the desktop from auto clocking-in again until tomorrow.
+    set_now(f"{MON}T17:00:00")
+    end_of_day = status_of(client, worker)
+    assert end_of_day["state"] == "CLOCKED_OUT" and end_of_day["auto_clock_in"] is True
+    assert end_of_day["auto_clocked_out"] is False
 
 
 # ---- idempotency: duplicate clock-in cannot create duplicate sessions ------------------

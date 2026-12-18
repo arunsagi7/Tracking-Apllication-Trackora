@@ -184,3 +184,42 @@ def test_only_the_right_manager_hears_about_a_request(client, org):
     submit(client, worker)
     assert any(t.startswith("Leave request from") for t in _titles(client, same["headers"]))
     assert not _titles(client, other["headers"])
+
+
+# ---- regression: leave decisions, self-approval, and attendance reflection -----------------------
+
+def _dept(client, org, name):
+    return client.post("/api/v1/departments/", json={"name": name}, headers=org_headers(org)).json()["id"]
+
+
+def _past_weekday(days_back=1):
+    from datetime import date, timedelta
+    d = date.today() - timedelta(days=days_back)
+    while d.weekday() > 4:
+        d -= timedelta(days=1)
+    return d
+
+
+def test_manager_cannot_approve_their_own_leave(client, org):
+    dept = _dept(client, org, "Design")
+    mgr = make_staff(client, org, "MANAGER", code="MGR-1", department_id=dept)
+    day = _past_weekday()
+    req = client.post("/api/v1/leave-requests/", json={"request_type": "LEAVE", "subject": "trip",
+                      "start_date": str(day), "end_date": str(day)}, headers=mgr["headers"]).json()
+    # The manager scopes to their own department, but may not decide their own request.
+    own = client.post(f"/api/v1/leave-requests/{req['id']}/decision", json={"status": "APPROVED"}, headers=mgr["headers"])
+    assert own.status_code == 403
+    # An admin still can.
+    assert client.post(f"/api/v1/leave-requests/{req['id']}/decision", json={"status": "APPROVED"},
+                       headers=org_headers(org)).status_code == 200
+
+
+def test_approved_leave_shows_as_on_leave_in_attendance(client, org):
+    emp = make_staff(client, org, "EMPLOYEE", code="LV-1")
+    day = _past_weekday()
+    req = client.post("/api/v1/leave-requests/", json={"request_type": "LEAVE", "subject": "sick",
+                      "start_date": str(day), "end_date": str(day)}, headers=emp["headers"]).json()
+    client.post(f"/api/v1/leave-requests/{req['id']}/decision", json={"status": "APPROVED"}, headers=org_headers(org))
+    rows = client.get(f"/api/v1/attendance/?date_from={day}&date_to={day}", headers=org_headers(org)).json()["items"]
+    mine = [r for r in rows if r["employee_code"] == "LV-1"]
+    assert mine and mine[0]["status"] == "ON_LEAVE"  # was ABSENT before the fix

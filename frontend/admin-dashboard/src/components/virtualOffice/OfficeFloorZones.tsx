@@ -3,10 +3,14 @@ import type { OfficeZone } from './officeZonesData'
 export function OfficeZoneItem({
   zone,
   isCurrentZone,
+  isLocked = false,
+  lockedByName = null,
   onSelect,
 }: {
   zone: OfficeZone
   isCurrentZone: boolean
+  isLocked?: boolean
+  lockedByName?: string | null
   onSelect: (zone: OfficeZone) => void
 }) {
   if (zone.type === 'cabin') {
@@ -20,24 +24,25 @@ export function OfficeZoneItem({
           e.stopPropagation()
           onSelect(zone)
         }}
+        title={isLocked ? `${zone.name} is locked${lockedByName ? ` by ${lockedByName}` : ''} — click to knock` : `Click to enter ${zone.name}`}
         style={{
           position: 'absolute',
           left: zone.x,
           top: zone.y,
           width: zone.width,
           height: zone.height,
-          border: isCurrentZone ? '2px solid #2563eb' : '1.5px dashed #93c5fd',
+          border: isCurrentZone ? '2px solid #2563eb' : isLocked ? '2px solid #f59e0b' : '1.5px dashed #93c5fd',
           borderRadius: 16,
-          backgroundColor: isCurrentZone ? 'rgba(37, 99, 235, 0.06)' : 'rgba(239, 246, 255, 0.45)',
+          backgroundColor: isCurrentZone ? 'rgba(37, 99, 235, 0.06)' : isLocked ? 'rgba(254, 243, 199, 0.35)' : 'rgba(239, 246, 255, 0.45)',
           cursor: 'pointer',
           transition: 'all 0.2s ease',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          boxShadow: isCurrentZone ? '0 0 16px rgba(37, 99, 235, 0.15)' : 'none',
+          boxShadow: isCurrentZone ? '0 0 16px rgba(37, 99, 235, 0.15)' : isLocked ? '0 0 12px rgba(245, 158, 11, 0.18)' : 'none',
         }}
       >
-        <div style={{ position: 'absolute', top: 0, left: 20, right: 20, height: 3, backgroundColor: '#93c5fd', borderRadius: '0 0 2px 2px', opacity: 0.8 }} />
+        <div style={{ position: 'absolute', top: 0, left: 20, right: 20, height: 3, backgroundColor: isLocked ? '#f59e0b' : '#93c5fd', borderRadius: '0 0 2px 2px', opacity: 0.8 }} />
         <div style={{ position: 'absolute', left: 14, top: 12, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
           <div style={{ width: 14, height: 8, backgroundColor: '#fef08a', border: '1px solid #facc15', borderRadius: '4px 4px 0 0' }} />
           <div style={{ width: 2, height: 14, backgroundColor: '#94a3b8' }} />
@@ -47,21 +52,23 @@ export function OfficeZoneItem({
           style={{
             position: 'absolute',
             top: 10,
-            width: Math.min(140, zone.width - 120),
+            width: Math.min(156, zone.width - 104),
             height: 22,
-            border: '1.5px solid #93c5fd',
+            border: isLocked ? '1.5px solid #f59e0b' : '1.5px solid #93c5fd',
             borderRadius: 6,
-            backgroundColor: '#ffffff',
+            backgroundColor: isLocked ? '#fffbeb' : '#ffffff',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
+            gap: 4,
             fontSize: 11,
-            color: '#2563eb',
+            color: isLocked ? '#b45309' : '#2563eb',
             fontWeight: 700,
             boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
           }}
         >
-          🖥️ {zone.name}
+          <span>{isLocked ? '🔒' : '🖥️'}</span>
+          <span>{zone.name}</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginTop: 18, marginBottom: 8 }}>
           <div style={{ display: 'flex', gap: 14 }}>

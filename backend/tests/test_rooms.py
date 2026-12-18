@@ -87,3 +87,44 @@ def test_join_token(client, org, monkeypatch):
 def test_token_requires_auth(client, org):
     rid = _create(client, org_headers(org), name="Call").json()["id"]
     assert client.post(f"{ROOMS}/{rid}/token").status_code == 401
+
+
+# ---- regression: changes must be committed, not just flushed -------------------------------------
+# In production every request is a separate DB session, so a change that is only flushed (never
+# committed) is rolled back when the request ends: the room would seem created but then 404.
+
+def _commit_spy(db_session, monkeypatch):
+    calls = {"n": 0}
+    real = db_session.commit
+
+    def counted():
+        calls["n"] += 1
+        return real()
+
+    monkeypatch.setattr(db_session, "commit", counted)
+    return calls
+
+
+def test_create_update_delete_are_committed(client, org, db_session, monkeypatch):
+    calls = _commit_spy(db_session, monkeypatch)
+    rid = _create(client, org_headers(org), name="Persisted").json()["id"]
+    assert calls["n"] >= 1, "room create did not commit: it would be lost in production"
+    assert client.get(f"{ROOMS}/{rid}", headers=org_headers(org)).status_code == 200
+
+    calls["n"] = 0
+    assert client.patch(f"{ROOMS}/{rid}", json={"name": "Renamed"}, headers=org_headers(org)).status_code == 200
+    assert calls["n"] >= 1, "room update did not commit"
+
+    calls["n"] = 0
+    assert client.delete(f"{ROOMS}/{rid}", headers=org_headers(org)).status_code == 204
+    assert calls["n"] >= 1, "room delete did not commit"
+    assert client.get(f"{ROOMS}/{rid}", headers=org_headers(org)).status_code == 404
+
+
+def test_room_message_is_committed(client, org, db_session, monkeypatch):
+    rid = _create(client, org_headers(org), name="Chat").json()["id"]
+    calls = _commit_spy(db_session, monkeypatch)
+    msg = client.post(f"{ROOMS}/{rid}/messages", json={"text": "hello team"}, headers=org_headers(org))
+    assert msg.status_code == 201 and calls["n"] >= 1
+    history = client.get(f"{ROOMS}/{rid}/messages", headers=org_headers(org)).json()
+    assert [m["text"] for m in history] == ["hello team"]

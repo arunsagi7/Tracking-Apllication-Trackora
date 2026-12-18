@@ -94,7 +94,18 @@ function CornerParticipantTile({
       }}
     >
       {showVideo ? (
-        <video ref={vidRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <video
+          ref={vidRef}
+          autoPlay
+          playsInline
+          muted
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            transform: participant.isLocal ? 'scaleX(-1)' : 'none',
+          }}
+        />
       ) : (
         <img
           src={getAvatarUrl({ name: participant.name, avatar_seed: participant.avatarSeed })}
@@ -278,6 +289,12 @@ export function CosmosPipCard({
   }, [isScreenSharing, screenStream, activeScreenTrack, isCameraOff, cameraStream, videoStream, videoTrack, showSelfPreview])
 
   const shouldShowSelfPreview = isScreenSharing ? showSelfPreview : false
+  const viewerShareLocked = isScreenSharing && !isLocalPresenter
+  const screenBtnTitle = isLocalPresenter
+    ? 'Stop sharing'
+    : viewerShareLocked
+      ? `Only ${presenterName || 'the presenter'} can stop presenting`
+      : 'Share screen'
 
   return (
     <div
@@ -396,7 +413,13 @@ export function CosmosPipCard({
                 </div>
               </div>
             ) : !isCameraOff ? (
-              <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}
+              />
             ) : (
               <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at center, #1e2640 0%, #0d111d 100%)' }}>
                 <img src={getAvatarUrl({ name: userName, avatar_seed: userAvatarSeed })} alt={userName} style={{ width: 92, height: 92, borderRadius: '50%', objectFit: 'cover', border: '2.5px solid #ffffff' }} />
@@ -412,8 +435,24 @@ export function CosmosPipCard({
               <button type="button" onClick={onToggleCamera} title={isCameraOff ? 'Camera on' : 'Camera off'} style={{ background: 'none', border: 'none', cursor: 'pointer', color: isCameraOff ? '#ef4444' : '#f8fafc', display: 'flex' }}>
                 {isCameraOff ? <CamSlashIcon size={16} color="#ef4444" /> : <span style={{ color: '#10b981', fontSize: 14 }}>📹</span>}
               </button>
-              <button type="button" onClick={onToggleScreenShare} title={isScreenSharing ? 'Stop sharing' : 'Share screen'} style={{ background: 'none', border: 'none', cursor: 'pointer', color: isScreenSharing ? '#38bdf8' : '#f8fafc', display: 'flex' }}>
-                <ScreenIcon size={16} color={isScreenSharing ? '#38bdf8' : '#f8fafc'} />
+              <button
+                type="button"
+                disabled={viewerShareLocked}
+                onClick={() => {
+                  if (!viewerShareLocked) onToggleScreenShare()
+                }}
+                title={screenBtnTitle}
+                aria-label={screenBtnTitle}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: viewerShareLocked ? 'not-allowed' : 'pointer',
+                  color: isLocalPresenter ? '#38bdf8' : viewerShareLocked ? '#64748b' : '#f8fafc',
+                  opacity: viewerShareLocked ? 0.5 : 1,
+                  display: 'flex',
+                }}
+              >
+                <ScreenIcon size={16} color={isLocalPresenter ? '#38bdf8' : viewerShareLocked ? '#64748b' : '#f8fafc'} />
               </button>
               <button type="button" onClick={onToggleHand} title="Raise hand" style={{ background: 'none', border: 'none', cursor: 'pointer', color: isHandRaised ? '#f59e0b' : '#f8fafc', display: 'flex' }}>
                 <HandSvgIcon size={16} active={isHandRaised} />

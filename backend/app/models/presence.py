@@ -34,6 +34,8 @@ class Presence(Base):
     y: Mapped[int] = mapped_column(Integer, default=725, server_default=text("725"))
     is_camera_on: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     is_muted: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    desk_entered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    office_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

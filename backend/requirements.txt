@@ -25,6 +25,9 @@ PyJWT==2.15.1
 pyotp==2.9.0
 cryptography==46.0.1
 
+# Object storage client (screenshots; any S3-compatible service)
+boto3==1.45.2
+
 # Testing
 pytest==9.2.0
 httpx2==2.16.0

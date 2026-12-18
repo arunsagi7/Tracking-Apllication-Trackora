@@ -114,7 +114,7 @@ function ParticipantCard({
     if (isAttachable(vTrack)) {
       try {
         vTrack.attach(videoEl)
-        void videoEl.play().catch(() => {})
+        void videoEl.play?.()?.catch?.(() => {})
       } catch {
         /* ignore */
       }
@@ -129,14 +129,14 @@ function ParticipantCard({
     }
     if (vStream) {
       videoEl.srcObject = vStream
-      void videoEl.play().catch(() => {})
+      void videoEl.play?.()?.catch?.(() => {})
       return () => {
         videoEl.srcObject = null
       }
     }
     if (vTrack instanceof MediaStreamTrack) {
       videoEl.srcObject = new MediaStream([vTrack])
-      void videoEl.play().catch(() => {})
+      void videoEl.play?.()?.catch?.(() => {})
       return () => {
         videoEl.srcObject = null
       }
@@ -207,7 +207,13 @@ function ParticipantCard({
           autoPlay
           playsInline
           muted
-          style={{ width: '100%', height: '100%', objectFit: 'cover', backgroundColor: '#000000' }}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            backgroundColor: '#000000',
+            transform: participant.isLocal ? 'scaleX(-1)' : 'none',
+          }}
         />
       ) : (
         <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', userSelect: 'none', paddingBottom: 24 }}>
