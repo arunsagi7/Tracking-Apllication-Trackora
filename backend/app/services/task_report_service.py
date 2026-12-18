@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
-from sqlalchemy import false, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -16,6 +16,7 @@ from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.user import User
 from app.repositories.attendance_repository import AttendanceRepository
 from app.repositories.employee_repository import EmployeeRepository
+from app.repositories.task_repository import team_lead_board_clause
 from app.schemas.task import (
     AdminReport,
     AdminReportSummary,
@@ -49,7 +50,7 @@ from app.schemas.task import (
     WorkTimelineStandardBreak,
 )
 from app.services import attendance_rules as rules_lib
-from app.services.access_policy import can_view_employee, manager_department_id
+from app.services.access_policy import can_view_employee
 
 _OPEN_OVERDUE_EXCLUDE = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
 # Task allocation & capacity use standard production schedule: 8h/day, Mon-Sat (6 days), Sunday always off.
@@ -153,10 +154,8 @@ class TaskReportService:
         priority: TaskPriority | None, date_from: date | None, date_to: date | None,
     ) -> list:
         conds = [Task.organization_id == self.org]
-        if self.user.role == UserRole.MANAGER:
-            dept = manager_department_id(self.user)
-            conds.append(Task.department_id == dept if dept is not None else false())
-        elif self.user.role == UserRole.TEAM_LEAD:
+        # MANAGER = HRMS Admin for tasks: the whole organization, like ADMIN.
+        if self.user.role == UserRole.TEAM_LEAD:
             admin_ids = select(User.id).where(User.organization_id == self.org, User.role.in_((UserRole.ADMIN, UserRole.SUPER_ADMIN)))
             same_department_lead_ids = select(Employee.user_id).join(User, User.id == Employee.user_id).where(
                 Employee.department_id == Task.department_id,
@@ -435,12 +434,7 @@ class TaskReportService:
             Employee.organization_id == self.org,
             Employee.employment_status == EmploymentStatus.ACTIVE,
         )
-        if self.user.role == UserRole.MANAGER:
-            department_id = manager_department_id(self.user)
-            employee_query = employee_query.where(
-                Employee.department_id == department_id if department_id is not None else false()
-            )
-        elif self.user.role == UserRole.TEAM_LEAD:
+        if self.user.role == UserRole.TEAM_LEAD:
             employee_query = employee_query.where(
                 or_(Employee.user_id == self.user.id, Employee.reports_to_user_id == self.user.id)
             )
@@ -567,8 +561,6 @@ class TaskReportService:
             actor_name = f"{selected.first_name} {selected.last_name or ''}".strip()
         elif self.user.role == UserRole.TEAM_LEAD:
             actor_name = "My Team"
-        elif self.user.role == UserRole.MANAGER:
-            actor_name = "My Department"
         elif self.user.role == UserRole.EMPLOYEE:
             employee = chosen_employees[0] if chosen_employees else self.user.employee
             actor_name = f"{employee.first_name} {employee.last_name or ''}".strip() if employee else "My Tasks"
@@ -603,14 +595,11 @@ class TaskReportService:
         """Department -> project task rollup for the Task Management Projects landing.
 
         Role scope matches the task list: SUPER_ADMIN / ADMIN see the whole organization;
-        a MANAGER sees only their own department. Buckets are disjoint and sum to task_count.
+        MANAGER has the same task scope as ADMIN. Buckets are disjoint and sum to task_count.
         Cancelled tasks are counted but excluded from the headline work buckets on the client.
         """
         conds = [Task.organization_id == self.org]
-        if self.user.role == UserRole.MANAGER:
-            dept = manager_department_id(self.user)
-            conds.append(Task.department_id == dept if dept is not None else false())
-        elif self.user.role == UserRole.TEAM_LEAD:
+        if self.user.role == UserRole.TEAM_LEAD:
             conds.append(Task.assigned_to_employee_id.in_(
                 select(Employee.id).where(Employee.reports_to_user_id == self.user.id)
             ))
@@ -709,23 +698,19 @@ class TaskReportService:
         status: TaskStatus | None = None,
     ) -> ProjectSummary:
         """Accurate status/priority/quality aggregates for one department+project, in SQL.
-        Role-scoped like the board: a MANAGER only their own department (else all-zero)."""
-        zero = ProjectSummary(
-            total=0, backlog=0, active=0, in_review=0, completed=0, cancelled=0,
-            completion_percentage=0.0, total_hours=0.0, allotted_hours=0.0,
-            by_status=[], by_priority=[], by_quality=[],
-        )
-        if self.user.role == UserRole.MANAGER:
-            own = manager_department_id(self.user)
-            if own is None or department_id != own:
-                return zero
-
+        Role-scoped like the board (MANAGER sees every department, like ADMIN)."""
         base = [Task.organization_id == self.org]
         if not all_projects:
             base.append(Task.project_name == (project_name or ""))
-        base.append(Task.department_id.is_(None) if department_id is None else Task.department_id == department_id)
+        if self.user.role == UserRole.TEAM_LEAD and department_id is not None:
+            # Same rule as the team lead's board: the work of the department's people.
+            own = self.user.employee.department_id if self.user.employee else None
+            base.append(team_lead_board_clause(self.org, department_id, self.user.id, own == department_id))
+        else:
+            base.append(Task.department_id.is_(None) if department_id is None else Task.department_id == department_id)
         if recurring is not None:
             base.append(Task.recurring_source_id.is_not(None) if recurring else Task.recurring_source_id.is_(None))
+            base.append(Task.inter_team_workflow_id.is_(None))
         if employee_id is not None:
             base.append(Task.assigned_to_employee_id == employee_id)
         if reporter_user_id is not None:
@@ -734,14 +719,10 @@ class TaskReportService:
             base.append(Task.priority == priority)
         if status is not None:
             base.append(Task.status == status)
-        if self.user.role == UserRole.TEAM_LEAD:
-            department_lead_ids = select(Employee.user_id).join(User, User.id == Employee.user_id).where(
-                Employee.department_id == department_id,
-                User.role == UserRole.TEAM_LEAD,
-                User.organization_id == self.org,
-            )
-            admin_ids = select(User.id).where(User.organization_id == self.org, User.role.in_((UserRole.ADMIN, UserRole.SUPER_ADMIN)))
-            base.append(or_(Task.created_by_user_id.in_(admin_ids), Task.created_by_user_id.in_(department_lead_ids)))
+        if self.user.role == UserRole.TEAM_LEAD and department_id is None:
+            return ProjectSummary(total=0, backlog=0, active=0, in_review=0, completed=0, cancelled=0,
+                                  completion_percentage=0.0, total_hours=0, allotted_hours=0,
+                                  by_status=[], by_priority=[], by_quality=[])
 
         status_rows = self.db.execute(
             select(Task.status, func.count()).where(*base).group_by(Task.status)

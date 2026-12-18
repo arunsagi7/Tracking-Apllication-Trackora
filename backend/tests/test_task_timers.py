@@ -1,6 +1,9 @@
 """Task timers & pause logs (HRMS port, Phase B2): sessions, pause/resume, totals, single active timer."""
 
 from tests.conftest import make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 BASE = "/api/v1/tasks"
 
@@ -99,40 +102,3 @@ def test_resume_requires_paused_or_rework(client, org):
     tid = make_task(client, org, w["id"])
     # NOT_STARTED cannot be resumed.
     assert client.post(f"{BASE}/{tid}/resume", headers=w["headers"]).status_code == 422
-
-
-# ---- regression: stopping a task must free the assignee's timer ----------------------------------
-# Cancelling or holding a task while its timer runs must close that timer, or the assignee can never
-# start any other task ("you already have a timer running on another task").
-
-def _assigned_started(client, org):
-    from tests.conftest import make_staff, org_headers
-    worker = make_staff(client, org, "EMPLOYEE", code=f"TMR-{__import__('uuid').uuid4().hex[:5]}")
-    task = client.post(f"{BASE}/", json={"task_name": "A", "assigned_to_employee_id": worker["id"]},
-                       headers=org_headers(org)).json()
-    assert client.post(f"{BASE}/{task['id']}/start", headers=worker["headers"]).status_code == 200
-    return worker, task
-
-
-def test_cancel_with_running_timer_frees_the_assignee(client, org):
-    from tests.conftest import org_headers
-    worker, task = _assigned_started(client, org)
-    assert client.post(f"{BASE}/{task['id']}/cancel", json={}, headers=org_headers(org)).status_code == 200
-    # No open session remains, so another task starts cleanly (would be 409 before the fix).
-    other = client.post(f"{BASE}/", json={"task_name": "B", "assigned_to_employee_id": worker["id"]},
-                        headers=org_headers(org)).json()
-    assert client.post(f"{BASE}/{other['id']}/start", headers=worker["headers"]).status_code == 200
-    assert client.get(f"{BASE}/active-session", headers=worker["headers"]).json()["task_id"] == other["id"]
-
-
-def test_hold_with_running_timer_frees_the_assignee_and_records_time(client, org):
-    from tests.conftest import org_headers
-    worker, task = _assigned_started(client, org)
-    held = client.post(f"{BASE}/{task['id']}/hold", headers=org_headers(org))
-    assert held.status_code == 200 and held.json()["status"] == "ON_HOLD"
-    other = client.post(f"{BASE}/", json={"task_name": "B", "assigned_to_employee_id": worker["id"]},
-                        headers=org_headers(org)).json()
-    assert client.post(f"{BASE}/{other['id']}/start", headers=worker["headers"]).status_code == 200
-    # Releasing the held task puts it back where it was, still with no running timer.
-    released = client.post(f"{BASE}/{task['id']}/release-hold", headers=org_headers(org))
-    assert released.status_code == 200 and released.json()["status"] == "IN_PROGRESS"

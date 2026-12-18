@@ -12,7 +12,8 @@ from app.core.exceptions import BusinessRuleError, ConflictError, ForbiddenError
 from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import UserRole
-from app.models.task import Task
+from app.models.task import RecurringTaskDefinition, Task, TaskStatus
+from app.models.task_timer import TimerSession
 from app.models.task_collaboration import (
     TaskProject,
     TaskProjectMode,
@@ -35,7 +36,7 @@ from app.schemas.task import (
     TaskRequestRoundCreate,
     TaskRequestRoundResponse,
 )
-from app.services.access_policy import manager_department_id
+from app.models.task_assignment import TaskAssignment
 
 MAX_REQUEST_FILE_BYTES = 10 * 1024 * 1024
 
@@ -52,8 +53,6 @@ class TaskCollaborationService:
         dept = self.db.get(Department, department_id)
         if dept is None or dept.organization_id != self.organization_id:
             raise NotFoundError("Department not found")
-        if self.user.role == UserRole.MANAGER and manager_department_id(self.user) != dept.id:
-            raise ForbiddenError("You can only manage projects in your own department")
         return dept
 
     @staticmethod
@@ -70,9 +69,6 @@ class TaskCollaborationService:
         if department_id is not None:
             self._department(department_id)
             stmt = stmt.where(TaskProject.department_id == department_id)
-        elif self.user.role == UserRole.MANAGER:
-            own = manager_department_id(self.user)
-            stmt = stmt.where(TaskProject.department_id == own) if own else stmt.where(TaskProject.department_id.is_(None))
         elif self.user.role == UserRole.TEAM_LEAD:
             employee = self.user.employee
             department_ids = set(self.db.scalars(select(Employee.department_id).where(
@@ -94,8 +90,6 @@ class TaskCollaborationService:
         if not name:
             raise BusinessRuleError("Project name cannot be blank")
         department_id = data.department_id
-        if department_id is None and self.user.role == UserRole.MANAGER:
-            department_id = manager_department_id(self.user)
         if department_id is None and self.user.role == UserRole.TEAM_LEAD and self.user.employee:
             department_id = self.user.employee.department_id
         dept = self._department(department_id)
@@ -116,6 +110,48 @@ class TaskCollaborationService:
         self.db.refresh(project)
         return self._project_response(project, dept)
 
+    def delete_project(self, project_id: uuid.UUID) -> None:
+        """HRMS: only the project's creator may delete it, and only while no work has been recorded on its
+        tasks. Deleting removes the project's tasks (and, for a recurring project, its schedules)."""
+        project = self.db.scalar(select(TaskProject).where(
+            TaskProject.id == project_id, TaskProject.organization_id == self.organization_id))
+        if project is None:
+            raise NotFoundError("Project not found.")
+        if project.created_by_user_id != self.user.id and self.user.role != UserRole.SUPER_ADMIN:
+            raise ForbiddenError("Only the person who created this project can delete it.")
+        recurring = project.mode == TaskProjectMode.RECURRING
+        department_filter = (
+            Task.department_id == project.department_id if project.department_id else Task.department_id.is_(None)
+        )
+        tasks = self.db.scalars(select(Task).where(
+            Task.organization_id == self.organization_id, Task.project_name == project.project_name, department_filter,
+            Task.recurring_source_id.is_not(None) if recurring else Task.recurring_source_id.is_(None),
+            Task.inter_team_workflow_id.is_(None),
+        ).with_for_update()).all()
+        started = {TaskStatus.IN_PROGRESS, TaskStatus.PAUSED, TaskStatus.SUBMITTED, TaskStatus.REWORK_NEEDED,
+                   TaskStatus.RESUBMITTED, TaskStatus.COMPLETED}
+        task_ids = [t.id for t in tasks]
+        has_sessions = bool(task_ids) and self.db.scalar(
+            select(TimerSession.id).where(TimerSession.task_id.in_(task_ids)).limit(1)) is not None
+        if has_sessions or any(
+            t.status in started or (t.total_time_taken or 0) > 0 or t.submitted_date is not None for t in tasks
+        ):
+            raise ConflictError("This project can't be deleted because work has already been recorded on one or more tasks.")
+        for task in tasks:
+            self.db.delete(task)
+        if recurring:
+            rule_department = (
+                RecurringTaskDefinition.department_id == project.department_id if project.department_id
+                else RecurringTaskDefinition.department_id.is_(None)
+            )
+            for rule in self.db.scalars(select(RecurringTaskDefinition).where(
+                RecurringTaskDefinition.organization_id == self.organization_id,
+                RecurringTaskDefinition.project_name == project.project_name, rule_department,
+            )).all():
+                self.db.delete(rule)
+        self.db.delete(project)
+        self.db.commit()
+
     def _task(self, task_id: uuid.UUID) -> Task:
         task = self.db.scalar(select(Task).where(Task.id == task_id, Task.organization_id == self.organization_id))
         if task is None:
@@ -125,12 +161,14 @@ class TaskCollaborationService:
 
     def _assert_task_access(self, task: Task) -> None:
         role = self.user.role
-        if role in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
+        if role in (UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MANAGER):
             return
-        if role == UserRole.MANAGER:
-            if task.department_id == manager_department_id(self.user):
-                return
-        elif role == UserRole.TEAM_LEAD:
+        employee = self.user.employee
+        if employee and self.db.scalar(select(TaskAssignment.id).where(
+            TaskAssignment.task_id == task.id, TaskAssignment.employee_id == employee.id,
+        )):
+            return
+        if role == UserRole.TEAM_LEAD:
             employee = self.db.get(Employee, task.assigned_to_employee_id) if task.assigned_to_employee_id else None
             if (employee and employee.reports_to_user_id == self.user.id) or task.assigned_by_user_id == self.user.id:
                 return
@@ -139,7 +177,7 @@ class TaskCollaborationService:
         raise NotFoundError("Task not found")
 
     def _can_receive(self, request: TaskRequest) -> bool:
-        if self.user.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
+        if self.user.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MANAGER):
             return True
         if request.recipient_user_id == self.user.id:
             return True
@@ -148,8 +186,6 @@ class TaskCollaborationService:
             return True
         if request.recipient_department_id:
             if employee and employee.department_id == request.recipient_department_id:
-                return True
-            if manager_department_id(self.user) == request.recipient_department_id:
                 return True
         return False
 
@@ -283,7 +319,7 @@ class TaskCollaborationService:
                 TaskRequest.organization_id == self.organization_id,
                 TaskRequest.created_by_user_id == self.user.id,
             )
-        elif self.user.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
+        elif self.user.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MANAGER):
             stmt = select(TaskRequest).where(TaskRequest.organization_id == self.organization_id)
         else:
             conditions = [TaskRequest.recipient_user_id == self.user.id]
@@ -291,9 +327,6 @@ class TaskCollaborationService:
                 conditions.append(TaskRequest.recipient_employee_id == self.user.employee.id)
                 if self.user.employee.department_id:
                     conditions.append(TaskRequest.recipient_department_id == self.user.employee.department_id)
-            own_department = manager_department_id(self.user)
-            if own_department:
-                conditions.append(TaskRequest.recipient_department_id == own_department)
             stmt = select(TaskRequest).where(
                 TaskRequest.organization_id == self.organization_id, or_(*conditions)
             )

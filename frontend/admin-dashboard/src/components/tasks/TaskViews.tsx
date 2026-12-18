@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useMemo, useState } from 'react'
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, MoreVertical, Plus, Zap } from 'lucide-react'
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, MoreVertical, Plus, Trash2, Zap } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { cn } from '@/utils/cn'
@@ -11,6 +11,7 @@ import {
   taskStartDay, todayIso,
 } from '@/utils/taskWorkspace'
 import type { Task, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
+import { QUALITY_COLORS, QUALITY_LABELS, QUALITY_LEVELS } from '@/utils/taskQuality'
 
 function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('') || '?'
@@ -93,7 +94,7 @@ export function BoardView({ tasks, onOpen, showAssignee }: { tasks: Task[]; onOp
               <span className="rounded-full bg-[#e2e8f0] px-2.5 py-0.5 text-xs font-bold text-[#475569]">{list.length}</span>
             </div>
             <div className="space-y-2">
-              {list.map((t) => <TaskCard key={t.id} task={t} onOpen={onOpen} showAssignee={showAssignee} />)}
+              {list.map((t) => <TaskCard key={t.assignment_id ?? t.id} task={t} onOpen={onOpen} showAssignee={showAssignee} />)}
               {list.length === 0 && <p className="py-4 text-center text-xs text-[#94a3b8]">No tasks</p>}
             </div>
           </section>
@@ -106,7 +107,7 @@ export function BoardView({ tasks, onOpen, showAssignee }: { tasks: Task[]; onOp
 // ---- Trello (one column per project, with an "add a card" composer) -----------------------------
 
 export function TrelloView({
-  tasks, onOpen, showAssignee, onAddCard, projects: projectNames = [], onCreateProject,
+  tasks, onOpen, showAssignee, onAddCard, projects: projectNames = [], onCreateProject, canDeleteProject, onDeleteProject,
 }: {
   tasks: Task[]
   onOpen: (id: string) => void
@@ -115,7 +116,28 @@ export function TrelloView({
   /** When set, each column shows "+ Add a card" and calls this with the project name. */
   onAddCard?: (project: string, title: string) => Promise<void>
   onCreateProject?: (project: string) => Promise<void>
+  /** HRMS: only the project's creator sees "Delete this project" in the column menu. */
+  canDeleteProject?: (project: string) => boolean
+  onDeleteProject?: (project: string) => Promise<void>
 }) {
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [deletingProject, setDeletingProject] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<{ project: string; message: string } | null>(null)
+  const deleteProject = async (project: string) => {
+    setMenuFor(null)
+    if (!onDeleteProject) return
+    if (!window.confirm(`Delete this project?\n\nThis will delete “${project}” and all of its tasks. Projects with recorded work can't be deleted.`)) return
+    setDeletingProject(project)
+    setDeleteError(null)
+    try {
+      await onDeleteProject(project === 'General' ? '' : project)
+      setExtraProjects((current) => current.filter((name) => name !== project))
+    } catch (error) {
+      setDeleteError({ project, message: error instanceof Error ? error.message : 'Could not delete this project.' })
+    } finally {
+      setDeletingProject(null)
+    }
+  }
   const [newProject, setNewProject] = useState('')
   const [extraProjects, setExtraProjects] = useState<string[]>([])
   const [addingProject, setAddingProject] = useState(false)
@@ -183,11 +205,35 @@ export function TrelloView({
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="truncate text-[13px] font-extrabold uppercase tracking-wide text-[#172b4d]">{project}</h3>
               <span className="rounded-full border border-white bg-white/80 px-2 py-0.5 text-[11px] font-bold" style={{ color: theme.color }}>{list.length}</span>
-              <MoreVertical size={15} className="shrink-0 text-[#64748b]" aria-hidden />
+              {onDeleteProject && canDeleteProject?.(project === 'General' ? '' : project) ? (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Project actions for ${project}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuFor === project}
+                    disabled={deletingProject === project}
+                    onClick={() => setMenuFor((current) => (current === project ? null : project))}
+                    className="grid h-6 w-6 place-items-center rounded text-[#64748b] hover:bg-white/80 disabled:opacity-50"
+                  >
+                    <MoreVertical size={15} aria-hidden />
+                  </button>
+                  {menuFor === project && (
+                    <div role="menu" className="absolute right-0 top-7 z-20 w-48 rounded-lg border border-[#e2e8f0] bg-white p-1 shadow-lg">
+                      <button type="button" role="menuitem" onClick={() => void deleteProject(project)} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm font-medium text-rose-600 hover:bg-rose-50">
+                        <Trash2 size={14} aria-hidden /> Delete this project
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <MoreVertical size={15} className="shrink-0 text-[#cbd5e1]" aria-hidden />
+              )}
             </div>
+            {deleteError?.project === project && <p role="alert" className="mb-2 rounded-md bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">{deleteError.message}</p>}
             <div className="task-trello-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
               {list.map((t) => (
-                <button key={t.id} type="button" onClick={() => onOpen(t.id)} className="w-full overflow-hidden rounded-lg border border-[#dbe1e8] bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+                <button key={t.assignment_id ?? t.id} type="button" onClick={() => onOpen(t.id)} className="w-full overflow-hidden rounded-lg border border-[#dbe1e8] bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                   <span className="block h-2" style={{ backgroundColor: theme.color }} />
                   <span className="block px-3.5 pt-3 text-sm font-medium leading-5 text-[#172b4d]">{t.task_name}</span>
                   <span className="flex items-center justify-between gap-2 px-3.5 pb-3 pt-3">
@@ -285,7 +331,7 @@ export function TimelineView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: st
             const left = pct(s)
             const width = Math.max(pct(addDays(e, 1)) - left, 100 / WINDOW_DAYS)
             return (
-              <div key={t.id} className="flex items-center border-b border-line/60 py-1.5">
+              <div key={t.assignment_id ?? t.id} className="flex items-center border-b border-line/60 py-1.5">
                 <button type="button" onClick={() => onOpen(t.id)} className="w-56 shrink-0 truncate pr-3 text-left text-sm text-ink hover:text-brand-700">
                   <span className="mr-1.5 font-mono text-[11px] text-brand-700">{taskCodeLabel(t)}</span>{t.task_name}
                 </button>
@@ -364,7 +410,7 @@ export function CalendarView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: st
               <p className={cn('mb-1 text-right', d === today && 'font-bold text-brand-700')}>{parseIsoDate(d).getDate()}</p>
               <ul className="space-y-0.5">
                 {list.slice(0, 3).map((t) => (
-                  <li key={t.id}>
+                  <li key={t.assignment_id ?? t.id}>
                     <button
                       type="button"
                       onClick={() => onOpen(t.id)}
@@ -388,9 +434,6 @@ export function CalendarView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: st
 
 // ---- Summary -------------------------------------------------------------------------------------
 
-const QUALITY_LABELS: Record<TaskQuality, string> = {
-  EXCELLENT: 'Excellent', GOOD: 'Good', NEEDS_IMPROVEMENT: 'Needs improvement', REWORK_NEEDED: 'Rework needed', REJECTED: 'Rejected',
-}
 
 const STATUS_COLORS: Partial<Record<TaskStatus, string>> = {
   COMPLETED: '#16a34a', IN_PROGRESS: '#d9469b', PAUSED: '#d97706', ON_HOLD: '#f59e0b',
@@ -448,8 +491,10 @@ export function SummaryView({ tasks }: { tasks: Task[]; showAssignee: boolean })
   const completed = count((t) => t.status === 'COMPLETED')
   const cancelled = count((t) => t.status === 'CANCELLED')
   const countable = tasks.length - cancelled
-  const qualities = Object.keys(QUALITY_LABELS) as TaskQuality[]
-  const qualityColors: Record<TaskQuality, string> = { EXCELLENT: '#0d9488', GOOD: '#14b8a6', NEEDS_IMPROVEMENT: '#f59e0b', REWORK_NEEDED: '#d9469b', REJECTED: '#ef4444' }
+  const qualities = (Object.keys(QUALITY_LABELS) as TaskQuality[]).filter(
+    (quality) => QUALITY_LEVELS.some((level) => level.value === quality) || tasks.some((task) => task.quality_of_task === quality),
+  )
+  const qualityColors = QUALITY_COLORS
   const priorityColors: Record<TaskPriority, string> = { HIGH: '#f97316', MEDIUM: '#6366f1', LOW: '#16a34a' }
   const priorityOrder: TaskPriority[] = ['HIGH', 'MEDIUM', 'LOW']
 

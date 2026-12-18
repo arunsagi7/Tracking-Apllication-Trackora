@@ -7,6 +7,9 @@ import {
   ClipboardList,
   ExternalLink,
   FileCheck2,
+  FileSearch,
+  GitBranch,
+  Plus,
   Inbox,
   Layers,
   LayoutGrid,
@@ -25,6 +28,9 @@ import {
 } from '@/components/tasks/TaskBoardPrimitives'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { TrelloView } from '@/components/tasks/TaskViews'
+import { InterTeamCreateModal } from '@/components/tasks/InterTeamCreateModal'
+import { RecurringScheduleTab } from '@/components/tasks/RecurringScheduleTab'
+import { attendanceService } from '@/services/attendanceService'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useRemote } from '@/hooks/useRemote'
 import { employeeService } from '@/services/employeeService'
@@ -33,9 +39,10 @@ import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
 import { taskCodeLabel } from '@/utils/task'
 import { buildSummaryFromTasks } from '@/utils/taskSummary'
-import { loadAllTasks } from '@/utils/taskWorkspace'
 import type { EmployeeRecord } from '@/types/employee'
-import type { Task, TaskPriority, TaskStatus } from '@/types/task'
+import type { Task, TaskMode, TaskPriority, TaskStatus } from '@/types/task'
+import { trelloProjectDeletion } from '@/utils/taskProjects'
+import { reporterLabel } from '@/utils/taskReporters'
 
 type MyTab =
   | 'summary'
@@ -44,33 +51,73 @@ type MyTab =
   | 'calendar'
   | 'list'
   | 'external'
+  | 'review'
   | 'submitted'
   | 'completed'
+  | 'schedule'
   | 'trello'
 
-const ALL_TABS: { key: MyTab; label: string; icon: LucideIcon; hideRecurring?: boolean }[] = [
+const ALL_TABS: { key: MyTab; label: string; icon: LucideIcon }[] = [
   { key: 'summary', label: 'Summary', icon: LayoutGrid },
   { key: 'backlog', label: 'Backlog', icon: Inbox },
   { key: 'board', label: 'Board', icon: ClipboardList },
   { key: 'calendar', label: 'Calendar', icon: CalIcon },
   { key: 'list', label: 'List', icon: Table2 },
   { key: 'external', label: 'External Task', icon: ExternalLink },
+  { key: 'review', label: 'Review', icon: FileSearch },
   { key: 'submitted', label: 'Submitted', icon: FileCheck2 },
   { key: 'completed', label: 'Completed', icon: CheckCircle2 },
-  { key: 'trello', label: 'Trello', icon: Layers, hideRecurring: true },
+  { key: 'schedule', label: 'Schedule', icon: CalIcon },
+  { key: 'trello', label: 'Trello', icon: Layers },
 ]
+
+const MODE_LABEL: Record<TaskMode, string> = {
+  normal: 'Normal Tasks',
+  recurring: 'Recurring Tasks',
+  interteam: 'Inter-Team Tasks',
+}
+
+const ADMIN_ROLES = ['ADMIN', 'MANAGER', 'SUPER_ADMIN']
+
+/** HRMS tab visibility: which tabs a role sees in a workspace scope and task mode. */
+function tabsFor(role: string | undefined, scope: 'mine' | 'team', mode: TaskMode): MyTab[] {
+  const isAdmin = ADMIN_ROLES.includes(role ?? '')
+  const isEmployeeUser = role === 'EMPLOYEE' || role === 'TEAM_LEAD'
+  return ALL_TABS.map((t) => t.key).filter((key) => {
+    if (key === 'external') return isEmployeeUser && mode !== 'interteam'
+    if (key === 'review') return isAdmin || scope === 'team'
+    if (key === 'submitted') return !(isAdmin || scope === 'team')
+    if (key === 'schedule') return mode === 'recurring'
+    if (key === 'trello') return mode !== 'recurring'
+    return true
+  })
+}
+
+function matchesMode(task: Task, mode: TaskMode): boolean {
+  if (mode === 'interteam') return Boolean(task.inter_team_workflow_id)
+  if (task.inter_team_workflow_id) return false
+  return mode === 'recurring' ? Boolean(task.recurring_source_id) : !task.recurring_source_id
+}
 
 export default function MyTasksPage() {
   const [params, setParams] = useSearchParams()
-  const mode: 'normal' | 'recurring' = params.get('mode') === 'recurring' ? 'recurring' : 'normal'
+  const modeParam = params.get('mode')
+  const mode: TaskMode = modeParam === 'recurring' || modeParam === 'interteam' ? modeParam : 'normal'
   const user = useAuthStore((s) => s.user)
-  useDocumentTitle(mode === 'recurring' ? 'Recurring Tasks' : 'Normal Tasks')
+  // A team lead's "Team Tasks" workspace is the same screen over their direct reports (HRMS team scope).
+  const scope: 'mine' | 'team' = params.get('scope') === 'team' && user?.role === 'TEAM_LEAD' ? 'team' : 'mine'
+  const isAdmin = ADMIN_ROLES.includes(user?.role ?? '')
+  const needsCheckIn = user?.role === 'EMPLOYEE' || user?.role === 'TEAM_LEAD'
+  useDocumentTitle(`${scope === 'team' ? 'Team ' : ''}${MODE_LABEL[mode]}`)
 
+  const visibleTabKeys = useMemo(() => tabsFor(user?.role, scope, mode), [user?.role, scope, mode])
   const initialTabParam = params.get('tab') ?? params.get('view') ?? 'summary'
-  const [tab, setTab] = useState<MyTab>(() => {
-    const valid = ALL_TABS.some((t) => t.key === initialTabParam && !(mode === 'recurring' && t.hideRecurring))
-    return valid ? (initialTabParam as MyTab) : 'summary'
-  })
+  const [tab, setTab] = useState<MyTab>(() =>
+    visibleTabKeys.includes(initialTabParam as MyTab) ? (initialTabParam as MyTab) : 'summary',
+  )
+  const activeTab: MyTab = visibleTabKeys.includes(tab) ? tab : 'summary'
+  const [notice, setNotice] = useState<string | null>(null)
+  const [creatingInterTeam, setCreatingInterTeam] = useState(false)
   const [query, setQuery] = useState('')
   const canBeReporter = user?.role !== 'EMPLOYEE'
   const [filterReporter, setFilterReporter] = useState('ALL') // everything assigned to me, whoever asked for it
@@ -86,9 +133,16 @@ export default function MyTasksPage() {
   const [creatingProject, setCreatingProject] = useState('')
   const [editingTask, setEditingTask] = useState<Task | null>(null)
 
-  const list = useRemote(`my-tasks-workspace-${mode}`, () =>
-    loadAllTasks((page) => taskService.listMine({ page, page_size: 100, mode })),
+  const list = useRemote(`task-workspace-${scope}-${mode}`, () => taskService.workspace({ scope, mode }))
+  const externalList = useRemote(
+    `task-workspace-external-${scope}-${mode}`,
+    () => taskService.workspace({ scope, mode, bucket: 'external' }),
+    visibleTabKeys.includes('external'),
   )
+  const reviewList = useRemote(`task-review-queue-${user?.id ?? 'none'}`, () => taskService.reviewQueue(), visibleTabKeys.includes('review'))
+  const attendance = useRemote(`task-checkin-${user?.id ?? 'none'}`, () => attendanceService.myStatus(), needsCheckIn)
+  const checkedIn = !needsCheckIn || Boolean(attendance.data?.active_session)
+  const showCheckInWarning = needsCheckIn && Boolean(attendance.data) && !checkedIn
   const profile = useRemote(
     `my-task-profile-${user?.employee_id ?? 'none'}`,
     () => employeeService.get(user!.employee_id!),
@@ -115,18 +169,14 @@ export default function MyTasksPage() {
   const projectCatalog = useRemote(
     `my-task-projects-${profile.data?.department_id ?? 'none'}-${mode}`,
     () =>
-      taskService.listProjects
-        ? taskService.listProjects({
-            department_id: profile.data?.department_id ?? undefined,
-            mode: mode === 'normal' ? 'NORMAL' : 'RECURRING',
-          })
-        : Promise.resolve([]),
+      taskService.listProjects({
+        department_id: profile.data?.department_id ?? undefined,
+        mode: mode === 'recurring' ? 'RECURRING' : 'NORMAL',
+      }),
+    mode !== 'interteam',
   )
 
-  const visibleTabs = useMemo(
-    () => ALL_TABS.filter((t) => !(mode === 'recurring' && t.hideRecurring)),
-    [mode],
-  )
+  const visibleTabs = useMemo(() => ALL_TABS.filter((t) => visibleTabKeys.includes(t.key)), [visibleTabKeys])
 
   const selectTab = (next: MyTab) => {
     setTab(next)
@@ -136,8 +186,8 @@ export default function MyTasksPage() {
     setParams(nextParams, { replace: true })
   }
 
-  const changeMode = (next: 'normal' | 'recurring') => {
-    const nextTab: MyTab = next === 'recurring' && tab === 'trello' ? 'summary' : tab
+  const changeMode = (next: TaskMode) => {
+    const nextTab: MyTab = 'summary'
     setTab(nextTab)
     const nextParams = new URLSearchParams(params)
     nextParams.set('mode', next)
@@ -148,6 +198,11 @@ export default function MyTasksPage() {
   }
 
   const allTasks = useMemo(() => list.data ?? [], [list.data])
+  const externalTasks = useMemo(() => externalList.data ?? [], [externalList.data])
+  const reviewTasks = useMemo(
+    () => (reviewList.data ?? []).filter((t) => matchesMode(t, mode)),
+    [reviewList.data, mode],
+  )
 
   const teamEmployees = useMemo<EmployeeRecord[]>(() => {
     const merged: EmployeeRecord[] = [...(directReports.data ?? [])]
@@ -165,11 +220,7 @@ export default function MyTasksPage() {
         const isMe = canBeReporter && reporter.user_id === user?.id
         map.set(reporter.user_id, {
           id: reporter.user_id,
-          name: reporter.role === 'TEAM_LEAD'
-            ? reporter.team_lead_order != null
-              ? `TL - ${reporter.team_lead_order}: ${reporter.name}${reporter.department_name ? `(${reporter.department_name})` : ''}`
-              : `TL: ${reporter.name}${reporter.department_name ? `(${reporter.department_name})` : ''}`
-            : `${reporter.name} (Admin)`,
+          name: reporterLabel(reporter),
           isMe,
         })
       }
@@ -185,14 +236,10 @@ export default function MyTasksPage() {
   }, [profile.data, user, canBeReporter, taskReporters.data])
 
   const tabBaseItems = useMemo(() => {
-    if (tab === 'external') {
-      const localReporterIds = new Set(reporterOptions.map((reporter) => reporter.id))
-      return allTasks.filter((t) =>
-        t.department_request_status === 'approved' ||
-        (t.assigned_to_employee_id === user?.employee_id && Boolean(t.created_by_user_id) && !localReporterIds.has(t.created_by_user_id!)),
-      )
-    }
-    const nonExternal = allTasks.filter((t) => t.department_request_status !== 'approved')
+    if (activeTab === 'external') return externalTasks
+    if (activeTab === 'review') return reviewTasks
+    const nonExternal = allTasks
+    const tab = activeTab
     if (tab === 'submitted') {
       return nonExternal.filter((t) => t.status === 'SUBMITTED' || t.status === 'RESUBMITTED')
     }
@@ -200,11 +247,11 @@ export default function MyTasksPage() {
       return nonExternal.filter((t) => t.status === 'COMPLETED')
     }
     if (tab === 'backlog') {
+      // Multi-assignee tasks are worked per person, so they never sit in the backlog.
       return nonExternal.filter(
         (t) =>
-          t.assigned_to_employee_id == null ||
-          t.status === 'NOT_STARTED' ||
-          t.status === 'ON_HOLD',
+          !t.assignees?.length &&
+          (t.assigned_to_employee_id == null || t.status === 'NOT_STARTED' || t.status === 'ON_HOLD'),
       )
     }
     if (tab === 'list') {
@@ -214,7 +261,7 @@ export default function MyTasksPage() {
       )
     }
     return nonExternal
-  }, [allTasks, tab, filterStatus, reporterOptions, user?.employee_id])
+  }, [allTasks, externalTasks, reviewTasks, activeTab, filterStatus])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -237,10 +284,12 @@ export default function MyTasksPage() {
 
   const summaryData = useMemo(() => buildSummaryFromTasks(filtered), [filtered])
 
+  // HRMS: only a task's creator edits its details (an assignee changes status from the row's controls).
   const canEditRow = (t: Task) =>
-    user?.role === 'ADMIN' ||
-    user?.role === 'SUPER_ADMIN' ||
-    ((user?.role === 'TEAM_LEAD' || user?.role === 'EMPLOYEE') && t.created_by_user_id === user.id)
+    Boolean(user) &&
+    (t.created_by_user_id === user!.id || user!.role === 'SUPER_ADMIN') &&
+    t.status !== 'COMPLETED' &&
+    t.status !== 'CANCELLED'
 
   const departmentName = profile.data?.department?.name ?? user?.organization.name ?? 'Tasks'
   const myDisplayName = profile.data
@@ -249,8 +298,12 @@ export default function MyTasksPage() {
 
   const refresh = () => {
     list.reload()
-    projectCatalog.reload()
+    if (visibleTabKeys.includes('external')) externalList.reload()
+    if (visibleTabKeys.includes('review')) reviewList.reload()
+    if (mode !== 'interteam') projectCatalog.reload()
   }
+  const canCreateInterTeam = isAdmin || user?.role === 'TEAM_LEAD'
+  const workspaceName = scope === 'team' ? 'Team Workspace' : 'My Workspace'
 
   return (
     <div className="task-form-typography w-full min-w-0 overflow-x-auto">
@@ -258,17 +311,21 @@ export default function MyTasksPage() {
         {/* Header & Mode Switcher */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-sm text-[#626f86]">
-            <span>My Workspace</span>
+            <span>{workspaceName}</span>
             <ChevronRight size={14} aria-hidden />
             <span>{departmentName}</span>
             <ChevronRight size={14} aria-hidden />
             <span
               className={cn(
                 'rounded-md px-2.5 py-0.5 text-xs font-semibold',
-                mode === 'normal' ? 'bg-blue-50 text-blue-700' : 'bg-green-50 text-green-700',
+                mode === 'normal'
+                  ? 'bg-blue-50 text-blue-700'
+                  : mode === 'recurring'
+                    ? 'bg-green-50 text-green-700'
+                    : 'bg-purple-50 text-purple-700',
               )}
             >
-              {mode === 'normal' ? 'Normal Mode' : 'Recurring Mode'}
+              {mode === 'normal' ? 'Normal Mode' : mode === 'recurring' ? 'Recurring Mode' : 'Inter-Team Workflow'}
             </span>
           </div>
 
@@ -281,13 +338,20 @@ export default function MyTasksPage() {
                   : 'bg-[#D14E9A]',
               )}
             >
-              {mode === 'recurring' ? <Repeat2 size={20} aria-hidden /> : <ClipboardList size={20} aria-hidden />}
+              {mode === 'recurring' ? (
+                <Repeat2 size={20} aria-hidden />
+              ) : mode === 'interteam' ? (
+                <GitBranch size={20} aria-hidden />
+              ) : (
+                <ClipboardList size={20} aria-hidden />
+              )}
             </span>
             <h1 className="text-xl font-bold tracking-tight text-[#172b4d]">
-              {mode === 'normal' ? 'Normal Tasks' : 'Recurring Tasks'}
+              {scope === 'team' ? 'Team ' : ''}
+              {MODE_LABEL[mode]}
             </h1>
-            <div className="inline-flex rounded-lg bg-[#f1f5f9] p-1">
-              {(['normal', 'recurring'] as const).map((next) => (
+            <div role="group" aria-label="Task type" className="inline-flex rounded-lg bg-[#f1f5f9] p-1">
+              {(['normal', 'recurring', 'interteam'] as const).map((next) => (
                 <button
                   key={next}
                   type="button"
@@ -298,15 +362,49 @@ export default function MyTasksPage() {
                     mode === next ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#64748b] hover:text-[#172b4d]',
                   )}
                 >
-                  {next === 'normal' ? 'Normal Tasks' : 'Recurring Tasks'}
+                  {MODE_LABEL[next]}
                 </button>
               ))}
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#44546f]">
-              <UsersRound size={14} aria-hidden /> 1
+              <UsersRound size={14} aria-hidden /> {scope === 'team' ? new Set(allTasks.map((t) => t.assigned_to_employee_id).filter(Boolean)).size : 1}
             </span>
+            {mode === 'interteam' && canCreateInterTeam && (
+              <button
+                type="button"
+                disabled={!checkedIn}
+                title={checkedIn ? undefined : 'Check in before creating a task.'}
+                onClick={() => setCreatingInterTeam(true)}
+                className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-[#D14E9A] px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#b93f86] disabled:opacity-50"
+              >
+                <Plus size={15} aria-hidden /> Create Workflow
+              </button>
+            )}
           </div>
         </div>
+
+        {mode === 'interteam' && (
+          <div className="rounded-xl border border-[#c7d2fe] bg-[#f5f3ff] px-4 py-3.5 text-[#4338ca]">
+            <p className="font-bold">Sequential inter-team workflow</p>
+            <p className="mt-1 text-sm text-[#5b5b83]">
+              Each series is assigned in order. Submitting one series activates the next; after the final submission, the
+              creator can review each series. Rework returns that series to its assignee.
+            </p>
+          </div>
+        )}
+
+        {showCheckInWarning && (
+          <div role="status" className="rounded-lg border border-[#f5d58a] bg-[#fffbeb] px-3.5 py-2.5 text-sm font-semibold text-[#8a5a00]">
+            Check in before creating tasks or starting task work.
+          </div>
+        )}
+
+        {notice && (
+          <div role="status" className="flex items-center justify-between rounded-lg border border-[#bbf7d0] bg-[#f0fdf4] px-3.5 py-2.5 text-sm font-medium text-[#15803d]">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="text-xs font-semibold hover:underline">Dismiss</button>
+          </div>
+        )}
 
         {/* Workspace View Tabs */}
         <nav
@@ -319,11 +417,11 @@ export default function MyTasksPage() {
               key={key}
               type="button"
               role="tab"
-              aria-selected={tab === key}
+              aria-selected={activeTab === key}
               onClick={() => selectTab(key)}
               className={cn(
                 '-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
-                tab === key
+                activeTab === key
                   ? 'border-[#D14E9A] text-[#D14E9A]'
                   : 'border-transparent text-[#626f86] hover:border-line hover:text-[#172b4d]',
               )}
@@ -350,9 +448,9 @@ export default function MyTasksPage() {
           onFilterStatusChange={setFilterStatus}
           groupBy={groupBy}
           onGroupByChange={setGroupBy}
-          showCreateButton={tab === 'list' && canManageTeam}
+          showCreateButton={activeTab === 'list' && canManageTeam && mode !== 'interteam' && checkedIn}
           onCreateClick={() => setCreating(true)}
-          refreshing={list.loading}
+          refreshing={list.loading || reviewList.loading || externalList.loading}
           onRefresh={refresh}
           myDisplayName={myDisplayName}
           hasCurrentUser={canBeReporter && Boolean(user)}
@@ -366,15 +464,15 @@ export default function MyTasksPage() {
           <p className="px-6 py-10 text-center text-sm text-rose-600">{list.error}</p>
         ) : (
           <>
-            {tab === 'summary' && (
+            {activeTab === 'summary' && (
               <BoardSummarySection
                 summary={summaryData}
                 heading="Task overview"
-                subtitle={`${departmentName} · ${mode === 'normal' ? 'Normal tasks' : 'Recurring tasks'}`}
+                subtitle={`${departmentName} · ${MODE_LABEL[mode]}`}
               />
             )}
 
-            {tab === 'board' && (
+            {activeTab === 'board' && (
               <BoardKanbanView
                 items={filtered}
                 onOpen={setOpenId}
@@ -382,7 +480,7 @@ export default function MyTasksPage() {
               />
             )}
 
-            {tab === 'calendar' && (
+            {activeTab === 'calendar' && (
               <BoardCalendarView
                 items={filtered}
                 monthCursor={monthCursor}
@@ -391,13 +489,18 @@ export default function MyTasksPage() {
               />
             )}
 
-            {(tab === 'backlog' ||
-              tab === 'list' ||
-              tab === 'external' ||
-              tab === 'submitted' ||
-              tab === 'completed') && (
+            {activeTab === 'schedule' && (
+              <RecurringScheduleTab scope={scope} onChanged={refresh} />
+            )}
+
+            {(activeTab === 'backlog' ||
+              activeTab === 'list' ||
+              activeTab === 'external' ||
+              activeTab === 'review' ||
+              activeTab === 'submitted' ||
+              activeTab === 'completed') && (
               <HrmsBoardTable
-                view={tab}
+                view={activeTab}
                 items={filtered}
                 totalCount={tabBaseItems.length}
                 employees={user?.role === 'EMPLOYEE' ? teamEmployees.filter((employee) => employee.id === user.employee_id) : teamEmployees}
@@ -410,9 +513,9 @@ export default function MyTasksPage() {
                 onOpenTask={setOpenId}
                 onChanged={refresh}
                 onRefresh={refresh}
-                onCreateTask={tab === 'list' && canManageTeam ? () => setCreating(true) : undefined}
+                onCreateTask={activeTab === 'list' && canManageTeam && mode !== 'interteam' && checkedIn ? () => setCreating(true) : undefined}
                 onQuickInlineCreate={
-                  tab === 'list' && canCreateQuickInline
+                  activeTab === 'list' && canCreateQuickInline && mode !== 'interteam' && checkedIn
                     ? async (draft: QuickInlineTaskInput) => {
                         const today = new Date().toISOString().slice(0, 10)
                         if (mode === 'recurring') {
@@ -425,6 +528,7 @@ export default function MyTasksPage() {
                             due_time: draft.due_time,
                             allotted_time: draft.allotted_time,
                             assigned_to_employee_id: draft.assigned_to_employee_id,
+                            workspace_scope: scope,
                             start_date: today,
                             weekdays: [0, 1, 2, 3, 4, 5, 6],
                           })
@@ -438,6 +542,7 @@ export default function MyTasksPage() {
                             due_date: draft.due_date,
                             due_time: draft.due_time,
                             allotted_time: draft.allotted_time,
+                            workspace_scope: scope,
                           })
                         }
                         refresh()
@@ -447,14 +552,15 @@ export default function MyTasksPage() {
               />
             )}
 
-            {tab === 'trello' && (
+            {activeTab === 'trello' && (
               <TrelloView
                 tasks={filtered}
                 projects={projectCatalog.data?.map((project) => project.project_name) ?? []}
+                {...trelloProjectDeletion(projectCatalog.data ?? undefined, user, refresh)}
                 onOpen={setOpenId}
                 showAssignee
                 onAddCard={
-                  canCreateQuickInline
+                  canCreateQuickInline && mode !== 'interteam' && checkedIn
                     ? async (project, title) => {
                         const assigned_to_employee_id = ['EMPLOYEE', 'TEAM_LEAD'].includes(user?.role ?? '') ? user?.employee_id ?? null : null
                         if (mode === 'recurring') {
@@ -482,12 +588,12 @@ export default function MyTasksPage() {
                     : undefined
                 }
                 onCreateProject={
-                  canManageTeam
+                  canManageTeam && mode !== 'interteam'
                     ? async (name) => {
                         await taskService.createProject({
                           project_name: name,
                           department_id: profile.data?.department_id ?? undefined,
-                          mode: mode === 'normal' ? 'NORMAL' : 'RECURRING',
+                          mode: mode === 'recurring' ? 'RECURRING' : 'NORMAL',
                         })
                         projectCatalog.reload()
                       }
@@ -511,6 +617,20 @@ export default function MyTasksPage() {
           />
         )}
 
+        {creatingInterTeam && (
+          <InterTeamCreateModal
+            departmentId={profile.data?.department_id ?? null}
+            scope={scope}
+            teamLead={user?.role === 'TEAM_LEAD' ? { userId: user.id, employeeId: user.employee_id ?? null } : null}
+            onClose={() => setCreatingInterTeam(false)}
+            onCreated={(message) => {
+              setCreatingInterTeam(false)
+              setNotice(message)
+              refresh()
+            }}
+          />
+        )}
+
         {creating && (
           <TaskFormModal
             defaults={{
@@ -520,6 +640,7 @@ export default function MyTasksPage() {
             }}
             extraEmployees={profile.data ? [profile.data] : []}
             recurring={mode === 'recurring'}
+            workspaceScope={scope}
             onClose={() => {
               setCreating(false)
               setCreatingProject('')

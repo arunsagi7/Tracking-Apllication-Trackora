@@ -13,8 +13,22 @@ from app.models.enums import UserRole
 from app.schemas.common import InputModel, ORMModel
 
 
+WorkspaceScope = Literal["mine", "team", "department", "department_mine", "department_requests"]
+
+
+class TaskAssigneeInput(InputModel):
+    """One person on a multi-assignee task, with their own allotted hours."""
+
+    employee_id: uuid.UUID
+    allotted_time: Annotated[float, Field(ge=0, le=999999.99)]
+
+
 class TaskCreate(InputModel):
     task_name: Annotated[str, Field(min_length=1, max_length=255)]
+    # Two or more people, each with their own hours (HRMS multi-assignee task). Normal tasks only.
+    assignees: list[TaskAssigneeInput] | None = None
+    # Which workspace the task is created from (HRMS rules differ for a team lead's team vs department board).
+    workspace_scope: WorkspaceScope | None = None
     assigned_to_employee_id: uuid.UUID | None = None
     department_id: uuid.UUID | None = None
     reporter_user_id: uuid.UUID | None = None
@@ -33,6 +47,24 @@ class RecurringTaskCreate(TaskCreate):
     start_date: date
     end_date: date | None = None
     weekdays: list[Annotated[int, Field(ge=0, le=6)]] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5])
+
+
+class RecurringTaskUpdate(InputModel):
+    task_name: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+    project_name: Annotated[str, Field(max_length=255)] | None = None
+    task_details: Annotated[str, Field(max_length=5000)] | None = None
+    assigned_to_employee_id: uuid.UUID | None = None
+    reporter_user_id: uuid.UUID | None = None
+    priority: TaskPriority | None = None
+    allotted_time: Annotated[float, Field(ge=0, le=100000)] | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    weekdays: list[Annotated[int, Field(ge=0, le=6)]] | None = None
+    excluded_dates: list[date] | None = None
+
+
+class RecurringToggleDate(InputModel):
+    day: date
 
 
 class RecurringTaskResponse(ORMModel):
@@ -54,12 +86,27 @@ class RecurringTaskResponse(ORMModel):
     created_at: datetime
 
 
+
+class RecurringToggleResponse(BaseModel):
+    action: Literal["included", "excluded"]
+    date: date
+    definition: RecurringTaskResponse
+
+class TaskDepartmentOption(InputModel):
+    """A department any task user may open or address work to (HRMS lists every department)."""
+    id: uuid.UUID
+    name: str
+    employee_count: int = 0
+
+
 class TaskReporterOption(InputModel):
     user_id: uuid.UUID
     name: str
     role: UserRole
     department_name: str | None = None
     team_lead_order: int | None = None
+    # Not an admin or team lead: listed because an employee reports to them.
+    is_reporting_to: bool = False
 
 
 class TaskUpdate(InputModel):
@@ -77,6 +124,8 @@ class TaskUpdate(InputModel):
     due_time: time | None = None
     allotted_time: Annotated[float, Field(ge=0, le=100000)] | None = None
     status: TaskStatus | None = None
+    # With a status-only change on a multi-assignee task: whose assignment to change.
+    assignment_id: uuid.UUID | None = None
 
 
 class TaskSubmit(InputModel):
@@ -85,12 +134,14 @@ class TaskSubmit(InputModel):
 
 
 class TaskApprove(InputModel):
+    assignment_id: uuid.UUID | None = None
     quality_of_task: TaskQuality
     rating: Annotated[int, Field(ge=1, le=5)] | None = None
     admin_remarks: Annotated[str, Field(max_length=2000)] = ""
 
 
 class TaskRework(InputModel):
+    assignment_id: uuid.UUID | None = None
     admin_remarks: Annotated[str, Field(max_length=2000)] = ""
 
 
@@ -113,6 +164,26 @@ class TaskAttachmentResponse(ORMModel):
     uploaded_by_name: str | None
     is_creation_attachment: bool
     created_at: datetime
+
+
+class TaskAssigneeInfo(BaseModel):
+    """One person's share of a multi-assignee task."""
+
+    assignment_id: uuid.UUID
+    employee_id: uuid.UUID
+    name: str
+    employee_code: str = ""
+    allotted_time: float
+    status: TaskStatus
+    total_time_taken: float = 0
+    task_sheet_link: str = ""
+    employee_remarks: str = ""
+    submitted_date: datetime | None = None
+    quality_of_task: TaskQuality | None = None
+    rating: int | None = None
+    reviewer_remarks: str = ""
+    reviewed_date: datetime | None = None
+    rework_count: int = 0
 
 
 class TaskResponse(ORMModel):
@@ -167,6 +238,49 @@ class TaskResponse(ORMModel):
     generated_for_date: date | None
     created_at: datetime
     updated_at: datetime
+    # HRMS parity extras.
+    created_by_role: UserRole | None = None
+    created_by_department_id: uuid.UUID | None = None
+    is_external: bool = False
+    department_request_recipient_name: str | None = None
+    # Set when this row is one person's assignment of a shared task (their own status, time and review).
+    assignment_id: uuid.UUID | None = None
+    assignees: list[TaskAssigneeInfo] = []
+    inter_team_workflow_id: uuid.UUID | None = None
+    inter_team_code: str | None = None
+    inter_team_sequence: int | None = None
+    inter_team_total_steps: int | None = None
+    inter_team_current_step: int | None = None
+    inter_team_status: str | None = None
+    inter_team_is_active: bool = False
+
+
+class InterTeamStepInput(InputModel):
+    task_name: Annotated[str, Field(min_length=1, max_length=255)]
+    assigned_to_employee_id: uuid.UUID
+    task_details: Annotated[str, Field(max_length=5000)] = ""
+    priority: TaskPriority = TaskPriority.MEDIUM
+    allotted_hours: Annotated[int, Field(ge=0, le=100000)] = 0
+    allotted_minutes: Annotated[int, Field(ge=0, le=59)] = 0
+    start_date: date | None = None
+    due_date: date | None = None
+    due_time: time | None = None
+    reporter_user_id: uuid.UUID | None = None
+
+
+class InterTeamCreate(InputModel):
+    project_name: Annotated[str, Field(min_length=1, max_length=255)]
+    department_id: uuid.UUID
+    workspace_scope: WorkspaceScope = "mine"
+    series: Annotated[list[InterTeamStepInput], Field(min_length=1, max_length=20)]
+
+
+class InterTeamCreateResponse(BaseModel):
+    inter_team_workflow_id: uuid.UUID
+    inter_team_code: str
+    project_name: str
+    total_steps: int
+    steps: list["TaskResponse"]
 
 
 class TaskPauseInput(InputModel):

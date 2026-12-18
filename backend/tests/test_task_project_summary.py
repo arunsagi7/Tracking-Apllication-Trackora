@@ -6,6 +6,9 @@ Role-scoped, organization-isolated.
 """
 
 from tests.conftest import make_staff, org_headers
+import pytest
+
+pytestmark = pytest.mark.usefixtures("without_task_checkin")
 
 TASKS = "/api/v1/tasks"
 DEPTS = "/api/v1/departments"

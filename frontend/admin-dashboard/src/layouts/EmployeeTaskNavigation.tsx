@@ -27,13 +27,13 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
       : pathname === '/me/task-requests' ? 'Task Requests'
       : pathname === '/me/reports' ? 'Reports'
         : pathname === '/me/audit-history' ? 'Audit History'
-          : params.get('mode') === 'recurring' ? 'Recurring Tasks' : 'Normal Tasks'
+          : `${params.get('scope') === 'team' ? 'Team ' : ''}${params.get('mode') === 'recurring' ? 'Recurring Tasks' : params.get('mode') === 'interteam' ? 'Inter-Team Tasks' : 'Normal Tasks'}`
   const subtitle = title === 'Dashboard' ? 'Tasks overview, capacity and allocation'
     : title === 'Task Requests' ? 'Requests, responses and follow-ups'
       : title === 'Reports' ? 'Task progress, workload and review results'
       : title === 'Audit History' ? 'Task activity and status changes'
         : title === 'Departments' ? 'Department tasks, assignments and requests'
-          : 'Your task workspace and progress'
+          : params.get('scope') === 'team' ? 'Your team\'s tasks, reviews and progress' : 'Your task workspace and progress'
   return (
     <header className="sticky top-0 z-20 flex min-h-[72px] flex-wrap items-center justify-between gap-4 border-b border-[#F3E8EE] bg-white px-5 py-3 shadow-[0_1px_4px_rgba(15,23,42,0.04)] lg:px-7">
       <div className="flex min-w-[210px] items-center gap-3">
@@ -60,7 +60,10 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
         {links.filter((link) => !link.teamLeadOnly || role === 'TEAM_LEAD').map(({ label, path, icon: Icon }) => (
           <NavLink key={path} to={path} end className={({ isActive }) => cn(
             'inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors',
-            isActive ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526078] hover:bg-[#FDF2F8] hover:text-[#D14E9A]',
+            // Team work lives in the Departments tab; /me/tasks?scope=team is not "Tasks".
+            (path === '/me/tasks'
+              ? pathname === '/me/tasks' && params.get('scope') !== 'team'
+              : isActive) ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526078] hover:bg-[#FDF2F8] hover:text-[#D14E9A]',
           )}>
             <Icon size={17} strokeWidth={1.9} aria-hidden />{label}
           </NavLink>

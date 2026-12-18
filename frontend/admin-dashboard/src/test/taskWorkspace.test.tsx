@@ -6,16 +6,21 @@ import TasksPage from '@/pages/Tasks/TasksPage'
 import MyTasksPage from '@/pages/Employee/MyTasksPage'
 import { employeeService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
+import { attendanceService } from '@/services/attendanceService'
 import { parseTaskRows } from '@/utils/taskBulkUpload'
 import { addDays, parseCsv, todayIso } from '@/utils/taskWorkspace'
 import { useAuthStore } from '@/stores/authStore'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task } from '@/types/task'
 
+vi.mock('@/services/attendanceService', () => ({ attendanceService: { myStatus: vi.fn() } }))
 vi.mock('@/services/taskService', () => ({
   taskService: {
     listForReview: vi.fn(),
     listMine: vi.fn(),
+    workspace: vi.fn(),
+    reviewQueue: vi.fn(),
+    listRecurring: vi.fn(),
     activeSession: vi.fn(),
     reportMine: vi.fn(),
     reportAdmin: vi.fn(),
@@ -33,6 +38,22 @@ vi.mock('@/services/employeeService', () => ({ employeeService: { list: vi.fn(),
 
 const mockTask = vi.mocked(taskService)
 const mockEmp = vi.mocked(employeeService)
+const mockAttendance = vi.mocked(attendanceService)
+
+// MyTasksPage reads the HRMS workspace endpoint; serve it from each test's listMine data so the tests keep
+// describing their tasks in one place. Approved cross-department requests belong to the External bucket.
+function bridgeWorkspace() {
+  mockTask.workspace.mockImplementation(async (params) => {
+    const mode = params?.mode === 'recurring' ? 'recurring' : 'normal'
+    const result = await mockTask.listMine({ page: 1, page_size: 100, mode })
+    const items = (result?.items ?? []) as Task[]
+    return params?.bucket === 'external'
+      ? items.filter((t) => t.department_request_status === 'approved')
+      : items.filter((t) => t.department_request_status !== 'approved')
+  })
+  mockTask.reviewQueue.mockResolvedValue([])
+  mockAttendance.myStatus.mockResolvedValue({ active_session: { id: 's1' } } as never)
+}
 
 const today = todayIso()
 
@@ -66,6 +87,7 @@ const EMPLOYEES = [employee('e1', 'Asha', 'E1', 'asha@x.test'), employee('e2', '
 
 beforeEach(() => {
   vi.resetAllMocks()
+  bridgeWorkspace()
   useAuthStore.setState({ user: null })
   mockTask.listForReview.mockResolvedValue(page(TASKS))
   mockTask.listMine.mockResolvedValue(page(TASKS))

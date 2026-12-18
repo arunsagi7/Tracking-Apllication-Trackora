@@ -31,16 +31,10 @@ import type { HrmsGroupBy, ReporterOption } from '@/components/tasks/HrmsBoardTa
 import { avatarColorFor, avatarInitials } from '@/utils/taskAvatar'
 import { cn } from '@/utils/cn'
 import { taskCodeLabel, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '@/utils/task'
-import type { ProjectSummary, Task, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
+import type { ProjectSummary, Task, TaskPriority, TaskStatus } from '@/types/task'
+import { QUALITY_LABELS } from '@/utils/taskQuality'
 
 const PRIORITY_ORDER: TaskPriority[] = ['HIGH', 'MEDIUM', 'LOW']
-const QUALITY_LABELS: Record<TaskQuality, string> = {
-  EXCELLENT: 'Excellent',
-  GOOD: 'Good',
-  NEEDS_IMPROVEMENT: 'Needs improvement',
-  REWORK_NEEDED: 'Rework needed',
-  REJECTED: 'Rejected',
-}
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 const BOARD_KANBAN_COLUMNS: { label: string; statuses: TaskStatus[]; color: string }[] = [
@@ -296,7 +290,7 @@ export function BoardKanbanView({
             <div className="space-y-2.5">
               {cards.map((task) => (
                 <button
-                  key={task.id}
+                  key={task.assignment_id ?? task.id}
                   type="button"
                   onClick={() => onOpen(task.id)}
                   className="w-full rounded-lg border border-[#dbe1e8] bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
@@ -425,7 +419,7 @@ export function BoardCalendarView({
             <div className="mt-1 space-y-1">
               {(byDay.get(day ?? -1) ?? []).slice(0, 3).map((t) => (
                 <button
-                  key={t.id}
+                  key={t.assignment_id ?? t.id}
                   type="button"
                   onClick={() => onOpen(t.id)}
                   className="block w-full truncate rounded bg-brand-50 px-1.5 py-0.5 text-left text-[11px] text-brand-700 hover:bg-brand-100"
