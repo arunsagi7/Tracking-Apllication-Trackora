@@ -19,6 +19,12 @@ _PRESENCE_STALE_SECONDS = 90
 _OFFICE_HEARTBEAT_STALE_SECONDS = 60
 _KNOCK_PENDING_TTL_SECONDS = 300
 _KNOCK_OUTCOME_RETENTION_SECONDS = 60
+_LOCK_AUTHORIZED_ROLES = (
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.TEAM_LEAD,
+)
 
 
 def _aware(dt: datetime | None, fallback: datetime) -> datetime:
@@ -64,13 +70,13 @@ def _user_name_map(db: Session, organization_id: uuid.UUID, user_ids: set[uuid.U
 
 
 def reconcile_room_locks(db: Session, organization_id: uuid.UUID, now: datetime | None = None) -> bool:
-    """Validate every locked cabin against live room occupants.
+    """Validate every locked cabin against live lock-eligible occupants.
 
-    - If the current lock owner is still inside the cabin, keep ownership unchanged.
+    - If the current lock owner is still inside the cabin (with an authorized role), keep ownership unchanged.
     - If the lock owner left, went offline, or timed out, transfer ownership to the
-      earliest remaining eligible occupant inside that cabin (by desk_entered_at).
-    - If nobody remains inside, unlock the cabin, clear locked_by_user_id, and cancel
-      any pending knock requests for that cabin.
+      earliest remaining Admin/Manager/Team Lead inside that cabin (by desk_entered_at).
+    - If no eligible lock owner remains inside, unlock the cabin, clear locked_by_user_id,
+      and cancel any pending knock requests for that cabin.
     """
     check_now = now or clock.utcnow()
     changed = False
@@ -106,7 +112,7 @@ def reconcile_room_locks(db: Session, organization_id: uuid.UUID, now: datetime 
     ).all()
     occupants_by_room: dict[str, list[Presence]] = {}
     for pres, role in rows:
-        if role != UserRole.GUEST and _is_active_occupant(pres, check_now):
+        if role in _LOCK_AUTHORIZED_ROLES and _is_active_occupant(pres, check_now):
             occupants_by_room.setdefault(pres.current_desk, []).append(pres)
 
     for lock in active_locks:
@@ -181,9 +187,11 @@ class RoomLockService:
             )
         ).all()
 
-        owned_room_names = [
-            lock.room_name for lock in locks if lock.locked_by_user_id == self.user.id
-        ]
+        owned_room_names = (
+            [lock.room_name for lock in locks if lock.locked_by_user_id == self.user.id]
+            if self.user.role in _LOCK_AUTHORIZED_ROLES
+            else []
+        )
 
         incoming_knocks: list[RoomKnockRequest] = []
         if owned_room_names:
@@ -236,8 +244,8 @@ class RoomLockService:
         )
 
     def toggle_lock(self, room_name: str, is_locked: bool) -> RoomLockState:
-        if self.user.role == UserRole.GUEST:
-            raise ForbiddenError("Guests cannot lock or unlock office rooms")
+        if self.user.role not in _LOCK_AUTHORIZED_ROLES:
+            raise ForbiddenError("Only Admins and Team Leads can lock or unlock office rooms")
         clean_room = _normalize_room_name(room_name)
         now = clock.utcnow()
         reconcile_room_locks(self.db, self.organization_id, now=now)
@@ -369,6 +377,8 @@ class RoomLockService:
         return self._serialize_knock(knock, names)
 
     def respond_knock(self, knock_id: uuid.UUID, action: str) -> RoomKnockResponse:
+        if self.user.role not in _LOCK_AUTHORIZED_ROLES:
+            raise ForbiddenError("Only Admins and Team Leads can respond to knock requests")
         now = clock.utcnow()
         reconcile_room_locks(self.db, self.organization_id, now=now)
 

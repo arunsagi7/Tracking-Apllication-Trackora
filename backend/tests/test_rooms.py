@@ -16,20 +16,40 @@ def _create(client, headers, name="Standup", type_="TEMPORARY", capacity=20):
     return client.post(f"{ROOMS}/", json={"name": name, "type": type_, "capacity": capacity}, headers=headers)
 
 
-def test_admin_creates_permanent_room(client, org):
-    r = _create(client, org_headers(org), name="Main Hall", type_="PERMANENT")
+def test_admin_and_tl_create_rooms_while_employee_cannot(client, org):
+    r = _create(client, org_headers(org), name="Main Hall")
     assert r.status_code == 201, r.text
-    body = r.json()
-    assert body["type"] == "PERMANENT"
-    assert body["organization_id"] == org["org"]["id"] if "org" in org else True
+    assert r.json()["organization_id"] == org["org"]["id"] if "org" in org else True
 
+    dept = client.post("/api/v1/departments/", json={"name": "Tech", "description": "Tech"}, headers=org_headers(org)).json()
+    tl = make_staff(client, org, "MANAGER", code="R-TL", department_id=dept["id"])
+    ok_tl = _create(client, tl["headers"], name="Tech Team Sync")
+    assert ok_tl.status_code == 201, ok_tl.text
 
-def test_employee_can_create_temporary_but_not_permanent(client, org):
     emp = make_staff(client, org, "EMPLOYEE", code="R-1")
-    ok = _create(client, emp["headers"], name="Quick sync", type_="TEMPORARY")
-    assert ok.status_code == 201, ok.text
-    denied = _create(client, emp["headers"], name="Perm", type_="PERMANENT")
+    denied = _create(client, emp["headers"], name="Emp Meeting")
     assert denied.status_code == 403
+
+
+def test_employee_sees_only_allocated_rooms_in_directory(client, org):
+    emp_allocated = make_staff(client, org, "EMPLOYEE", code="R-AL1")
+    emp_other = make_staff(client, org, "EMPLOYEE", code="R-AL2")
+
+    client.post(
+        f"{ROOMS}/",
+        json={"name": "Tech Huddle", "is_restricted": True, "allowed_user_ids": [emp_allocated["user_id"]]},
+        headers=org_headers(org),
+    )
+    client.post(
+        f"{ROOMS}/",
+        json={"name": "Admin Secret", "is_restricted": True, "allowed_user_ids": []},
+        headers=org_headers(org),
+    )
+
+    allocated_names = [r["name"] for r in client.get(f"{ROOMS}/", headers=emp_allocated["headers"]).json()["items"]]
+    other_names = [r["name"] for r in client.get(f"{ROOMS}/", headers=emp_other["headers"]).json()["items"]]
+    assert allocated_names == ["Tech Huddle"]
+    assert other_names == []
 
 
 def test_list_is_organization_scoped(client):
@@ -51,22 +71,27 @@ def test_get_cross_org_is_404(client):
 
 
 def test_update_room_admin_and_owner_rules(client, org):
-    emp = make_staff(client, org, "EMPLOYEE", code="R-2")
-    rid = _create(client, emp["headers"], name="Temp").json()["id"]
+    mgr = make_staff(client, org, "MANAGER", code="R-2")
+    rid = _create(client, mgr["headers"], name="Team Sync").json()["id"]
     # admin can edit any room
     assert client.patch(f"{ROOMS}/{rid}", json={"name": "Renamed"}, headers=org_headers(org)).status_code == 200
-    # a different employee cannot edit it
-    other = make_staff(client, org, "EMPLOYEE", code="R-3")
-    assert client.patch(f"{ROOMS}/{rid}", json={"name": "Nope"}, headers=other["headers"]).status_code == 403
+    # another manager/employee cannot edit it
+    other_mgr = make_staff(client, org, "MANAGER", code="R-2B")
+    assert client.patch(f"{ROOMS}/{rid}", json={"name": "Nope"}, headers=other_mgr["headers"]).status_code == 403
+    emp = make_staff(client, org, "EMPLOYEE", code="R-3")
+    assert client.patch(f"{ROOMS}/{rid}", json={"name": "Nope"}, headers=emp["headers"]).status_code == 403
 
 
 def test_delete_rules(client, org):
-    emp = make_staff(client, org, "EMPLOYEE", code="R-4")
-    own = _create(client, emp["headers"], name="Mine", type_="TEMPORARY").json()["id"]
-    # owner deletes own temporary room
-    assert client.delete(f"{ROOMS}/{own}", headers=emp["headers"]).status_code == 204
-    # employee cannot delete someone else's room; admin can
-    admin_room = _create(client, org_headers(org), name="Boardroom", type_="PERMANENT").json()["id"]
+    mgr = make_staff(client, org, "MANAGER", code="R-4")
+    emp = make_staff(client, org, "EMPLOYEE", code="R-5")
+    own = _create(client, mgr["headers"], name="Mine").json()["id"]
+    # employee cannot delete any room; creator deletes own room
+    assert client.delete(f"{ROOMS}/{own}", headers=emp["headers"]).status_code == 403
+    assert client.delete(f"{ROOMS}/{own}", headers=mgr["headers"]).status_code == 204
+    # other manager cannot delete admin's room; admin can
+    admin_room = _create(client, org_headers(org), name="Boardroom").json()["id"]
+    assert client.delete(f"{ROOMS}/{admin_room}", headers=mgr["headers"]).status_code == 403
     assert client.delete(f"{ROOMS}/{admin_room}", headers=emp["headers"]).status_code == 403
     assert client.delete(f"{ROOMS}/{admin_room}", headers=org_headers(org)).status_code == 204
 

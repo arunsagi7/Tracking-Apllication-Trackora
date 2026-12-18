@@ -129,3 +129,39 @@ def test_guest_tenant_isolation(client, org, db_session):
     guest = _make_user_with_role(db_session, org, UserRole.GUEST, f"iso@{org['slug']}.example.com", "Guest Iso")
     client.post(f"{ROOMS}/guest-access/request", json={"room_id": "cabin-3", "room_name": "Cabin 3"}, headers=guest["headers"])
     assert client.get(f"{ROOMS}/guest-access/pending", headers=org_headers(other_org)).json() == []
+
+
+def test_guest_appears_in_space_members_only_while_active_and_vanishes_on_leave_or_stale(client, org, db_session):
+    admin_hdr = org_headers(org)
+    inv = client.post(f"{ROOMS}/guest-invite", json={"room_id": "cabin-1"}, headers=admin_hdr)
+    assert inv.status_code == 200
+    token = inv.json()["token"]
+
+    # Two guests join via invite
+    g1 = client.post(f"{ROOMS}/guest-invite/join", json={"token": token, "guest_name": "Live Guest"}).json()
+    g2 = client.post(f"{ROOMS}/guest-invite/join", json={"token": token, "guest_name": "TabClose Guest"}).json()
+
+    # Both active guests appear in /chat/contacts (Space Members)
+    contacts_before = client.get("/api/v1/chat/contacts", headers=admin_hdr).json()
+    names_before = {c["name"] for c in contacts_before}
+    assert "Live Guest" in names_before
+    assert "TabClose Guest" in names_before
+
+    # Guest 1 leaves / logs out -> deactivated and disappears immediately
+    out = client.post("/api/v1/auth/logout", headers=bearer(g1["access_token"]))
+    assert out.status_code == 200
+    # Offline presence / logout removes Live Guest immediately
+    contacts_after_leave = client.get("/api/v1/chat/contacts", headers=admin_hdr).json()
+    names_after_leave = {c["name"] for c in contacts_after_leave}
+    assert "Live Guest" not in names_after_leave
+    assert "TabClose Guest" in names_after_leave
+
+    # Guest 2 goes stale (> 90s without heartbeat/presence update, e.g. closed browser tab) -> disappears automatically
+    g2_row = db_session.query(User).filter(User.full_name == "TabClose Guest").one()
+    g2_pres = db_session.query(Presence).filter(Presence.user_id == g2_row.id).one()
+    g2_pres.updated_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+    db_session.commit()
+
+    contacts_after_stale = client.get("/api/v1/chat/contacts", headers=admin_hdr).json()
+    names_after_stale = {c["name"] for c in contacts_after_stale}
+    assert "TabClose Guest" not in names_after_stale

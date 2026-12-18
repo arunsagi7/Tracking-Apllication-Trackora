@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import List
 
 from sqlalchemy import select
@@ -28,6 +29,9 @@ from app.schemas.room import (
 )
 
 _MANAGEMENT = (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.TEAM_LEAD)
+_ORG_WIDE_VIEWERS = (UserRole.SUPER_ADMIN, UserRole.ADMIN)
+_INTERNAL_FLOOR_DESCRIPTIONS = ("Virtual office space", "Virtual office shared space")
+_SCHEDULED_ROOM_EXPIRE_MINUTES = 30
 _TOKEN_TTL_SECONDS = 3600
 
 
@@ -40,8 +44,9 @@ def _display_name_for_parts(
 
 class RoomService:
     """Virtual-office rooms (Cosmos port). The organization is ALWAYS the signed-in user's
-    organization (the "space"). Permanent rooms need a management role; anyone may create a
-    temporary room. Assigned/restricted rooms let the creator and invited members join directly;
+    organization (the "space"). Only Admins and Team Leads (plus Managers / Super Admins) may
+    create meeting rooms; scheduled rooms automatically delete 30 minutes after their
+    scheduled start time unless manually deleted sooner. Assigned members join directly;
     unassigned callers must ask the creator for permission (knock & ask)."""
 
     def __init__(self, db: Session, user: User) -> None:
@@ -53,7 +58,25 @@ class RoomService:
     def _is_management(self) -> bool:
         return self.user.role in _MANAGEMENT
 
+    def _purge_expired_rooms(self) -> None:
+        """Delete meeting rooms whose scheduled_at + 30 minutes has elapsed."""
+        cutoff = clock.utcnow() - timedelta(minutes=_SCHEDULED_ROOM_EXPIRE_MINUTES)
+        expired = self.db.scalars(
+            select(Room).where(
+                Room.organization_id == self.organization_id,
+                Room.scheduled_at.is_not(None),
+                Room.scheduled_at <= cutoff,
+                Room.description.notin_(_INTERNAL_FLOOR_DESCRIPTIONS),
+            )
+        ).all()
+        if not expired:
+            return
+        for room in expired:
+            self.db.delete(room)
+        self.db.commit()
+
     def _get_or_404(self, room_id: uuid.UUID) -> Room:
+        self._purge_expired_rooms()
         room = self.repo.get(self.organization_id, room_id)
         if room is None:
             raise NotFoundError("Room not found")
@@ -248,8 +271,9 @@ class RoomService:
     def create(self, data: RoomCreate) -> RoomResponse:
         if self.user.role == UserRole.GUEST:
             raise ForbiddenError("Guests cannot create rooms")
-        if data.type == RoomType.PERMANENT and not self._is_management():
-            raise ForbiddenError("Only admins, managers, or team leads can create permanent rooms")
+        is_internal_floor = data.description.strip() in _INTERNAL_FLOOR_DESCRIPTIONS
+        if not is_internal_floor and not self._is_management():
+            raise ForbiddenError("Only Admins and Team Leads can create meeting rooms")
         is_restricted = (
             data.is_restricted
             if data.is_restricted is not None
@@ -258,7 +282,7 @@ class RoomService:
         room = Room(
             organization_id=self.organization_id,
             name=data.name,
-            type=data.type,
+            type=RoomType.TEMPORARY,
             capacity=data.capacity,
             description=data.description,
             scheduled_at=data.scheduled_at,
@@ -273,7 +297,15 @@ class RoomService:
         return self._serialize_rooms([room])[0]
 
     def list(self, offset: int, limit: int) -> tuple[list[RoomResponse], int]:
-        rows, total = self.repo.list(self.organization_id, offset, limit)
+        self._purge_expired_rooms()
+        visible_for = self.user.id if self.user.role == UserRole.EMPLOYEE else None
+        rows, total = self.repo.list(
+            self.organization_id,
+            offset,
+            limit,
+            visible_for_user_id=visible_for,
+            internal_descriptions=_INTERNAL_FLOOR_DESCRIPTIONS,
+        )
         return self._serialize_rooms(rows), total
 
     def get(self, room_id: uuid.UUID) -> RoomResponse:
@@ -281,12 +313,12 @@ class RoomService:
 
     def update(self, room_id: uuid.UUID, data: RoomUpdate) -> RoomResponse:
         room = self._get_or_404(room_id)
-        if not self._is_management() and room.created_by_user_id != self.user.id:
-            raise ForbiddenError("You cannot edit this room")
+        is_org_admin = self.user.role in _ORG_WIDE_VIEWERS
+        if not (is_org_admin or (self._is_management() and room.created_by_user_id == self.user.id)):
+            raise ForbiddenError("Only an Admin or the Team Lead who created this room can edit it")
         fields = data.model_dump(exclude_unset=True)
         allowed_user_ids = fields.pop("allowed_user_ids", None)
-        if fields.get("type") == RoomType.PERMANENT and not self._is_management():
-            raise ForbiddenError("Only admins or managers can make a room permanent")
+        fields.pop("type", None)
         for key, value in fields.items():
             if key == "is_restricted" and value is None:
                 continue
@@ -301,11 +333,12 @@ class RoomService:
 
     def delete(self, room_id: uuid.UUID) -> None:
         room = self._get_or_404(room_id)
-        if self._is_management() or (room.type == RoomType.TEMPORARY and room.created_by_user_id == self.user.id):
+        is_org_admin = self.user.role in _ORG_WIDE_VIEWERS
+        if is_org_admin or (self._is_management() and room.created_by_user_id == self.user.id):
             self.repo.delete(room)
             self.db.commit()
             return
-        raise ForbiddenError("You do not have permission to delete this room")
+        raise ForbiddenError("Only an Admin or the Team Lead who created this room can delete it")
 
     def moderate(self, room_id: uuid.UUID, identity: str, action: str, track_sid: str | None = None) -> dict:
         """Mute or remove a participant (ADMIN/MANAGER or the room creator). Best-effort against
@@ -414,6 +447,7 @@ class RoomService:
         return self._serialize_join_requests([req], {room.id: room.name})[0]
 
     def list_incoming_join_requests(self) -> List[RoomJoinRequestResponse]:
+        self._purge_expired_rooms()
         my_rooms = self.db.execute(
             select(Room.id, Room.name).where(
                 Room.organization_id == self.organization_id,

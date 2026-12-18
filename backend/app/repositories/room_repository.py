@@ -1,9 +1,10 @@
+from collections.abc import Sequence
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models.room import Room
+from app.models.room import Room, RoomAllowedMember
 from app.repositories.pagination import count_rows
 
 
@@ -23,8 +24,34 @@ class RoomRepository:
             select(Room).where(Room.organization_id == organization_id, Room.id == room_id)
         )
 
-    def list(self, organization_id: uuid.UUID, offset: int = 0, limit: int = 100) -> tuple[list[Room], int]:
-        stmt = select(Room).where(Room.organization_id == organization_id).order_by(Room.created_at.desc())
+    def list(
+        self,
+        organization_id: uuid.UUID,
+        offset: int = 0,
+        limit: int = 100,
+        *,
+        visible_for_user_id: uuid.UUID | None = None,
+        internal_descriptions: Sequence[str] = (),
+    ) -> tuple[list[Room], int]:
+        stmt = select(Room).where(Room.organization_id == organization_id)
+        if visible_for_user_id is not None:
+            allocated_exists = (
+                select(RoomAllowedMember.id)
+                .where(
+                    RoomAllowedMember.organization_id == organization_id,
+                    RoomAllowedMember.room_id == Room.id,
+                    RoomAllowedMember.user_id == visible_for_user_id,
+                )
+                .exists()
+            )
+            stmt = stmt.where(
+                or_(
+                    Room.description.in_(internal_descriptions),
+                    Room.created_by_user_id == visible_for_user_id,
+                    allocated_exists,
+                )
+            )
+        stmt = stmt.order_by(Room.created_at.desc())
         total = count_rows(self.db, stmt)
         rows = self.db.execute(stmt.offset(offset).limit(limit)).scalars().all()
         return list(rows), total
