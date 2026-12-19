@@ -263,6 +263,27 @@ class AuthService:
             from app.services.screen_share_service import ScreenShareService
 
             ScreenShareService(self.db, user).end_open_for_employee(user.employee.id, "LOGOUT")
+        if user.role == UserRole.GUEST:
+            # Temporary guest sessions end on leave/logout: mark offline and deactivate so they vanish from Space Members.
+            from sqlalchemy import select
+            from app.models.presence import Presence, PresenceStatus
+            from app.services.room_lock_service import reconcile_room_locks
+
+            pres = self.db.scalar(
+                select(Presence).where(
+                    Presence.organization_id == user.organization_id,
+                    Presence.user_id == user.id,
+                )
+            )
+            if pres is not None:
+                pres.status = PresenceStatus.OFFLINE
+                pres.is_camera_on = False
+                pres.is_muted = True
+                pres.office_heartbeat_at = None
+                pres.updated_at = _now()
+            user.is_active = False
+            user.token_version += 1
+            reconcile_room_locks(self.db, user.organization_id, now=_now())
         if refresh_token:
             stored = self.tokens.get_refresh_token_for_update(hash_refresh_token(refresh_token))
             if stored is not None and stored.user_id == user.id:

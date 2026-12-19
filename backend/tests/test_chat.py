@@ -61,13 +61,13 @@ def test_direct_messages_and_contacts(client, org):
 def test_end_room_permissions(client, org, monkeypatch):
     calls = []
     monkeypatch.setattr(room_service_module.livekit, "delete_room", lambda room: calls.append(room) or True)
+    mgr = make_staff(client, org, "MANAGER", code="E-M1")
     emp = make_staff(client, org, "EMPLOYEE", code="E-1")
-    other = make_staff(client, org, "EMPLOYEE", code="E-2")
-    rid = _room(client, emp["headers"])
-    # a different employee cannot end it
-    assert client.post(f"{ROOMS}/{rid}/end", headers=other["headers"]).status_code == 403
-    # the creator can
-    assert client.post(f"{ROOMS}/{rid}/end", headers=emp["headers"]).status_code == 200
+    rid = _room(client, mgr["headers"])
+    # an employee cannot end it
+    assert client.post(f"{ROOMS}/{rid}/end", headers=emp["headers"]).status_code == 403
+    # the creator (Manager / TL) can
+    assert client.post(f"{ROOMS}/{rid}/end", headers=mgr["headers"]).status_code == 200
     # an admin can end any room
     rid2 = _room(client, org_headers(org))
     assert client.post(f"{ROOMS}/{rid2}/end", headers=org_headers(org)).status_code == 200

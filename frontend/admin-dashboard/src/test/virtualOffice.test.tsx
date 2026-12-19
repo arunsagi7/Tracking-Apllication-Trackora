@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Track } from 'livekit-client'
 import MembersPage from '@/pages/Rooms/MembersPage'
 import MeetingRoomPage from '@/pages/Rooms/MeetingRoomPage'
 import OfficePage from '@/pages/Rooms/OfficePage'
@@ -12,6 +13,23 @@ import { CosmosPipCard } from '@/components/virtualOffice/CosmosPipCard'
 import { presenceService } from '@/services/presenceService'
 import { roomService } from '@/services/roomService'
 import { useAuthStore } from '@/stores/authStore'
+
+let fakeLiveKitRoomFactory: (() => unknown) | null = null
+
+vi.mock('livekit-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('livekit-client')>()
+  return {
+    ...actual,
+    Room: class extends actual.Room {
+      constructor(...args: ConstructorParameters<typeof actual.Room>) {
+        super(...args)
+        if (fakeLiveKitRoomFactory) {
+          return fakeLiveKitRoomFactory() as InstanceType<typeof actual.Room>
+        }
+      }
+    },
+  }
+})
 
 vi.mock('@/services/roomService', () => ({
   roomService: {
@@ -397,8 +415,8 @@ describe('Cosmos Virtual Office', () => {
       id: input.name === '# announcements' ? 'r-ann' : 'r-main',
       organization_id: 'org-1',
       name: input.name,
-      type: input.type,
-      capacity: input.capacity,
+      type: input.type ?? 'TEMPORARY',
+      capacity: input.capacity ?? 20,
       description: input.description ?? '',
       created_by_user_id: 'u-admin',
       scheduled_at: null,
@@ -485,6 +503,110 @@ describe('Cosmos Virtual Office', () => {
     const knockModal = await screen.findByRole('dialog', { name: 'Cabin 2 is locked' })
     await userEvent.click(within(knockModal).getByRole('button', { name: 'Knock to Enter' }))
     await waitFor(() => expect(roomsMock.knock).toHaveBeenCalledWith('Cabin 2'))
+  })
+
+  it('hides cabin lock and incoming knock controls from Employees while still allowing them to knock', async () => {
+    presenceMock.visit.mockResolvedValue({ notified: 0 })
+    useAuthStore.setState({
+      user: {
+        id: 'u-emp',
+        organization_id: 'org-1',
+        email: 'emp@trackora.test',
+        role: 'EMPLOYEE',
+        is_active: true,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+        organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+        employee_id: null,
+        department_id: null,
+      },
+    })
+    roomsMock.locks.mockResolvedValue({
+      locks: [
+        {
+          room_name: 'Cabin 2',
+          is_locked: true,
+          locked_by_user_id: 'u-tl',
+          locked_by_name: 'Yogesh TL',
+          locked_at: '2026-12-02T12:00:00Z',
+        },
+      ],
+      incoming_knocks: [
+        {
+          id: 'k-hidden',
+          room_name: 'Cabin 1',
+          requester_user_id: 'u-3',
+          requester_name: 'Pradeep',
+          status: 'PENDING',
+          responded_by_user_id: null,
+          responded_at: null,
+          created_at: '2026-12-02T12:00:00Z',
+        },
+      ],
+      my_knocks: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    // Employee enters unlocked Cabin 1 -> no Lock button and no incoming knock banner
+    const cabin1 = await screen.findByTitle('Click to enter Cabin 1')
+    await userEvent.click(cabin1)
+    expect(screen.queryByRole('button', { name: /Lock Cabin 1/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Someone is Knocking' })).not.toBeInTheDocument()
+
+    // Employee clicking locked Cabin 2 can still knock for TL/Admin approval
+    const cabin2 = screen.getByTitle(/Cabin 2 is locked by Yogesh TL/i)
+    await userEvent.click(cabin2)
+    expect(await screen.findByRole('dialog', { name: 'Cabin 2 is locked' })).toBeInTheDocument()
+  })
+
+  it('shows cabin lock and incoming knock controls for Team Leads', async () => {
+    presenceMock.visit.mockResolvedValue({ notified: 0 })
+    useAuthStore.setState({
+      user: {
+        id: 'u-tl',
+        organization_id: 'org-1',
+        email: 'tl@trackora.test',
+        role: 'TEAM_LEAD',
+        is_active: true,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+        organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+        employee_id: null,
+        department_id: null,
+      },
+    })
+    roomsMock.locks.mockResolvedValue({
+      locks: [],
+      incoming_knocks: [
+        {
+          id: 'k-tl-1',
+          room_name: 'Cabin 1',
+          requester_user_id: 'u-3',
+          requester_name: 'Pradeep',
+          status: 'PENDING',
+          responded_by_user_id: null,
+          responded_at: null,
+          created_at: '2026-12-02T12:00:00Z',
+        },
+      ],
+      my_knocks: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    const cabin1ForTl = await screen.findByTitle('Click to enter Cabin 1')
+    await userEvent.click(cabin1ForTl)
+    expect(await screen.findByRole('button', { name: /Lock Cabin 1/i })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Someone is Knocking' })).toBeInTheDocument()
   })
 
   it('removes Link toolbar button and renders link-type text as links plus lists and code cleanly', () => {
@@ -837,9 +959,14 @@ describe('Cosmos Virtual Office', () => {
     expect(await screen.findByText('Sales Pipeline Sync')).toBeInTheDocument()
     expect(screen.queryByText('Desk 6')).not.toBeInTheDocument()
     expect(screen.queryByText('Main Office')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Permanent/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Temporary/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Capacity/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Ask to Join/i })).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: /Create Room/i }))
+    expect(screen.queryByLabelText(/Capacity/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Temporary \(ad-hoc huddle\)/i)).not.toBeInTheDocument()
     await userEvent.type(screen.getByPlaceholderText(/Engineering Huddle/i), 'Tech Sprint')
     await userEvent.click(screen.getByRole('button', { name: /Select team members from dropdown/i }))
     await userEvent.click(screen.getByRole('button', { name: /Charu Latha/i }))
@@ -854,6 +981,58 @@ describe('Cosmos Virtual Office', () => {
         }),
       ),
     )
+  })
+
+  it('hides Create Room and Delete controls from Employees in Rooms Directory', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-emp',
+        organization_id: 'org-1',
+        email: 'emp@trackora.test',
+        role: 'EMPLOYEE',
+        is_active: true,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+        organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+        employee_id: null,
+        department_id: null,
+      },
+    })
+    roomsMock.list.mockResolvedValue({
+      items: [
+        {
+          id: 'r-tech',
+          organization_id: 'org-1',
+          name: 'Tech Team Sync',
+          type: 'TEMPORARY',
+          capacity: 20,
+          description: 'Allocated room',
+          created_by_user_id: 'u-tl',
+          created_by_name: 'Yogesh TL',
+          scheduled_at: '2026-12-18T12:00:00Z',
+          is_restricted: true,
+          allowed_members: [{ user_id: 'u-emp', name: 'Emp', email: 'emp@trackora.test', role: 'EMPLOYEE' }],
+          can_join_directly: true,
+          created_at: '2026-12-18T09:00:00Z',
+          updated_at: '2026-12-18T09:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 100,
+      pages: 1,
+    })
+
+    render(
+      <MemoryRouter>
+        <RoomsPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Tech Team Sync')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Join Room/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Create Room/i })).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Delete room')).not.toBeInTheDocument()
   })
 
   it('blocks unassigned user in MeetingRoomPage behind Ask to Join and surfaces creator Let In approval in OfficePage', async () => {
@@ -923,5 +1102,114 @@ describe('Cosmos Virtual Office', () => {
     expect(videos).toHaveLength(2)
     expect(videos[0].style.transform).toBe('scaleX(-1)')
     expect(videos[1].style.transform).toBe('none')
+  })
+
+  it('scopes remote screen share to nearby/same-cabin colleagues and hides it when walking away', async () => {
+    presenceMock.visit.mockResolvedValue({ notified: 0 })
+    useAuthStore.setState({
+      user: {
+        id: 'u-emp',
+        organization_id: 'org-1',
+        email: 'emp@trackora.test',
+        role: 'EMPLOYEE',
+        is_active: true,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+        organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+        employee_id: null,
+        department_id: null,
+      },
+    })
+    presenceMock.list.mockResolvedValue([
+      {
+        user_id: 'u-admin',
+        user_name: 'Admin User',
+        user_email: 'admin@trackora.test',
+        user_role: 'ADMIN',
+        status: 'ONLINE',
+        current_desk: 'Reception Area',
+        x: 240,
+        y: 710,
+        is_camera_on: false,
+        is_muted: true,
+        updated_at: '2026-12-18T11:00:00Z',
+      },
+    ])
+    roomsMock.list.mockResolvedValue({
+      items: [
+        {
+          id: 'r-main',
+          organization_id: 'org-1',
+          name: 'Main Office',
+          type: 'TEMPORARY',
+          capacity: 50,
+          description: 'Virtual office shared space',
+          created_by_user_id: 'u-admin',
+          scheduled_at: null,
+          created_at: '2026-12-18T10:00:00Z',
+          updated_at: '2026-12-18T10:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 100,
+      pages: 1,
+    })
+    roomsMock.token.mockResolvedValue({
+      token: 'lk-live-token',
+      server_url: 'wss://lk.example.test',
+      room_name: 'Main Office',
+      participant_identity: 'u-emp',
+    })
+
+    const fakeScreenTrack = { attach: vi.fn(), detach: vi.fn() }
+    const fakeParticipant = {
+      identity: 'u-admin',
+      name: 'Admin User',
+      trackPublications: new Map([
+        ['pub-scr', { source: Track.Source.ScreenShare, isSubscribed: true, isMuted: false, track: fakeScreenTrack }],
+      ]),
+    }
+    fakeLiveKitRoomFactory = () => ({
+      state: 'connected',
+      localParticipant: {
+        getTrackPublication: vi.fn(),
+        videoTrackPublications: new Map(),
+        audioTrackPublications: new Map(),
+        publishTrack: vi.fn().mockResolvedValue(undefined),
+        unpublishTrack: vi.fn().mockResolvedValue(undefined),
+        publishData: vi.fn().mockResolvedValue(undefined),
+        setScreenShareEnabled: vi.fn().mockResolvedValue(undefined),
+      },
+      remoteParticipants: new Map([['u-admin', fakeParticipant]]),
+      on: vi.fn(),
+      connect: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn().mockResolvedValue(undefined),
+    })
+
+    try {
+      render(
+        <MemoryRouter>
+          <OfficePage />
+        </MemoryRouter>,
+      )
+
+      // Both u-emp and u-admin are in Reception Area -> screen share IS visible
+      expect(await screen.findByText('Admin User is presenting')).toBeInTheDocument()
+
+      // u-emp walks into Cabin 1 while Admin stays in Reception Area sharing screen ->
+      // screen share immediately hides for u-emp and Share button is unlocked
+      await userEvent.click(screen.getByTitle('Click to enter Cabin 1'))
+      await waitFor(() => {
+        expect(screen.queryByText('Admin User is presenting')).not.toBeInTheDocument()
+      })
+      expect(screen.getByRole('button', { name: 'Share screen' })).toBeEnabled()
+
+      // Walking back to Reception Area restores the live screen share automatically
+      await userEvent.click(screen.getByRole('button', { name: /Reception Area/i }))
+      expect(await screen.findByText('Admin User is presenting')).toBeInTheDocument()
+    } finally {
+      fakeLiveKitRoomFactory = null
+    }
   })
 })

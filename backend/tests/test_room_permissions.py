@@ -1,5 +1,7 @@
 """Scheduled/Team Meeting room member assignment & Ask-to-Join (Knock) permissions."""
 
+from datetime import datetime, timedelta, timezone
+
 from app.integrations import livekit
 from tests.conftest import make_staff, org_headers
 
@@ -16,14 +18,13 @@ def test_assigned_members_join_directly_while_unassigned_must_ask_creator(client
     other_tl = make_staff(client, org, "MANAGER", code="TM-OTL")
 
     # TL creates a restricted scheduled meeting for Tech Team assigning tech1
+    future_sched = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
     create_res = client.post(
         f"{ROOMS}/",
         json={
             "name": "Tech Team Weekly",
-            "type": "TEMPORARY",
-            "capacity": 10,
             "description": "Tech sprint review",
-            "scheduled_at": "2026-12-18T11:30:00Z",
+            "scheduled_at": future_sched,
             "allowed_user_ids": [tech1["user_id"]],
         },
         headers=tl["headers"],

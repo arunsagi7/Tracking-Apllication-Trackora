@@ -37,6 +37,8 @@ def test_non_moderator_forbidden(client, org, monkeypatch):
 
 def test_creator_can_moderate_own_room(client, org, monkeypatch):
     monkeypatch.setattr(rs.livekit, "remove_participant", lambda room, identity: True)
-    emp = make_staff(client, org, "EMPLOYEE", code="M-2")
-    rid = _room(client, emp["headers"])
-    assert client.post(f"{ROOMS}/{rid}/participants/x/remove", headers=emp["headers"]).status_code == 200
+    mgr = make_staff(client, org, "MANAGER", code="M-2")
+    emp = make_staff(client, org, "EMPLOYEE", code="M-3")
+    rid = _room(client, mgr["headers"])
+    assert client.post(f"{ROOMS}/{rid}/participants/x/remove", headers=emp["headers"]).status_code == 403
+    assert client.post(f"{ROOMS}/{rid}/participants/x/remove", headers=mgr["headers"]).status_code == 200

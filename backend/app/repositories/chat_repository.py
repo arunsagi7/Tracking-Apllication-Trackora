@@ -1,3 +1,4 @@
+from datetime import datetime
 import uuid
 
 from sqlalchemy import Row, and_, or_, select
@@ -6,6 +7,8 @@ from sqlalchemy.orm import Session
 from app.models.chat_message import ChatMessage
 from app.models.department import Department
 from app.models.employee import Employee
+from app.models.enums import UserRole
+from app.models.presence import Presence, PresenceStatus
 from app.models.user import User
 
 
@@ -59,7 +62,24 @@ class ChatRepository:
         )
         return list(self.db.execute(stmt).all())
 
-    def contacts(self, organization_id: uuid.UUID, me: uuid.UUID) -> list[Row]:
+    def contacts(
+        self,
+        organization_id: uuid.UUID,
+        me: uuid.UUID,
+        guest_active_since: datetime | None = None,
+    ) -> list[Row]:
+        guest_filter = (
+            and_(
+                Presence.id.is_not(None),
+                Presence.status != PresenceStatus.OFFLINE,
+                Presence.updated_at >= guest_active_since,
+            )
+            if guest_active_since is not None
+            else and_(
+                Presence.id.is_not(None),
+                Presence.status != PresenceStatus.OFFLINE,
+            )
+        )
         stmt = (
             select(
                 User.id,
@@ -72,7 +92,13 @@ class ChatRepository:
             )
             .outerjoin(Employee, User.id == Employee.user_id)
             .outerjoin(Department, Employee.department_id == Department.id)
-            .where(User.organization_id == organization_id, User.id != me, User.is_active.is_(True))
+            .outerjoin(Presence, User.id == Presence.user_id)
+            .where(
+                User.organization_id == organization_id,
+                User.id != me,
+                User.is_active.is_(True),
+                or_(User.role != UserRole.GUEST, guest_filter),
+            )
             .order_by(Employee.first_name, User.full_name, User.email)
         )
         return list(self.db.execute(stmt).all())

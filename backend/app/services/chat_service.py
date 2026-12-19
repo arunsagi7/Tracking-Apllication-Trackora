@@ -1,8 +1,10 @@
+from datetime import timedelta
 import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.chat_message import ChatMessage
 from app.models.notification import Notification, NotificationEventType
@@ -119,8 +121,11 @@ class ChatService:
         ))
 
     def contacts(self) -> list[ContactResponse]:
+        guest_active_since = clock.utcnow() - timedelta(seconds=90)
         out = []
-        for uid, first, last, full_name, email, role, dept_name in self.repo.contacts(self.organization_id, self.user.id):
+        for uid, first, last, full_name, email, role, dept_name in self.repo.contacts(
+            self.organization_id, self.user.id, guest_active_since=guest_active_since
+        ):
             out.append(
                 ContactResponse(
                     user_id=uid,

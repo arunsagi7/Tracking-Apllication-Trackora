@@ -44,7 +44,7 @@ def list_room_locks(user: CurrentUserDep, db: DbDep):
 
 
 @router.post("/locks/toggle", response_model=RoomLockState,
-             summary="Lock or unlock a cabin/meeting room (caller must be inside to lock; only lock owner can unlock)")
+             summary="Lock or unlock a cabin/meeting room (Admin / Manager / Team Lead inside the room; only lock owner can unlock)")
 def toggle_room_lock(data: RoomLockToggleInput, user: CurrentUserDep, db: DbDep):
     return RoomLockService(db, user).toggle_lock(data.room_name, data.is_locked)
 
@@ -56,7 +56,7 @@ def create_room_knock(data: RoomKnockCreateInput, user: CurrentUserDep, db: DbDe
 
 
 @router.post("/knocks/{knock_id}/respond", response_model=RoomKnockResponse,
-             summary="Approve or decline a knock request (strictly current lock owner only)")
+             summary="Approve or decline a knock request (strictly Admin / Manager / Team Lead lock owner only)")
 def respond_room_knock(knock_id: uuid.UUID, data: RoomKnockRespondInput, user: CurrentUserDep, db: DbDep):
     return RoomLockService(db, user).respond_knock(knock_id, data.action)
 
@@ -118,12 +118,13 @@ def respond_room_join_request(
 
 
 @router.post("/", response_model=RoomResponse, status_code=status.HTTP_201_CREATED,
-             summary="Create a room (permanent rooms require ADMIN/MANAGER; anyone may create a temporary room)")
+             summary="Create a meeting room (Admin / Manager / Team Lead only)")
 def create_room(data: RoomCreate, _: CurrentUserDep, service: RoomServiceDep):
     return service.create(data)
 
 
-@router.get("/", response_model=Page[RoomResponse], summary="List the organization's rooms")
+@router.get("/", response_model=Page[RoomResponse],
+            summary="List meeting rooms (Employees see only their created or allocated rooms)")
 def list_rooms(_: CurrentUserDep, service: RoomServiceDep, pagination: PaginationDep):
     items, total = service.list(pagination.offset, pagination.page_size)
     return Page.build(items, total, pagination.page, pagination.page_size)
@@ -134,13 +135,13 @@ def get_room(room_id: uuid.UUID, _: CurrentUserDep, service: RoomServiceDep):
     return service.get(room_id)
 
 
-@router.patch("/{room_id}", response_model=RoomResponse, summary="Edit a room (ADMIN/MANAGER, or the creator)")
+@router.patch("/{room_id}", response_model=RoomResponse, summary="Edit a room (ADMIN or the creator)")
 def update_room(room_id: uuid.UUID, data: RoomUpdate, _: CurrentUserDep, service: RoomServiceDep):
     return service.update(room_id, data)
 
 
 @router.delete("/{room_id}", status_code=status.HTTP_204_NO_CONTENT,
-               summary="Delete a room (ADMIN/MANAGER any; an employee only their own temporary room)")
+               summary="Delete a room (Admin any; Team Lead / Manager only their own)")
 def delete_room(room_id: uuid.UUID, _: CurrentUserDep, service: RoomServiceDep) -> Response:
     service.delete(room_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -62,6 +62,7 @@ function stripHtmlPreview(raw: string): string {
 interface RemoteMediaEntry {
   videoTrack?: VideoTrack | null
   audioTrack?: AudioTrack | null
+  screenTrack?: VideoTrack | null
 }
 
 function CallViewVideoTile({
@@ -196,6 +197,7 @@ export default function OfficePage() {
   const myDisplayName = profile.name || displayNameFromEmail(me?.email, 'You')
   const isGuestUser = me?.role === 'GUEST'
   const isAdminOrOwner = me?.role === 'SUPER_ADMIN' || me?.role === 'ADMIN' || me?.role === 'MANAGER' || me?.role === 'TEAM_LEAD'
+  const canManageRoomLocks = !isGuestUser && isAdminOrOwner
 
   const [toastText, setToastText] = useState<string | null>(null)
   const notify = useCallback((msg: string) => {
@@ -244,10 +246,8 @@ export default function OfficePage() {
   const [localAudioTrack, setLocalAudioTrack] = useState<AudioTrack | MediaStreamTrack | null>(null)
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null)
-  const [activeScreenTrack, setActiveScreenTrack] = useState<Track | MediaStreamTrack | MediaStream | null>(null)
-  const [isScreenSharing, setIsScreenSharing] = useState(false)
+  const [localScreenTrack, setLocalScreenTrack] = useState<Track | MediaStreamTrack | MediaStream | null>(null)
   const [isLocalScreenSharing, setIsLocalScreenSharing] = useState(false)
-  const [remoteScreenSharer, setRemoteScreenSharer] = useState<{ id: string; name: string } | null>(null)
   const [showCallScreenPreview, setShowCallScreenPreview] = useState(false)
   const [remoteTracks, setRemoteTracks] = useState<Record<string, RemoteMediaEntry>>({})
 
@@ -259,17 +259,13 @@ export default function OfficePage() {
   const isTogglingCameraRef = useRef(false)
   const isMutedRef = useRef(isMuted)
   const isCameraOffRef = useRef(isCameraOff)
-  const activeScreenTrackRef = useRef(activeScreenTrack)
   const isLocalScreenSharingRef = useRef(isLocalScreenSharing)
-  const remoteScreenSharerRef = useRef(remoteScreenSharer)
 
   useEffect(() => {
     isMutedRef.current = isMuted
     isCameraOffRef.current = isCameraOff
-    activeScreenTrackRef.current = activeScreenTrack
     isLocalScreenSharingRef.current = isLocalScreenSharing
-    remoteScreenSharerRef.current = remoteScreenSharer
-  }, [isMuted, isCameraOff, activeScreenTrack, isLocalScreenSharing, remoteScreenSharer])
+  }, [isMuted, isCameraOff, isLocalScreenSharing])
 
   // Backend data: rooms, contacts, presence, locks & knocks
   const [backendRooms, setBackendRooms] = useState<Room[]>([])
@@ -485,9 +481,10 @@ export default function OfficePage() {
       })
       roomLocksRef.current = lockMap
       setRoomLocks(lockMap)
-      setIncomingKnocks(snapshot.incoming_knocks)
+      const visibleIncoming = canManageRoomLocks ? snapshot.incoming_knocks : []
+      setIncomingKnocks(visibleIncoming)
 
-      snapshot.incoming_knocks.forEach((k) => {
+      visibleIncoming.forEach((k) => {
         if (!seenIncomingKnockIdsRef.current.has(k.id)) {
           seenIncomingKnockIdsRef.current.add(k.id)
           triggerDesktopNotification('Someone is Knocking', `${k.requester_name} wants to enter ${k.room_name}`)
@@ -518,11 +515,11 @@ export default function OfficePage() {
     } catch {
       /* ignore polling error */
     }
-  }, [notify, triggerDesktopNotification])
+  }, [canManageRoomLocks, notify, triggerDesktopNotification])
 
   const handleToggleRoomLock = useCallback(
     async (nextLocked: boolean) => {
-      if (!isLockableZone(activeZone) || isTogglingLock) return
+      if (!canManageRoomLocks || !isLockableZone(activeZone) || isTogglingLock) return
       setIsTogglingLock(true)
       try {
         const updated = await roomService.toggleLock(activeZone, nextLocked)
@@ -544,7 +541,7 @@ export default function OfficePage() {
         setIsTogglingLock(false)
       }
     },
-    [activeZone, isTogglingLock, notify, refreshRoomLocks],
+    [activeZone, canManageRoomLocks, isTogglingLock, notify, refreshRoomLocks],
   )
 
   const handleSendKnock = useCallback(
@@ -893,12 +890,17 @@ export default function OfficePage() {
         connectedRoom = room
         roomRef.current = room
 
-        const setTrackForParticipant = (p: RemoteParticipant, kind: 'video' | 'audio', val: VideoTrack | AudioTrack | null) => {
+        const setTrackForParticipant = (
+          p: RemoteParticipant,
+          kind: 'video' | 'audio' | 'screen',
+          val: VideoTrack | AudioTrack | null,
+        ) => {
+          const field = kind === 'video' ? 'videoTrack' : kind === 'audio' ? 'audioTrack' : 'screenTrack'
           setRemoteTracks((prev) => {
             const next = { ...prev }
             const keys = [p.identity, p.identity.toLowerCase(), p.name, p.name?.toLowerCase()].filter((k): k is string => Boolean(k))
             for (const k of keys) {
-              next[k] = { ...next[k], [kind === 'video' ? 'videoTrack' : 'audioTrack']: val }
+              next[k] = { ...next[k], [field]: val }
             }
             return next
           })
@@ -906,12 +908,7 @@ export default function OfficePage() {
 
         room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
           if (pub.source === Track.Source.ScreenShare) {
-            if (!isLocalScreenSharingRef.current) {
-              setActiveScreenTrack(track as VideoTrack)
-              setScreenStream(null)
-              setRemoteScreenSharer({ id: participant.identity, name: participant.name || 'Teammate' })
-              setIsScreenSharing(true)
-            }
+            setTrackForParticipant(participant, 'screen', track as VideoTrack)
           } else if (pub.source === Track.Source.Camera) {
             console.info('[Trackora LiveKit] remote CAMERA subscribed from', participant.identity)
             setTrackForParticipant(participant, 'video', track as VideoTrack)
@@ -920,14 +917,19 @@ export default function OfficePage() {
           }
         })
 
-        room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
-          if (pub.source === Track.Source.ScreenShare || track === activeScreenTrackRef.current) {
-            if (!isLocalScreenSharingRef.current) {
-              setActiveScreenTrack(null)
-              setScreenStream(null)
-              setRemoteScreenSharer(null)
-              setIsScreenSharing(false)
-            }
+        room.on(RoomEvent.TrackUnsubscribed, (_track: RemoteTrack, pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+          if (pub.source === Track.Source.ScreenShare) {
+            setTrackForParticipant(participant, 'screen', null)
+          } else if (pub.source === Track.Source.Camera) {
+            setTrackForParticipant(participant, 'video', null)
+          } else if (pub.source === Track.Source.Microphone) {
+            setTrackForParticipant(participant, 'audio', null)
+          }
+        })
+
+        room.on(RoomEvent.TrackUnpublished, (pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+          if (pub.source === Track.Source.ScreenShare) {
+            setTrackForParticipant(participant, 'screen', null)
           } else if (pub.source === Track.Source.Camera) {
             setTrackForParticipant(participant, 'video', null)
           } else if (pub.source === Track.Source.Microphone) {
@@ -938,12 +940,7 @@ export default function OfficePage() {
         room.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
           setTrackForParticipant(participant, 'video', null)
           setTrackForParticipant(participant, 'audio', null)
-          if (remoteScreenSharerRef.current?.id === participant.identity && !isLocalScreenSharingRef.current) {
-            setActiveScreenTrack(null)
-            setScreenStream(null)
-            setRemoteScreenSharer(null)
-            setIsScreenSharing(false)
-          }
+          setTrackForParticipant(participant, 'screen', null)
         })
 
         room.on(RoomEvent.DataReceived, (payload: Uint8Array, _participant?: RemoteParticipant, _kind?: unknown, topic?: string) => {
@@ -993,11 +990,8 @@ export default function OfficePage() {
         room.remoteParticipants.forEach((rp) => {
           rp.trackPublications.forEach((pub) => {
             if (!pub.isSubscribed || !pub.track || pub.isMuted) return
-            if (pub.source === Track.Source.ScreenShare && !isLocalScreenSharingRef.current) {
-              setActiveScreenTrack(pub.track as VideoTrack)
-              setScreenStream(null)
-              setRemoteScreenSharer({ id: rp.identity, name: rp.name || 'Teammate' })
-              setIsScreenSharing(true)
+            if (pub.source === Track.Source.ScreenShare) {
+              setTrackForParticipant(rp, 'screen', pub.track as VideoTrack)
             } else if (pub.source === Track.Source.Camera) {
               setTrackForParticipant(rp, 'video', pub.track as VideoTrack)
             } else if (pub.source === Track.Source.Microphone) {
@@ -1047,10 +1041,8 @@ export default function OfficePage() {
     setLocalAudioTrack(null)
     setCameraStream(null)
     setScreenStream(null)
-    setActiveScreenTrack(null)
-    setIsScreenSharing(false)
+    setLocalScreenTrack(null)
     setIsLocalScreenSharing(false)
-    setRemoteScreenSharer(null)
     setShowCallScreenPreview(false)
   }, [closeDocumentPip])
 
@@ -1066,6 +1058,9 @@ export default function OfficePage() {
 
   useEffect(() => () => cleanupMedia(), [cleanupMedia])
 
+  const isScreenSharingRef = useRef(false)
+  const nearbyRemoteScreenRef = useRef<{ id: string; name: string; track: VideoTrack } | null>(null)
+
   const openDocumentPip = useCallback(async () => {
     const winObj = window as unknown as { documentPictureInPicture?: { requestWindow: (opts: { width: number; height: number }) => Promise<Window> } }
     if (!winObj.documentPictureInPicture) {
@@ -1077,7 +1072,7 @@ export default function OfficePage() {
         docPipWindowRef.current.focus()
         return
       }
-      const pipWin = await winObj.documentPictureInPicture.requestWindow({ width: isScreenSharing || !isCameraOff ? 460 : 340, height: 260 })
+      const pipWin = await winObj.documentPictureInPicture.requestWindow({ width: isScreenSharingRef.current || !isCameraOff ? 460 : 340, height: 260 })
       docPipWindowRef.current = pipWin
       pipWin.document.body.style.margin = '0'
       pipWin.document.body.style.backgroundColor = '#0c0d19'
@@ -1091,7 +1086,7 @@ export default function OfficePage() {
     } catch {
       /* ignore user/browser denial */
     }
-  }, [isScreenSharing, isCameraOff, notify])
+  }, [isCameraOff, notify])
 
   const toggleMicrophone = async () => {
     const nextMuted = !isMuted
@@ -1220,13 +1215,10 @@ export default function OfficePage() {
     }
     localScreenStreamRef.current?.getTracks().forEach((t) => t.stop())
     localScreenStreamRef.current = null
+    setScreenStream(null)
+    setLocalScreenTrack(null)
     setIsLocalScreenSharing(false)
     setShowCallScreenPreview(false)
-    if (!remoteScreenSharerRef.current) {
-      setActiveScreenTrack(null)
-      setScreenStream(null)
-      setIsScreenSharing(false)
-    }
   }, [])
 
   const toggleScreenShare = async () => {
@@ -1234,22 +1226,9 @@ export default function OfficePage() {
       stopScreenShare()
       return
     }
-    let activeRemotePresenter = remoteScreenSharer
-    if (!activeRemotePresenter && roomRef.current) {
-      for (const rp of roomRef.current.remoteParticipants.values()) {
-        const pub = rp.getTrackPublication(Track.Source.ScreenShare)
-        if (pub?.track && !pub.isMuted) {
-          activeRemotePresenter = { id: rp.identity, name: rp.name || 'Teammate' }
-          setActiveScreenTrack(pub.track as VideoTrack)
-          setScreenStream(null)
-          setRemoteScreenSharer(activeRemotePresenter)
-          setIsScreenSharing(true)
-          break
-        }
-      }
-    }
-    if (isScreenSharing || activeRemotePresenter) {
-      notify(`Only ${activeRemotePresenter?.name || screenPresenterName} can stop the current screen share.`)
+    const activeNearbyPresenter = nearbyRemoteScreenRef.current
+    if (activeNearbyPresenter) {
+      notify(`Only ${activeNearbyPresenter.name} can stop the current screen share.`)
       return
     }
     try {
@@ -1257,11 +1236,9 @@ export default function OfficePage() {
       localScreenStreamRef.current = displayStream
       const track = displayStream.getVideoTracks()[0] ?? null
       setScreenStream(displayStream)
-      setActiveScreenTrack(track || displayStream)
+      setLocalScreenTrack(track || displayStream)
       setShowCallScreenPreview(false)
       setIsLocalScreenSharing(true)
-      setIsScreenSharing(true)
-      setRemoteScreenSharer(null)
       if (track) {
         track.onended = () => stopScreenShare()
         if (roomRef.current?.state === 'connected') {
@@ -1734,8 +1711,32 @@ export default function OfficePage() {
     () => Object.fromEntries(presences.map((p) => [p.user_id, p.status])),
     [presences],
   )
+  // Scope remote screen shares strictly to colleagues currently in the caller's nearby proximity/cabin call.
+  const nearbyRemoteScreen = (() => {
+    for (const p of nearbyPresences) {
+      if (p.status === 'OFFLINE') continue
+      const media = remoteTracks[p.user_id] || remoteTracks[p.user_name] || remoteTracks[p.user_email]
+      if (media?.screenTrack) {
+        return {
+          id: p.user_id,
+          name: p.user_name || 'Teammate',
+          track: media.screenTrack,
+        }
+      }
+    }
+    return null
+  })()
+  const activeScreenTrack = isLocalScreenSharing ? localScreenTrack : nearbyRemoteScreen?.track ?? null
+  const isScreenSharing = isLocalScreenSharing || Boolean(nearbyRemoteScreen)
+  const remoteScreenSharer = !isLocalScreenSharing && nearbyRemoteScreen
+    ? { id: nearbyRemoteScreen.id, name: nearbyRemoteScreen.name }
+    : null
+  useEffect(() => {
+    isScreenSharingRef.current = isScreenSharing
+    nearbyRemoteScreenRef.current = nearbyRemoteScreen
+  }, [isScreenSharing, nearbyRemoteScreen])
   const screenPresenterName = isLocalScreenSharing ? myDisplayName : remoteScreenSharer?.name || 'Teammate'
-  const viewerShareLocked = (isScreenSharing || Boolean(remoteScreenSharer)) && !isLocalScreenSharing
+  const viewerShareLocked = Boolean(remoteScreenSharer) && !isLocalScreenSharing
   const currentRoomMessages = roomMessagesByKey[roomChatKey] ?? []
 
   return (
@@ -1909,7 +1910,7 @@ export default function OfficePage() {
               {isLockableZone(activeZone) && (() => {
                 const zoneLock = roomLocks[activeZone]
                 const isLockedHere = Boolean(zoneLock?.is_locked)
-                const isMyLock = Boolean(isLockedHere && zoneLock?.locked_by_user_id === me?.id)
+                const isMyLock = Boolean(canManageRoomLocks && isLockedHere && zoneLock?.locked_by_user_id === me?.id)
                 if (isMyLock) {
                   return (
                     <button
@@ -1943,6 +1944,9 @@ export default function OfficePage() {
                       <Lock size={14} /> Locked by {zoneLock?.locked_by_name || 'Owner'}
                     </span>
                   )
+                }
+                if (!canManageRoomLocks) {
+                  return null
                 }
                 return (
                   <button
@@ -2385,7 +2389,7 @@ export default function OfficePage() {
                           </div>
                         </div>
                       ) : (
-                        <CallViewVideoTile track={activeScreenTrack as VideoTrack | MediaStreamTrack | null} stream={screenStream} isScreenShare />
+                        <CallViewVideoTile track={activeScreenTrack as VideoTrack | MediaStreamTrack | null} stream={isLocalScreenSharing ? screenStream : null} isScreenShare />
                       )}
 
                       <div style={{ position: 'absolute', top: 16, left: 16, backgroundColor: 'rgba(15, 23, 42, 0.88)', border: '1px solid rgba(255, 255, 255, 0.14)', padding: '6px 14px', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10, zIndex: 5 }}>
@@ -2572,7 +2576,7 @@ export default function OfficePage() {
                 presenterName={screenPresenterName}
                 isHandRaised={isHandRaised}
                 cameraStream={cameraStream}
-                screenStream={screenStream}
+                screenStream={isLocalScreenSharing ? screenStream : null}
                 activeScreenTrack={activeScreenTrack}
                 videoTrack={localVideoTrack}
                 audioTrack={localAudioTrack}
@@ -2612,7 +2616,7 @@ export default function OfficePage() {
               presenterName={screenPresenterName}
               isHandRaised={isHandRaised}
               cameraStream={cameraStream}
-              screenStream={screenStream}
+              screenStream={isLocalScreenSharing ? screenStream : null}
               activeScreenTrack={activeScreenTrack}
               videoTrack={localVideoTrack}
               audioTrack={localAudioTrack}
@@ -2855,8 +2859,8 @@ export default function OfficePage() {
         </div>
       )}
 
-      {/* Owner-only incoming knock notifications (strictly filtered to current lock owner) */}
-      {incomingKnocks.length > 0 && (
+      {/* Owner-only incoming knock notifications (strictly filtered to current Admin/TL lock owner) */}
+      {canManageRoomLocks && incomingKnocks.length > 0 && (
         <div
           role="dialog"
           aria-label="Someone is Knocking"

@@ -27,8 +27,8 @@ export interface Room {
 
 export interface RoomCreateInput {
   name: string
-  type: RoomType
-  capacity: number
+  type?: RoomType
+  capacity?: number
   description?: string
   scheduled_at?: string | null
   is_restricted?: boolean
