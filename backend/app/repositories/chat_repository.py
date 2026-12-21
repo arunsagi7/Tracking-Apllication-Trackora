@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Row, and_, or_, select
+from sqlalchemy import Row, and_, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.chat_message import ChatMessage
@@ -61,6 +61,59 @@ class ChatRepository:
             .limit(limit)
         )
         return list(self.db.execute(stmt).all())
+
+    def mark_direct_messages_read(
+        self,
+        organization_id: uuid.UUID,
+        sender_user_id: uuid.UUID,
+        recipient_user_id: uuid.UUID,
+        read_at: datetime,
+    ) -> int:
+        stmt = (
+            update(ChatMessage)
+            .where(
+                ChatMessage.organization_id == organization_id,
+                ChatMessage.is_direct.is_(True),
+                ChatMessage.sender_user_id == sender_user_id,
+                ChatMessage.recipient_user_id == recipient_user_id,
+                ChatMessage.read_at.is_(None),
+            )
+            .values(read_at=read_at)
+        )
+        res = self.db.execute(stmt)
+        self.db.flush()
+        return int(res.rowcount or 0)
+
+    def unread_direct_counts(self, organization_id: uuid.UUID, recipient_user_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        rows = self.db.execute(
+            select(ChatMessage.sender_user_id, func.count(ChatMessage.id))
+            .where(
+                ChatMessage.organization_id == organization_id,
+                ChatMessage.is_direct.is_(True),
+                ChatMessage.recipient_user_id == recipient_user_id,
+                ChatMessage.read_at.is_(None),
+            )
+            .group_by(ChatMessage.sender_user_id)
+        ).all()
+        return {sender_id: int(count) for sender_id, count in rows}
+
+    def latest_direct_timestamps(
+        self, organization_id: uuid.UUID, me: uuid.UUID
+    ) -> dict[uuid.UUID, datetime]:
+        other_id = case(
+            (ChatMessage.sender_user_id == me, ChatMessage.recipient_user_id),
+            else_=ChatMessage.sender_user_id,
+        )
+        rows = self.db.execute(
+            select(other_id, func.max(ChatMessage.created_at))
+            .where(
+                ChatMessage.organization_id == organization_id,
+                ChatMessage.is_direct.is_(True),
+                or_(ChatMessage.sender_user_id == me, ChatMessage.recipient_user_id == me),
+            )
+            .group_by(other_id)
+        ).all()
+        return {uid: ts for uid, ts in rows if uid is not None and ts is not None}
 
     def contacts(
         self,

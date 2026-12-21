@@ -61,6 +61,7 @@ export interface ChatMessage {
   text: string
   is_direct: boolean
   created_at: string
+  read_at?: string | null
 }
 
 export interface Contact {
@@ -69,6 +70,8 @@ export interface Contact {
   email: string
   role: string
   department_name?: string | null
+  unread_count?: number
+  last_message_at?: string | null
 }
 
 export type PresenceStatus = 'ONLINE' | 'BUSY' | 'IN_ROOM' | 'OFFLINE'

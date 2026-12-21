@@ -104,6 +104,8 @@ export function RoomChatSidebar({
   roomName,
   messages,
   sending,
+  canSendMessage = true,
+  readOnlyNotice,
   onSendMessage,
   onClose,
   onEnableNotifications,
@@ -112,6 +114,8 @@ export function RoomChatSidebar({
   roomName: string
   messages: ChatMessage[]
   sending: boolean
+  canSendMessage?: boolean
+  readOnlyNotice?: string
   onSendMessage: (payload: string) => Promise<void>
   onClose: () => void
   onEnableNotifications: () => void
@@ -447,7 +451,7 @@ export function RoomChatSidebar({
   }
 
   return (
-    <div style={{ width: 390, height: '100%', borderLeft: '1px solid #e2e8f0', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div style={{ width: 390, flexShrink: 0, height: '100%', borderLeft: '1px solid #e2e8f0', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <style>{`
         .cosmos-rich-content { white-space: pre-wrap; }
         .cosmos-rich-content ul { list-style-type: disc !important; list-style-position: outside !important; padding-left: 20px !important; margin: 4px 0 !important; white-space: normal; }
@@ -514,6 +518,7 @@ export function RoomChatSidebar({
         )}
       </div>
 
+      {canSendMessage ? (
       <div
         style={{ padding: '14px 18px', borderTop: '1px solid #f1f5f9' }}
         onDragOver={(e) => e.preventDefault()}
@@ -737,6 +742,25 @@ export function RoomChatSidebar({
         </div>
         <div style={{ textAlign: 'right', fontSize: 11, color: '#94a3b8', marginTop: 4 }}>Shift + Enter for a new line</div>
       </div>
+      ) : (
+        <div style={{ padding: '14px 18px', borderTop: '1px solid #f1f5f9', backgroundColor: '#f8fafc' }}>
+          <div
+            role="status"
+            style={{
+              border: '1px solid #e2e8f0',
+              borderRadius: 10,
+              padding: '10px 14px',
+              backgroundColor: '#ffffff',
+              color: '#64748b',
+              fontSize: 12,
+              fontWeight: 500,
+              textAlign: 'center',
+            }}
+          >
+            {readOnlyNotice || `Only Admins, Managers, and Team Leads can post in ${roomName}.`}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
