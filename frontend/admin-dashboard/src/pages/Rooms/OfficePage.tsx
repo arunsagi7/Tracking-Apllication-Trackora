@@ -37,7 +37,7 @@ import { RoomChatSidebar, type LightboxImageItem } from '@/components/virtualOff
 import { createVirtualCameraStream } from '@/components/virtualOffice/VirtualCamera'
 import { useOfficeBase } from '@/hooks/useOfficeBase'
 import { presenceService } from '@/services/presenceService'
-import { notificationService } from '@/services/notificationService'
+import { notificationService, type AppNotification } from '@/services/notificationService'
 import { roomService } from '@/services/roomService'
 import { tokenStore } from '@/services/tokenStore'
 import { useAuthStore } from '@/stores/authStore'
@@ -207,6 +207,7 @@ export default function OfficePage() {
 
   // View & UI states
   const [viewMode, setViewMode] = useState<'space' | 'call'>(() => (searchParams.get('gallery') === 'true' ? 'call' : 'space'))
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true)
   const [isSpaceMenuOpen, setIsSpaceMenuOpen] = useState(false)
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false)
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false)
@@ -217,7 +218,11 @@ export default function OfficePage() {
   const [isOfficeHoursOpen, setIsOfficeHoursOpen] = useState(false)
   const [isSpaceSettingsOpen, setIsSpaceSettingsOpen] = useState(false)
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false)
+  const [isActivitiesOpen, setIsActivitiesOpen] = useState(false)
+  const [isMeetingChatsOpen, setIsMeetingChatsOpen] = useState(false)
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false)
   const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false)
+  const [officeNotifications, setOfficeNotifications] = useState<AppNotification[]>([])
 
   // Chat & Notification states
   const [isDirectChatOpen, setIsDirectChatOpen] = useState(false)
@@ -448,16 +453,21 @@ export default function OfficePage() {
           })
       })
       .catch(() => {})
-    roomService
-      .contacts()
-      .then((list) => {
-        if (alive) setContacts(list.filter((c) => c.user_id !== me?.id))
-      })
-      .catch(() => {})
+    const refreshContacts = () => {
+      roomService
+        .contacts()
+        .then((list) => {
+          if (alive) setContacts(list.filter((c) => c.user_id !== me?.id))
+        })
+        .catch(() => {})
+    }
+    refreshContacts()
+    const contactsIv = window.setInterval(refreshContacts, 5000)
     return () => {
       alive = false
+      window.clearInterval(contactsIv)
     }
-  }, [me?.id])
+  }, [me?.id, isDirectChatOpen])
 
   useEffect(() => {
     roomLocksRef.current = roomLocks
@@ -1552,6 +1562,10 @@ export default function OfficePage() {
 
   // Room chat key & backend room UUID matching
   const currentRoomDisplayName = activeChannelName || (activeZone && activeZone !== 'Reception Area' ? activeZone : 'Meeting Room 1')
+  const isAnnouncementsChannel = currentRoomDisplayName.trim().toLowerCase() === '# announcements'
+  const canPostInCurrentRoom =
+    !isAnnouncementsChannel ||
+    ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEAM_LEAD'].includes((me?.role || '').toUpperCase())
   const matchedBackendRoom = useMemo(
     () => backendRooms.find((r) => r.name.toLowerCase() === currentRoomDisplayName.toLowerCase()) ?? null,
     [backendRooms, currentRoomDisplayName],
@@ -1711,6 +1725,28 @@ export default function OfficePage() {
     () => Object.fromEntries(presences.map((p) => [p.user_id, p.status])),
     [presences],
   )
+  const zoneOccupantCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    if (activeZone && !isLocalAway) counts[activeZone] = (counts[activeZone] || 0) + 1
+    activeFloorPresences.forEach((p) => {
+      if (p.current_desk) counts[p.current_desk] = (counts[p.current_desk] || 0) + 1
+    })
+    return counts
+  }, [activeZone, isLocalAway, activeFloorPresences])
+
+  useEffect(() => {
+    if (!isActivitiesOpen) return
+    let alive = true
+    notificationService
+      .list(false)
+      .then((rows) => {
+        if (alive) setOfficeNotifications(rows)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [isActivitiesOpen])
   // Scope remote screen shares strictly to colleagues currently in the caller's nearby proximity/cabin call.
   const nearbyRemoteScreen = (() => {
     for (const p of nearbyPresences) {
@@ -1987,47 +2023,72 @@ export default function OfficePage() {
 
       {/* 2. BODY: LEFT SIDEBAR + MAIN STAGE */}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-        <aside
-          style={{
-            width: 244,
-            backgroundColor: '#ffffff',
-            color: '#1e293b',
-            borderRight: '1px solid #e2e8f0',
-            display: 'flex',
-            flexDirection: 'column',
-            overflowY: 'auto',
-            padding: '16px 12px',
-            fontSize: 13,
-            flexShrink: 0,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setIsQuickSearchOpen(true)}
+        {isSidebarOpen && (
+          <aside
             style={{
+              width: 244,
+              backgroundColor: '#ffffff',
+              color: '#1e293b',
+              borderRight: '1px solid #e2e8f0',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '8px 12px',
-              backgroundColor: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: 8,
-              cursor: 'pointer',
-              marginBottom: 16,
+              flexDirection: 'column',
+              overflowY: 'auto',
+              padding: '16px 12px',
+              fontSize: 13,
+              flexShrink: 0,
             }}
           >
-            <span style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#94a3b8', fontSize: 12 }}>
-              <Search size={14} /> Search
-            </span>
-            <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>⌘ K</span>
-          </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 16 }}>
+              <button
+                type="button"
+                onClick={() => setIsQuickSearchOpen(true)}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '8px 12px',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#94a3b8', fontSize: 12 }}>
+                  <Search size={14} /> Search
+                </span>
+                <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>⌘ K</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Close office sidebar"
+                title="Close sidebar"
+                onClick={() => setIsSidebarOpen(false)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 8,
+                  border: '1px solid #e2e8f0',
+                  backgroundColor: '#f8fafc',
+                  color: '#64748b',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
 
           {!isGuestUser && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-              <button type="button" onClick={() => setIsAnalyticsOpen(true)} style={sideLinkBtn}>🔔 Activities</button>
-              <button type="button" onClick={() => { setViewMode('call'); setIsCallChatOpen(true) }} style={sideLinkBtn}>💬 Past Meeting Chats</button>
+              <button type="button" onClick={() => setIsActivitiesOpen(true)} style={sideLinkBtn}>🔔 Activities</button>
+              <button type="button" onClick={() => setIsMeetingChatsOpen(true)} style={sideLinkBtn}>💬 Meeting Chats</button>
               <button type="button" onClick={() => navigate(`${base}/list`)} style={sideLinkBtn}>📹 Rooms Directory</button>
-              <button type="button" onClick={() => setIsOfficeHoursOpen(true)} style={sideLinkBtn}>📅 Today&apos;s Calendar</button>
+              <button type="button" onClick={() => setIsCalendarOpen(true)} style={sideLinkBtn}>📅 Today&apos;s Schedule</button>
             </div>
           )}
 
@@ -2038,6 +2099,7 @@ export default function OfficePage() {
                 const z = OFFICE_ZONES.find((oz) => oz.id === r.id)
                 const isCurrent = activeZone === r.name
                 const isLockedRoom = Boolean(roomLocks[r.name]?.is_locked)
+                const zoneCount = zoneOccupantCounts[r.name] || 0
                 return (
                   <button
                     key={r.id}
@@ -2065,6 +2127,11 @@ export default function OfficePage() {
                   >
                     <span>{r.icon}</span>
                     <span style={{ flex: 1 }}>{r.name}</span>
+                    {zoneCount > 0 && (
+                      <span style={{ fontSize: 10, fontWeight: 700, backgroundColor: isCurrent ? '#dbeafe' : '#f1f5f9', color: isCurrent ? '#1d4ed8' : '#475569', padding: '1px 6px', borderRadius: 99 }}>
+                        {zoneCount}
+                      </span>
+                    )}
                     {isLockedRoom && <Lock size={12} color="#d97706" />}
                   </button>
                 )
@@ -2082,7 +2149,6 @@ export default function OfficePage() {
                     type="button"
                     onClick={() => {
                       setActiveChannelName(ch)
-                      setViewMode('call')
                       setIsCallChatOpen(true)
                     }}
                     style={{
@@ -2098,9 +2164,39 @@ export default function OfficePage() {
             </div>
           )}
         </aside>
+        )}
 
         {/* MAIN STAGE */}
         <div style={{ flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: '#f8fafc' }}>
+          {!isSidebarOpen && (
+            <button
+              type="button"
+              aria-label="Open office sidebar"
+              title="Open office menu"
+              onClick={() => setIsSidebarOpen(true)}
+              style={{
+                position: 'absolute',
+                top: 14,
+                left: 14,
+                zIndex: 25,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '7px 12px',
+                borderRadius: 10,
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                color: '#1e293b',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
+              }}
+            >
+              <ChevronRight size={15} />
+              <span>Office Menu</span>
+            </button>
+          )}
           {viewMode === 'space' ? (
             <div ref={stageRef} style={{ width: '100%', height: '100%', backgroundColor: '#f8fafc', overflow: 'hidden', position: 'relative' }}>
               <div
@@ -2534,23 +2630,6 @@ export default function OfficePage() {
                   </div>
                 )}
               </div>
-
-              {isCallChatOpen && (
-                <RoomChatSidebar
-                  roomName={currentRoomDisplayName}
-                  messages={currentRoomMessages}
-                  sending={isSendingRoomMsg}
-                  onSendMessage={handleSendRoomMessage}
-                  onClose={() => setIsCallChatOpen(false)}
-                  onEnableNotifications={() => void handleEnableNotifications()}
-                  onPreviewImage={(url, gallery, idx = 0) =>
-                    setPreviewLightbox({
-                      images: gallery && gallery.length > 0 ? gallery : [{ url }],
-                      index: gallery && gallery.length > 0 ? Math.max(0, Math.min(idx, gallery.length - 1)) : 0,
-                    })
-                  }
-                />
-              )}
             </div>
           )}
 
@@ -2633,6 +2712,27 @@ export default function OfficePage() {
             />
           )}
         </div>
+        {isCallChatOpen && (
+          <RoomChatSidebar
+            roomName={currentRoomDisplayName}
+            messages={currentRoomMessages}
+            sending={isSendingRoomMsg}
+            canSendMessage={canPostInCurrentRoom}
+            readOnlyNotice="Only Admins, Managers, and Team Leads can post in # announcements."
+            onSendMessage={handleSendRoomMessage}
+            onClose={() => {
+              setIsCallChatOpen(false)
+              setActiveChannelName(null)
+            }}
+            onEnableNotifications={() => void handleEnableNotifications()}
+            onPreviewImage={(url, gallery, idx = 0) =>
+              setPreviewLightbox({
+                images: gallery && gallery.length > 0 ? gallery : [{ url }],
+                index: gallery && gallery.length > 0 ? Math.max(0, Math.min(idx, gallery.length - 1)) : 0,
+              })
+            }
+          />
+        )}
       </div>
 
       {/* 3. BOTTOM CALL CONTROLS DOCK (Cohesive light surface) */}
@@ -2767,6 +2867,9 @@ export default function OfficePage() {
         </div>
 
         {/* Right: Chat + Captions + Apps + Leave */}
+        {(() => {
+          const totalUnreadDm = contacts.reduce((sum, c) => sum + (c.unread_count ?? 0), 0)
+          return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
           <button
             type="button"
@@ -2774,9 +2877,33 @@ export default function OfficePage() {
               if (viewMode === 'call') setIsCallChatOpen((v) => !v)
               else setIsDirectChatOpen(true)
             }}
-            style={{ ...dockItemBtn, color: (viewMode === 'call' ? isCallChatOpen : isDirectChatOpen) ? '#2563eb' : '#475569' }}
+            style={{ ...dockItemBtn, position: 'relative', color: (viewMode === 'call' ? isCallChatOpen : isDirectChatOpen) ? '#2563eb' : '#475569' }}
           >
             <MessageSquare size={20} />
+            {totalUnreadDm > 0 && (
+              <span
+                aria-label={`${totalUnreadDm} unread direct messages`}
+                style={{
+                  position: 'absolute',
+                  top: -2,
+                  right: -4,
+                  minWidth: 16,
+                  height: 16,
+                  padding: '0 4px',
+                  borderRadius: 99,
+                  backgroundColor: '#ef4444',
+                  color: '#ffffff',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '1.5px solid #ffffff',
+                }}
+              >
+                {totalUnreadDm > 99 ? '99+' : totalUnreadDm}
+              </span>
+            )}
             <span style={dockLabel}>Chat</span>
           </button>
 
@@ -2797,6 +2924,8 @@ export default function OfficePage() {
             <span style={{ ...dockLabel, color: '#ef4444', fontWeight: 600 }}>Leave</span>
           </button>
         </div>
+          )
+        })()}
       </footer>
 
       {/* Enable Notifications Floating Card */}
@@ -3413,6 +3542,10 @@ export default function OfficePage() {
         orgSlug={org?.slug || 'office'}
         basePath={base}
         contacts={contacts}
+        presences={presences}
+        rooms={backendRooms}
+        roomLocks={roomLocks}
+        notifications={officeNotifications}
         activeOnlineCount={presences.filter((p) => p.status !== 'OFFLINE').length + 1}
         isUserPrefOpen={isUserPrefOpen}
         onCloseUserPref={() => setIsUserPrefOpen(false)}
@@ -3424,6 +3557,12 @@ export default function OfficePage() {
         onCloseSpaceSettings={() => setIsSpaceSettingsOpen(false)}
         isAnalyticsOpen={isAnalyticsOpen}
         onCloseAnalytics={() => setIsAnalyticsOpen(false)}
+        isActivitiesOpen={isActivitiesOpen}
+        onCloseActivities={() => setIsActivitiesOpen(false)}
+        isMeetingChatsOpen={isMeetingChatsOpen}
+        onCloseMeetingChats={() => setIsMeetingChatsOpen(false)}
+        isCalendarOpen={isCalendarOpen}
+        onCloseCalendar={() => setIsCalendarOpen(false)}
         isQuickSearchOpen={isQuickSearchOpen}
         onCloseQuickSearch={() => setIsQuickSearchOpen(false)}
         onSelectZone={(z) => {
@@ -3433,6 +3572,17 @@ export default function OfficePage() {
         onSelectContact={(c) => {
           setSelectedContact(c)
           setIsDirectChatOpen(true)
+        }}
+        onSelectRoomChat={(roomName) => {
+          setActiveChannelName(roomName)
+          setIsCallChatOpen(true)
+        }}
+        onOpenDirectChat={() => setIsDirectChatOpen(true)}
+        onJoinRoom={(roomId) => navigate(`${base}/meet/${roomId}`)}
+        onNavigateRooms={() => navigate(`${base}/list`)}
+        onMarkNotificationRead={(id) => {
+          setOfficeNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)))
+          void notificationService.markRead(id).catch(() => {})
         }}
         onNavigateMembers={() => navigate(`${base}/members`)}
         onNotify={notify}

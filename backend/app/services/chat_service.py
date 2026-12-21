@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import timedelta, timezone
 import uuid
 
 from sqlalchemy import select
@@ -7,9 +7,18 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.chat_message import ChatMessage
+from app.models.enums import UserRole
 from app.models.notification import Notification, NotificationEventType
 from app.models.room import Room, RoomAllowedMember
 from app.models.user import User
+
+_ANNOUNCEMENTS_CHANNEL_NAME = "# announcements"
+_ANNOUNCEMENT_POST_ROLES = (
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.MANAGER,
+    UserRole.TEAM_LEAD,
+)
 from app.repositories.chat_repository import ChatRepository
 from app.repositories.notification_repository import NotificationRepository
 from app.schemas.chat import ContactResponse, MessageResponse
@@ -35,7 +44,7 @@ class ChatService:
         return MessageResponse(
             id=msg.id, room_id=msg.room_id, sender_user_id=msg.sender_user_id,
             sender_name=_sender_name(first, last, full_name, email), recipient_user_id=msg.recipient_user_id,
-            text=msg.text, is_direct=msg.is_direct, created_at=msg.created_at,
+            text=msg.text, is_direct=msg.is_direct, created_at=msg.created_at, read_at=msg.read_at,
         )
 
     def _room_or_404(self, room_id: uuid.UUID) -> Room:
@@ -61,7 +70,12 @@ class ChatService:
         return [self._row_to_response(r) for r in self.repo.room_messages(self.organization_id, room_id)]
 
     def send_room_message(self, room_id: uuid.UUID, text: str) -> MessageResponse:
-        self._room_or_404(room_id)
+        room = self._room_or_404(room_id)
+        if (
+            room.name.strip().lower() == _ANNOUNCEMENTS_CHANNEL_NAME
+            and self.user.role not in _ANNOUNCEMENT_POST_ROLES
+        ):
+            raise ForbiddenError("Only Admins, Managers, and Team Leads can post in # announcements")
         msg = self.repo.add(ChatMessage(
             organization_id=self.organization_id, sender_user_id=self.user.id,
             room_id=room_id, text=text, is_direct=False,
@@ -83,6 +97,14 @@ class ChatService:
 
     def list_direct_messages(self, user_id: uuid.UUID) -> list[MessageResponse]:
         self._resolve_contact(user_id)
+        marked = self.repo.mark_direct_messages_read(
+            self.organization_id,
+            sender_user_id=user_id,
+            recipient_user_id=self.user.id,
+            read_at=clock.utcnow(),
+        )
+        if marked:
+            self.db.commit()
         return [self._row_to_response(r) for r in self.repo.direct_messages(self.organization_id, self.user.id, user_id)]
 
     def _own_display_name(self) -> str:
@@ -122,7 +144,9 @@ class ChatService:
 
     def contacts(self) -> list[ContactResponse]:
         guest_active_since = clock.utcnow() - timedelta(seconds=90)
-        out = []
+        unread_counts = self.repo.unread_direct_counts(self.organization_id, self.user.id)
+        latest_times = self.repo.latest_direct_timestamps(self.organization_id, self.user.id)
+        out: list[ContactResponse] = []
         for uid, first, last, full_name, email, role, dept_name in self.repo.contacts(
             self.organization_id, self.user.id, guest_active_since=guest_active_since
         ):
@@ -133,6 +157,17 @@ class ChatService:
                     email=email,
                     role=role,
                     department_name=dept_name,
+                    unread_count=unread_counts.get(uid, 0),
+                    last_message_at=latest_times.get(uid),
                 )
             )
+
+        def _sort_key(c: ContactResponse) -> tuple[int, float, str]:
+            ts = c.last_message_at
+            if ts is None:
+                return (1, 0.0, c.name.lower())
+            aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+            return (0, -aware.timestamp(), c.name.lower())
+
+        out.sort(key=_sort_key)
         return out

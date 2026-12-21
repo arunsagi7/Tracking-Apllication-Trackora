@@ -3,15 +3,16 @@
 from datetime import datetime, timedelta, timezone
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.core.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
+from app.models.chat_message import ChatMessage
 from app.models.employee import Employee
 from app.models.enums import UserRole
 from app.models.presence import Presence, PresenceStatus
-from app.models.room import RoomKnockRequest, RoomLock
+from app.models.room import Room, RoomKnockRequest, RoomLock
 from app.models.user import User
 from app.schemas.room import RoomKnockResponse, RoomLocksSnapshot, RoomLockState
 
@@ -152,6 +153,79 @@ def reconcile_room_locks(db: Session, organization_id: uuid.UUID, now: datetime 
     if changed:
         db.flush()
     return changed
+
+
+FLOOR_CABIN_NAMES = frozenset(
+    {
+        "Cabin 1",
+        "Cabin 2",
+        "Cabin 3",
+        "Cabin 4",
+        "Cabin 5",
+        "War Room",
+        "Reception Area",
+    }
+)
+_INTERNAL_FLOOR_DESCRIPTIONS = frozenset(
+    {
+        "Virtual office space",
+        "Virtual office shared space",
+    }
+)
+
+
+def reconcile_empty_floor_cabin_chats(
+    db: Session,
+    organization_id: uuid.UUID,
+    now: datetime | None = None,
+    exclude_user_id: uuid.UUID | None = None,
+    only_room_names: set[str] | None = None,
+) -> int:
+    """Delete transient chat messages in floor cabins that have zero active occupants.
+
+    Channels (# announcements, # general, # introductions) and Team Meeting Rooms
+    are never touched so org channels and scheduled meeting histories remain intact.
+    """
+    target_names = (only_room_names & FLOOR_CABIN_NAMES) if only_room_names is not None else FLOOR_CABIN_NAMES
+    if not target_names:
+        return 0
+
+    cabin_rooms = db.execute(
+        select(Room.id, Room.name).where(
+            Room.organization_id == organization_id,
+            Room.name.in_(target_names),
+            Room.description.in_(_INTERNAL_FLOOR_DESCRIPTIONS),
+        )
+    ).all()
+    if not cabin_rooms:
+        return 0
+
+    check_now = now or clock.utcnow()
+    presences = db.scalars(
+        select(Presence).where(Presence.organization_id == organization_id)
+    ).all()
+    occupied_cabins: set[str] = set()
+    for pres in presences:
+        if exclude_user_id is not None and pres.user_id == exclude_user_id:
+            continue
+        if pres.current_desk in FLOOR_CABIN_NAMES and _is_active_occupant(pres, check_now):
+            occupied_cabins.add(pres.current_desk)
+
+    empty_room_ids = [rid for rid, rname in cabin_rooms if rname not in occupied_cabins]
+    if not empty_room_ids:
+        return 0
+
+    res = db.execute(
+        delete(ChatMessage).where(
+            ChatMessage.organization_id == organization_id,
+            ChatMessage.room_id.in_(empty_room_ids),
+            ChatMessage.is_direct.is_(False),
+        )
+    )
+    deleted = int(res.rowcount or 0)
+    if deleted:
+        db.flush()
+    return deleted
 
 
 class RoomLockService:

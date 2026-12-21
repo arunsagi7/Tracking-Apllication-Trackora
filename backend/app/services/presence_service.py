@@ -15,7 +15,7 @@ from app.models.user import User
 from app.repositories.notification_repository import NotificationRepository
 from app.repositories.presence_repository import PresenceRepository
 from app.schemas.presence import PresenceResponse, PresenceUpdate, VisitResult
-from app.services.room_lock_service import reconcile_room_locks
+from app.services.room_lock_service import FLOOR_CABIN_NAMES, reconcile_empty_floor_cabin_chats, reconcile_room_locks
 
 _STALE_SECONDS = 90
 VISIT_TITLE = "Coming to you"
@@ -191,6 +191,7 @@ class PresenceService:
         self.db.flush()
         if status == PresenceStatus.OFFLINE:
             reconcile_room_locks(self.db, self.organization_id, now=now)
+            reconcile_empty_floor_cabin_chats(self.db, self.organization_id, now=now)
 
     def list(self) -> list[PresenceResponse]:
         # Make sure the caller has an active presence row when viewing the floor,
@@ -204,6 +205,8 @@ class PresenceService:
         pres.updated_at = now
         self.db.flush()
         active_worker_ids = self._sync_active_work_sessions(now)
+        if reconcile_empty_floor_cabin_chats(self.db, self.organization_id, now=now):
+            self.db.commit()
         return [
             self._to_response(r, now=now, active_worker_ids=active_worker_ids)
             for r in self.repo.list_with_user(self.organization_id)
@@ -212,6 +215,21 @@ class PresenceService:
     def update(self, data: PresenceUpdate) -> PresenceResponse:
         now = clock.utcnow()
         pres = self._ensure_own()
+        previous_desk = pres.current_desk
+        if (
+            data.desk is not None
+            and data.desk != previous_desk
+            and data.desk in FLOOR_CABIN_NAMES
+            and data.status != PresenceStatus.OFFLINE
+        ):
+            # Clear stale conversation from a previously empty cabin just before entering it.
+            reconcile_empty_floor_cabin_chats(
+                self.db,
+                self.organization_id,
+                now=now,
+                exclude_user_id=self.user.id,
+                only_room_names={data.desk},
+            )
         if data.status is not None:
             pres.status = data.status
         if data.x is not None:
@@ -235,6 +253,7 @@ class PresenceService:
         pres.updated_at = now
         self.db.flush()
         reconcile_room_locks(self.db, self.organization_id, now=now)
+        reconcile_empty_floor_cabin_chats(self.db, self.organization_id, now=now)
         self.db.commit()
         row = self.repo.row_for_user(self.organization_id, self.user.id)
         return self._to_response(row, now=now)

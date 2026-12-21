@@ -21,6 +21,7 @@ class MessageResponse(InputModel):
     text: str
     is_direct: bool
     created_at: datetime
+    read_at: datetime | None = None
 
 
 class ContactResponse(InputModel):
@@ -29,3 +30,5 @@ class ContactResponse(InputModel):
     email: str
     role: UserRole
     department_name: str | None = None
+    unread_count: int = 0
+    last_message_at: datetime | None = None

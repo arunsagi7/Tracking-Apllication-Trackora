@@ -1212,4 +1212,200 @@ describe('Cosmos Virtual Office', () => {
       fakeLiveKitRoomFactory = null
     }
   })
+
+  it('closes and re-opens the Virtual Office left sidebar via X and Open buttons', async () => {
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('# announcements')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close office sidebar' }))
+
+    expect(screen.queryByText('# announcements')).not.toBeInTheDocument()
+    const openBtn = screen.getByRole('button', { name: 'Open office sidebar' })
+    await userEvent.click(openBtn)
+
+    expect(await screen.findByText('# announcements')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open office sidebar' })).not.toBeInTheDocument()
+  })
+
+  it('opens live Activities, Meeting Chats picker, and Today’s Schedule (9:30 AM – 6:30 PM) from sidebar', async () => {
+    const todaySchedule = new Date()
+    todaySchedule.setHours(todaySchedule.getHours() + 1)
+    roomsMock.list.mockResolvedValue({
+      items: [
+        {
+          id: 'r-main',
+          organization_id: 'org-1',
+          name: 'Main Office',
+          type: 'TEMPORARY',
+          capacity: 50,
+          description: 'Virtual office shared space',
+          created_by_user_id: 'u-admin',
+          scheduled_at: null,
+          created_at: '2026-12-21T09:00:00Z',
+          updated_at: '2026-12-21T09:00:00Z',
+        },
+        {
+          id: 'r-team',
+          organization_id: 'org-1',
+          name: 'Tech Sync',
+          type: 'TEMPORARY',
+          capacity: 20,
+          description: 'Daily review',
+          created_by_user_id: 'u-admin',
+          created_by_name: 'Admin User',
+          scheduled_at: todaySchedule.toISOString(),
+          is_restricted: false,
+          can_join_directly: true,
+          created_at: '2026-12-21T09:30:00Z',
+          updated_at: '2026-12-21T09:30:00Z',
+        },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+      pages: 1,
+    })
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    // 1. Activities opens live feed (not static "Office Zones: 37")
+    await userEvent.click(await screen.findByRole('button', { name: /Activities/i }))
+    const actDialog = await screen.findByRole('dialog', { name: 'Office Activity' })
+    expect(within(actDialog).getByText(/Charu Latha/)).toBeInTheDocument()
+    await userEvent.click(within(actDialog).getByRole('button', { name: 'Close' }))
+
+    // 2. Today's Schedule shows 9:30 AM – 6:30 PM hours + scheduled room
+    await userEvent.click(screen.getByRole('button', { name: /Today's Schedule/i }))
+    const calDialog = await screen.findByRole('dialog', { name: "Today's Schedule" })
+    expect(within(calDialog).getByText(/9:30 AM – 6:30 PM/)).toBeInTheDocument()
+    expect(within(calDialog).getByText('Tech Sync')).toBeInTheDocument()
+    await userEvent.click(within(calDialog).getByRole('button', { name: 'Close' }))
+
+    // 3. Meeting Chats lets user select a channel or meeting room, while hiding floor cabins
+    await userEvent.click(screen.getByRole('button', { name: /Meeting Chats/i }))
+    const chatPicker = await screen.findByRole('dialog', { name: 'Meeting & Room Chats' })
+    expect(within(chatPicker).getByRole('button', { name: '# announcements' })).toBeInTheDocument()
+    expect(within(chatPicker).queryByText('Office Cabins')).not.toBeInTheDocument()
+    expect(within(chatPicker).queryByRole('button', { name: /Cabin 3/ })).not.toBeInTheDocument()
+    await userEvent.click(within(chatPicker).getByRole('button', { name: /Tech Sync/i }))
+    expect(await screen.findByText('Message Tech Sync')).toBeInTheDocument()
+  })
+
+  it('keeps Space floor view when opening Channels and makes # announcements read-only for Employees', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-emp',
+        organization_id: 'org-1',
+        email: 'charu@trackora.test',
+        role: 'EMPLOYEE',
+        is_active: true,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+        organization: { id: 'org-1', name: 'Trackora HQ', slug: 'trackora-hq' },
+        employee_id: null,
+        department_id: null,
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('# announcements')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '# announcements' }))
+
+    // Floor map stays visible (no automatic switch to Call avatar stage)
+    expect(screen.getByText('Desk 1')).toBeInTheDocument()
+    expect(await screen.findByText('Only Admins, Managers, and Team Leads can post in # announcements.')).toBeInTheDocument()
+    expect(document.querySelector('[contenteditable="true"]')).toBeNull()
+
+    // Employees can still post normally in # general while staying in Space view
+    await userEvent.click(screen.getByRole('button', { name: '# general' }))
+    expect(screen.getByText('Desk 1')).toBeInTheDocument()
+    expect(await screen.findByText('Message # general')).toBeInTheDocument()
+    expect(document.querySelector('[contenteditable="true"]')).toBeTruthy()
+  })
+
+  it('shows Sent tick, Seen text without double tick, unread badges, and latest-message sorting in Direct Messages', async () => {
+    roomsMock.contacts.mockResolvedValue([
+      {
+        user_id: 'u-3',
+        name: 'Yogesh Kumar',
+        email: 'yogesh@trackora.test',
+        role: 'EMPLOYEE',
+        department_name: 'Tech',
+        unread_count: 2,
+        last_message_at: '2026-12-21T12:20:00Z',
+      },
+      {
+        user_id: 'u-2',
+        name: 'Charu Latha',
+        email: 'charu@trackora.test',
+        role: 'EMPLOYEE',
+        department_name: 'Sales',
+        unread_count: 0,
+        last_message_at: '2026-12-21T12:35:00Z',
+      },
+    ])
+    roomsMock.directMessages.mockResolvedValue([
+      {
+        id: 'dm-1',
+        room_id: null,
+        sender_user_id: 'u-admin',
+        sender_name: 'Admin User',
+        recipient_user_id: 'u-2',
+        text: 'Already read',
+        is_direct: true,
+        created_at: '2026-12-21T12:30:00Z',
+        read_at: '2026-12-21T12:31:00Z',
+      },
+      {
+        id: 'dm-2',
+        room_id: null,
+        sender_user_id: 'u-admin',
+        sender_name: 'Admin User',
+        recipient_user_id: 'u-2',
+        text: 'Just sent',
+        is_direct: true,
+        created_at: '2026-12-21T12:32:00Z',
+        read_at: null,
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <OfficePage />
+      </MemoryRouter>,
+    )
+
+    // Bottom dock Chat icon surfaces total unread DM count
+    expect(await screen.findByLabelText('2 unread direct messages')).toBeInTheDocument()
+
+    // Open Office Messages drawer
+    await userEvent.click(screen.getByRole('button', { name: /Chat$/i }))
+    expect(await screen.findByText('Already read')).toBeInTheDocument()
+
+    // Seen renders text only (no double-tick SVG), while Sent keeps single tick SVG
+    const seenEl = screen.getByLabelText('Seen')
+    expect(seenEl).toHaveTextContent('Seen')
+    expect(seenEl.querySelector('svg')).toBeNull()
+    expect(screen.getByLabelText('Sent')).toBeInTheDocument()
+
+    // Teammate with newer last_message_at (Charu) appears ABOVE older chat (Yogesh)
+    const teammatesCol = screen.getByText('TEAMMATES').closest('div')?.parentElement as HTMLElement
+    const charuBtn = within(teammatesCol).getByRole('button', { name: /Charu Latha/i })
+    const yogeshBtn = within(teammatesCol).getByRole('button', { name: /Yogesh Kumar/i })
+    expect(charuBtn.compareDocumentPosition(yogeshBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(teammatesCol).getByTitle('2 unread messages')).toBeInTheDocument()
+  })
 })

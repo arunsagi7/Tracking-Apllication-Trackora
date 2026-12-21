@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MessageSquare, RefreshCw, Send, X } from 'lucide-react'
+import { Check, MessageSquare, RefreshCw, Send, X } from 'lucide-react'
 import { roomService } from '@/services/roomService'
 import { useAuthStore } from '@/stores/authStore'
 import type { ChatMessage, Contact, PresenceStatus } from '@/types/room'
@@ -26,7 +26,12 @@ export function DirectChatDrawer({
   const [sendError, setSendError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
-  const contactList = contacts ?? []
+  const contactList = [...(contacts ?? [])].sort((a, b) => {
+    const ta = a.last_message_at ? Date.parse(a.last_message_at) : 0
+    const tb = b.last_message_at ? Date.parse(b.last_message_at) : 0
+    if (tb !== ta) return tb - ta
+    return (a.name || a.email).localeCompare(b.name || b.email)
+  })
   const fetchingContacts = open && contacts === null
   const activeContact =
     (manualPick && manualPick.baseId === selectedContact?.user_id ? manualPick.contact : null) ??
@@ -37,16 +42,21 @@ export function DirectChatDrawer({
   useEffect(() => {
     if (!open) return
     let alive = true
-    roomService
-      .contacts()
-      .then((list) => {
-        if (alive) setContacts(list.filter((c) => c.user_id !== me?.id))
-      })
-      .catch(() => {
-        if (alive) setContacts([])
-      })
+    const loadContacts = () => {
+      roomService
+        .contacts()
+        .then((list) => {
+          if (alive) setContacts(list.filter((c) => c.user_id !== me?.id))
+        })
+        .catch(() => {
+          if (alive) setContacts((prev) => prev ?? [])
+        })
+    }
+    loadContacts()
+    const iv = window.setInterval(loadContacts, 3000)
     return () => {
       alive = false
+      window.clearInterval(iv)
     }
   }, [open, me?.id])
 
@@ -58,7 +68,11 @@ export function DirectChatDrawer({
       roomService
         .directMessages(activeUserId)
         .then((rows) => {
-          if (alive) setMessages(rows)
+          if (!alive) return
+          setMessages(rows)
+          setContacts((prev) =>
+            prev ? prev.map((c) => (c.user_id === activeUserId ? { ...c, unread_count: 0 } : c)) : prev,
+          )
         })
         .catch(() => {})
     }
@@ -83,6 +97,11 @@ export function DirectChatDrawer({
     try {
       const msg = await roomService.sendDirect(activeUserId, text)
       setMessages((prev) => [...prev, msg])
+      setContacts((prev) =>
+        prev
+          ? prev.map((c) => (c.user_id === activeUserId ? { ...c, last_message_at: msg.created_at } : c))
+          : prev,
+      )
     } catch {
       setInputText(text)
       setSendError('Could not send message. Please try again.')
@@ -156,9 +175,30 @@ export function DirectChatDrawer({
                         }}
                       />
                     </div>
-                    <span style={{ fontSize: 12, fontWeight: isSelected ? 600 : 500, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <span style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: isSelected ? 600 : 500, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {c.name || c.email.split('@')[0]}
                     </span>
+                    {!isSelected && (c.unread_count ?? 0) > 0 && (
+                      <span
+                        title={`${c.unread_count} unread message${c.unread_count === 1 ? '' : 's'}`}
+                        style={{
+                          minWidth: 18,
+                          height: 18,
+                          padding: '0 5px',
+                          borderRadius: 99,
+                          backgroundColor: '#1677ff',
+                          color: '#ffffff',
+                          fontSize: 10,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {c.unread_count}
+                      </span>
+                    )}
                   </button>
                 )
               })
@@ -214,8 +254,22 @@ export function DirectChatDrawer({
                               ),
                             )}
                           </div>
-                          <span style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>
-                            {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          <span style={{ fontSize: 10, color: '#94a3b8', marginTop: 3, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <span>{new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                            {isMe &&
+                              (msg.read_at ? (
+                                <span
+                                  title={`Seen at ${new Date(msg.read_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                                  aria-label="Seen"
+                                  style={{ color: '#0284c7', fontWeight: 600 }}
+                                >
+                                  Seen
+                                </span>
+                              ) : (
+                                <span title="Sent" aria-label="Sent" style={{ display: 'inline-flex', alignItems: 'center', color: '#94a3b8' }}>
+                                  <Check size={12} strokeWidth={2.2} />
+                                </span>
+                              ))}
                           </span>
                         </div>
                       )
