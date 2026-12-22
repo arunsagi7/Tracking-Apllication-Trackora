@@ -80,7 +80,7 @@ export function BulkUploadTasksModal({ employees, onClose, onDone }: Props) {
     <Modal title="Bulk upload tasks" description="Create many tasks at once from a CSV file." onClose={onClose} busy={busy}>
       <div className="space-y-4 px-6 py-5">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-medium text-white shadow-card hover:bg-brand-700">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#D14E9A] px-3.5 py-2 text-sm font-medium text-white shadow-card hover:bg-[#B83681]">
             <FileUp size={16} aria-hidden /> Choose CSV file
             <input type="file" accept=".csv,text/csv" className="sr-only" aria-label="CSV file" onChange={(e) => void onFile(e)} disabled={busy} />
           </label>
@@ -137,7 +137,7 @@ export function BulkUploadTasksModal({ employees, onClose, onDone }: Props) {
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="secondary" onClick={onClose} disabled={busy}>{finished ? 'Close' : 'Cancel'}</Button>
           {!finished && (
-            <Button variant="primary" disabled={busy || valid.length === 0} onClick={() => void upload()}>
+            <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy || valid.length === 0} onClick={() => void upload()}>
               {busy ? 'Uploading…' : `Create ${valid.length} task${valid.length === 1 ? '' : 's'}`}
             </Button>
           )}

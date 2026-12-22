@@ -224,7 +224,7 @@ function AdminReportsPanel() {
       {/* Task Table */}
       <div className="overflow-hidden rounded-[14px] border border-[#EAECEF] bg-white shadow-[0_2px_10px_rgba(209,78,154,0.04)]">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] text-left text-xs">
+          <table className="w-full min-w-[1040px] text-left text-xs" style={{ zoom: 0.9 }}>
             <thead className="border-b border-[#F1F5F9] bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wide text-[#64748B]">
               <tr>
                 <th className="px-4 py-3">Task ID</th>

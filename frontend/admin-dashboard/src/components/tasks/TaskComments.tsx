@@ -58,7 +58,7 @@ export function TaskComments({ taskId }: { taskId: string }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
+        <Button type="submit" variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy || !text.trim()}>
           <Send size={15} aria-hidden />
         </Button>
       </form>

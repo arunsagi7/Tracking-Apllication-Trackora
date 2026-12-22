@@ -2,7 +2,7 @@
 
 Capacity metrics on the task reports, the active-session pause block, and the daily-timeline /
 assigned-hours chart endpoints. All additive — existing task behaviour is unchanged. Capacity is
-derived from the organization's attendance settings (default: Mon–Fri, 09:00–18:00 → 9h/day).
+derived from the company work schedule (default: Mon–Sat, 10h/day).
 """
 
 from datetime import datetime, timezone
@@ -34,8 +34,8 @@ def test_admin_report_has_capacity_metrics(client, org):
     ):
         assert key in summary
     assert summary["monthly_working_days"] > 0
-    # Production schedule is 8h/day, Mon–Sat (6 days), Sunday off.
-    assert summary["monthly_working_hours"] == round(summary["monthly_working_days"] * 8.0, 1)
+    # The default work schedule is 10h/day, Mon–Sat (6 days), Sunday off.
+    assert summary["monthly_working_hours"] == round(summary["monthly_working_days"] * 10.0, 1)
     assert summary["monthly_assigned_hours"] >= 8.0
     assert isinstance(summary["month_name"], str) and summary["month_name"]
 
@@ -89,8 +89,8 @@ def test_assigned_hours_shape_and_values(client, org):
     assert len(points) == 7
     today = points[-1]
     assert today["assigned_hours"] >= 8.0
-    # Capacity is 8h on a working day (Mon–Sat), 0 on Sunday.
-    assert today["capacity_hours"] in (0.0, 8.0)
+    # Capacity is 10h on a working day (Mon–Sat), 0 on Sunday.
+    assert today["capacity_hours"] in (0.0, 10.0)
 
 
 def test_timeline_scope_denied_for_other_employee(client, org):
@@ -107,21 +107,21 @@ def test_admin_can_scope_to_employee(client, org):
     assert len(r.json()) == 7
 
 
-def test_weekly_allocation_six_day_eight_hour_schedule(client, org):
+def test_weekly_allocation_six_day_ten_hour_schedule(client, org):
     w = make_staff(client, org, "EMPLOYEE", code="C-9")
     r = client.get(f"{TASKS}/reports/weekly-allocation?week_date=2026-12-11", headers=org_headers(org))
     assert r.status_code == 200
     data = r.json()
     assert data["total_working_days"] == 6
-    assert data["total_week_capacity_hours"] == 48.0 * data["active_employee_count"]
+    assert data["total_week_capacity_hours"] == 60.0 * data["active_employee_count"]
     assert data["month_working_days"] == 27
-    assert data["month_capacity_hours"] == 216.0 * data["active_employee_count"]
+    assert data["month_capacity_hours"] == 270.0 * data["active_employee_count"]
     sunday = next(d for d in data["days"] if d["day_name"] == "Sun")
     saturday = next(d for d in data["days"] if d["day_name"] == "Sat")
     assert sunday["is_working_day"] is False
     assert sunday["target_hours"] == 0.0
     assert saturday["is_working_day"] is True
-    assert saturday["target_hours"] == 8.0
+    assert saturday["target_hours"] == 10.0
     assert w["id"] in {e["id"] for e in data["employees"]}
 
 
@@ -144,7 +144,7 @@ def test_work_timeline_records_sessions_and_pauses(client, org):
     assert admin_res.status_code == 200, admin_res.text
     admin_data = admin_res.json()
     assert admin_data["view_type"] == "all_employees"
-    assert admin_data["office_schedule"]["target_work_hours"] == 8.0
+    assert admin_data["office_schedule"]["target_work_hours"] == 10.0
     emp_entry = next(e for e in admin_data["employees"] if e["actor_id"] == w["id"])
     assert len(emp_entry["events"]) >= 3
     event_types = {ev["type"] for ev in emp_entry["events"]}

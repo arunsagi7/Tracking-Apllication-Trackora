@@ -119,8 +119,21 @@ export interface TaskRequest {
   responded_at: string | null
   attachments: TaskRequestAttachment[]
   rounds: TaskRequestRound[]
+  /** How many times the requester sent the response back (HRMS rework rounds). */
+  rework_count?: number
+  /** The current round (or the first request) still has no submitted response. */
+  awaiting_response?: boolean
   created_at: string
   updated_at: string
+}
+
+/** Someone a task request can be sent to (HRMS request_recipients). */
+export interface TaskRequestRecipient {
+  kind: 'employee' | 'admin'
+  id: string
+  name: string
+  department_id: string | null
+  department_name: string
 }
 
 export interface Task {
@@ -189,6 +202,11 @@ export interface Task {
   inter_team_current_step?: number | null
   inter_team_status?: string | null
   inter_team_is_active?: boolean
+  /** Set when the step belongs to an Adops Team Flow; its final task opens after every project is approved. */
+  adops_code?: string | null
+  adops_status?: string | null
+  adops_project_order?: number | null
+  is_adops_final?: boolean
   created_at: string
   updated_at: string
 }
@@ -238,6 +256,23 @@ export interface InterTeamCreateResult {
   steps: Task[]
 }
 
+/** HRMS Adops Team Flow: projects that run side by side, then one gated final task. */
+export interface AdopsFlowCreateInput {
+  department_id: string
+  workspace_scope?: WorkspaceScope
+  projects: { project_name: string; series: InterTeamStepInput[] }[]
+  final_task: InterTeamStepInput
+}
+
+export interface AdopsFlowCreateResult {
+  adops_flow_id: string
+  adops_code: string
+  status: string
+  total_subtasks: number
+  projects: InterTeamCreateResult[]
+  final_task: Task
+}
+
 export interface RecurringTaskCreateInput extends TaskCreateInput {
   assigned_to_employee_id: string | null
   start_date: string
@@ -251,6 +286,7 @@ export interface RecurringTaskDefinition {
   project_name: string
   task_details: string
   assigned_to_employee_id: string | null
+  assignee_name?: string | null
   department_id?: string | null
   reporter_user_id?: string | null
   priority: TaskPriority
@@ -261,6 +297,7 @@ export interface RecurringTaskDefinition {
   excluded_dates: string[]
   is_active: boolean
   created_by_user_id?: string | null
+  created_by_name?: string | null
   created_at: string
 }
 
@@ -323,12 +360,25 @@ export interface TimerSession {
   is_rework_session: boolean
 }
 
+export interface ActivePause {
+  task_id: string
+  task_code: string | null
+  task_name: string | null
+  pause_type: PauseType
+  break_option: string
+  break_duration_minutes: number | null
+  reason: string
+  start_time: string
+}
+
 export interface ActiveSession {
   active: boolean
   task_id: string | null
   task_code: string | null
   task_name: string | null
   session: TimerSession | null
+  /** The task on a break or paused, when no timer is running. */
+  active_pause?: ActivePause | null
 }
 
 export interface TaskAttachment {
@@ -363,6 +413,10 @@ export type TaskActivityAction =
   | 'APPROVED' | 'REWORK_REQUESTED' | 'HOLD' | 'RELEASED_HOLD' | 'CANCELLED'
   | 'ATTACHMENT_ADDED' | 'ATTACHMENT_REMOVED'
   | 'CORRECTION_REQUESTED' | 'CORRECTION_DECIDED' | 'COMMENT'
+  | 'REQUEST_SENT' | 'REQUEST_RESPONDED' | 'REQUEST_REWORK_REQUESTED'
+  | 'REQUEST_ACCEPTED' | 'REQUEST_CLOSED'
+  | 'DEPARTMENT_REQUEST_APPROVED' | 'DEPARTMENT_REQUEST_REJECTED'
+  | 'DEPARTMENT_REQUEST_SENT'
 
 export interface TaskActivity {
   id: string
@@ -451,6 +505,21 @@ export interface AdminReportTask {
   rating: number | null
 }
 
+export interface TaskDashboardCounts {
+  monthly_assigned_hours?: number
+  monthly_working_hours?: number
+  monthly_working_days?: number
+  monthly_capacity_percentage?: number
+  month_name?: string
+  daily_work_hours?: number
+  normal_tasks?: number
+  recurring_tasks?: number
+  interteam_tasks?: number
+  in_progress?: number
+  review_pending?: number
+  awaiting_department_approval?: number
+}
+
 export interface AdminReport {
   summary: {
     total_tasks: number
@@ -459,12 +528,7 @@ export interface AdminReport {
     overdue: number
     total_hours: number
     avg_rating: number | null
-    monthly_assigned_hours?: number
-    monthly_working_hours?: number
-    monthly_working_days?: number
-    monthly_capacity_percentage?: number
-    month_name?: string
-  }
+  } & TaskDashboardCounts
   by_status: ReportStatusCount[]
   by_employee: ReportEmployeeStat[]
   by_department: ReportDepartmentStat[]
@@ -486,6 +550,8 @@ export interface AllocationPoint {
 
 export interface WeeklyAllocationTask {
   id: string
+  /** One person's share of a shared task: the same task can appear once per person. */
+  assignment_id?: string | null
   task_code: string
   sub_task_code: string | null
   task_name: string
@@ -551,6 +617,9 @@ export interface WeeklyAllocationReport {
   month_capacity_percentage: number
   month_remaining_hours: number
   month_working_days: number
+  daily_target_hours: number
+  /** 0 = Monday … 6 = Sunday */
+  working_day_indices: number[]
   days: WeeklyAllocationDay[]
   employee_days: WeeklyAllocationEmployeeDay[]
 }
@@ -563,11 +632,10 @@ export interface MyReport {
     overdue: number
     total_hours: number
     avg_rating: number | null
-    monthly_assigned_hours?: number
-    monthly_working_hours?: number
-    monthly_working_days?: number
-    monthly_capacity_percentage?: number
-    month_name?: string
+  } & TaskDashboardCounts & {
+    awaiting_requirement_requests?: number
+    awaiting_internal_requests?: number
+    awaiting_external_requests?: number
   }
   by_status: ReportStatusCount[]
   by_quality: ReportQualityCount[]
@@ -576,6 +644,7 @@ export interface MyReport {
 
 export interface MyReportTask {
   id: string
+  assignment_id?: string | null
   task_code: string
   sub_task_code: string | null
   task_name: string
@@ -690,8 +759,6 @@ export interface WorkTimelineStandardBreak {
   name: string
   start: string
   end: string
-  alt_start: string | null
-  alt_end: string | null
   duration_minutes: number
 }
 
@@ -701,6 +768,8 @@ export interface WorkTimelineOfficeSchedule {
   total_office_hours: number
   target_work_hours: number
   break_allowance_hours: number
+  break_allowance_minutes: number
+  working_days: number[]
   standard_breaks: WorkTimelineStandardBreak[]
 }
 
@@ -713,4 +782,133 @@ export interface WorkTimelineReport {
   days: WorkTimelineDayData[]
   data: WorkTimelineDayData | null
   current_day: WorkTimelineDayData | null
+}
+
+// ---- Company work schedule ----
+export interface WorkScheduleBreak {
+  name: string
+  start: string
+  end: string
+  duration_minutes: number
+}
+
+export interface WorkSchedule {
+  daily_target_hours: number
+  shift_start: string
+  shift_end: string
+  shift_hours: number
+  /** 0 = Monday … 6 = Sunday */
+  working_days: number[]
+  breaks: WorkScheduleBreak[]
+  break_allowance_minutes: number
+  break_allowance_hours: number
+  net_scheduled_minutes: number
+}
+
+export type WorkScheduleInput = Pick<WorkSchedule, 'daily_target_hours' | 'shift_start' | 'shift_end' | 'working_days'> & {
+  breaks: Pick<WorkScheduleBreak, 'name' | 'start' | 'end'>[]
+}
+
+// ---- KPI (HRMS performance report) ----
+export type TargetMetCode = 'fully_met' | 'partially_met' | 'below_average' | 'not_met'
+
+export interface PerformanceEmployee {
+  id: string
+  name: string
+  role: string | null
+  department: string
+  employee_code: string
+}
+
+export interface PerformanceMonth {
+  month_num: number
+  month_name: string
+  full_month_name: string
+  target_hours: number
+  working_days: number
+  assigned_hours: number
+  completed_hours: number
+  working_hours: number
+  effective_hours: number
+  avg_rating: number | null
+  rework_count: number
+  on_time_pct: number | null
+  target_met_status: string
+  target_met_code: TargetMetCode
+  completed_tasks_count: number
+  assigned_tasks_count: number
+}
+
+export interface PerformanceCurrentMonth {
+  month_label: string
+  as_of_date: string
+  working_days_elapsed: number
+  target_hours_to_date: number
+  assigned_tasks_count: number
+  completed_tasks_count: number
+  incomplete_tasks_count: number
+  assigned_hours: number
+  completed_hours: number
+  working_hours: number
+  avg_rating: number | null
+  rework_count: number
+}
+
+export interface PerformanceSummary {
+  daily_target_hours: number
+  working_day_indices: number[]
+  shift_start: string
+  shift_end: string
+  target_hours_per_month: number
+  total_closed_months: number
+  total_target_hours: number
+  total_assigned_hours: number
+  total_completed_hours: number
+  fully_met_count: number
+  partially_met_count: number
+  below_avg_count: number
+  not_met_count: number
+  met_target_months: number
+  consistency_text: string
+  consistency_percentage: number
+  overall_avg_rating: number | null
+  overall_on_time_pct: number | null
+  total_reworks: number
+}
+
+export interface PerformancePieSlice { name: string; value: number; color: string }
+
+export interface AnnualPerformance {
+  evaluated_year: number
+  evaluated_months_count: number
+  evaluated_period_label: string
+  presented_target_hours: number
+  total_completed_hours: number
+  capacity_percentage: number
+  capacity_score: number
+  overall_avg_rating: number | null
+  quality_percentage: number
+  quality_score: number
+  final_score: number
+  score_gap: number
+  band_name: string
+  band_code: string
+  band_color: string
+  assessment_summary: string
+  total_reworks: number
+  overall_on_time_pct: number | null
+  score_pie_data: PerformancePieSlice[]
+  target_met_pie_data: PerformancePieSlice[]
+}
+
+export interface PerformanceReport {
+  year: number
+  available_years: number[]
+  is_admin: boolean
+  target_employee: PerformanceEmployee
+  employees: PerformanceEmployee[]
+  closed_months: PerformanceMonth[]
+  current_month: PerformanceCurrentMonth
+  summary: PerformanceSummary
+  annual_performance: AnnualPerformance
 }

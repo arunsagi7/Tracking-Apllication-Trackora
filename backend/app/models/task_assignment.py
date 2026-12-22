@@ -5,6 +5,8 @@
   all of them (see ``derive_task_status``).
 * ``InterTeamWorkflow``: the parent of an ordered chain of steps (``ITASK-n``). Every step is a normal
   ``Task`` row, so it reuses the timer, attachment and review flows. Submitting one step activates the next.
+* ``AdopsFlow``: several inter-team workflows (projects) that run in parallel (``ADOPS-n``). One more
+  single-step workflow holds the final task, which unlocks when every project is approved.
 """
 
 import uuid
@@ -13,7 +15,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import (
-    DateTime, Enum, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, SmallInteger,
+    Boolean, DateTime, Enum, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, SmallInteger,
     String, Text, UniqueConstraint, Uuid, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -67,11 +69,44 @@ class InterTeamStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class AdopsFlowStatus(StrEnum):
+    IN_PROGRESS = "in_progress"
+    FINAL_READY = "final_ready"
+    COMPLETED = "completed"
+
+
+class AdopsFlow(TimestampMixin, Base):
+    __tablename__ = "adops_flows"
+    __table_args__ = (UniqueConstraint("organization_id", "flow_code", name="uq_adops_flows_org_code"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    flow_code: Mapped[str] = mapped_column(String(30))
+    department_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"))
+    department: Mapped[str] = mapped_column(String(100), default="", server_default=text("''"))
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(
+        String(20), default=AdopsFlowStatus.IN_PROGRESS.value, server_default=text("'in_progress'")
+    )
+
+
+class InterTeamCounter(Base):
+    """The last ``IT-n`` step number issued in an organization. Numbers are never reused."""
+
+    __tablename__ = "inter_team_counters"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_number: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+
+
 class InterTeamWorkflow(TimestampMixin, Base):
     __tablename__ = "inter_team_workflows"
     __table_args__ = (
         UniqueConstraint("organization_id", "workflow_code", name="uq_inter_team_workflows_org_code"),
         Index("ix_inter_team_workflows_org_status", "organization_id", "status"),
+        Index("ix_inter_team_workflows_adops_flow", "adops_flow_id", "adops_project_order"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -86,6 +121,9 @@ class InterTeamWorkflow(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(
         String(20), default=InterTeamStatus.IN_PROGRESS.value, server_default=text("'in_progress'")
     )
+    adops_flow_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("adops_flows.id", ondelete="CASCADE"))
+    adops_project_order: Mapped[int | None] = mapped_column(SmallInteger)
+    is_adops_final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 _READY = {TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED, TaskStatus.COMPLETED}

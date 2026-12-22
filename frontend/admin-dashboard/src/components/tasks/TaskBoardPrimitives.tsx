@@ -724,7 +724,7 @@ export function BoardToolbar({
           </select>
         )}
         {showCreateButton && onCreateClick && (
-          <Button variant="primary" className="bg-[#D14E9A] hover:bg-[#b83681]" onClick={onCreateClick}>
+          <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" onClick={onCreateClick}>
             <Plus size={15} aria-hidden /> Create Task
           </Button>
         )}

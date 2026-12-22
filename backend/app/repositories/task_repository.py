@@ -102,6 +102,7 @@ class TaskRepository:
         assigned_to_employee_id: uuid.UUID | None = None,
         include_unassigned_created_by: uuid.UUID | None = None,
         department_id: uuid.UUID | None = None,
+        reporter_user_id: uuid.UUID | None = None,
         reports_to_user_id: uuid.UUID | None = None,
         created_by_department_scope: uuid.UUID | None = None,
         unassigned_only: bool = False,
@@ -121,7 +122,10 @@ class TaskRepository:
                 )
             stmt = stmt.where(assigned_filter)
         if department_id is not None:
-            stmt = stmt.where(Task.department_id == department_id)
+            stmt = stmt.where(
+                or_(Task.department_id == department_id, Task.reporter_user_id == reporter_user_id)
+                if reporter_user_id is not None else Task.department_id == department_id
+            )
         if created_by_department_scope is not None:
             creator = aliased(User)
             creator_employee = aliased(Employee)
@@ -130,6 +134,7 @@ class TaskRepository:
             ).where(or_(
                 creator.role.in_((UserRole.ADMIN, UserRole.SUPER_ADMIN)),
                 (creator.role == UserRole.TEAM_LEAD) & (creator_employee.department_id == created_by_department_scope),
+                Task.reporter_user_id == reporter_user_id if reporter_user_id is not None else False,
             ))
         if reports_to_user_id is not None:
             stmt = stmt.where(or_(Employee.reports_to_user_id == reports_to_user_id,

@@ -52,6 +52,7 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "tasks_taskproject", "tasks_taskrequest", "tasks_taskrequestround",  # HRMS projects + task requests
         "tasks_taskrequestattachment",
         "task_assignments", "inter_team_workflows",  # HRMS multi-assignee tasks and inter-team workflows
+        "adops_flows", "inter_team_counters", "task_work_schedules",  # HRMS AdOps flows and work schedule
         "task_activity_logs", "task_corrections",  # Task audit + corrections (HRMS port, Phases B5/B7)
         "notifications", "rooms", "chat_messages", "presence",  # In-app notifications (HRMS port, Phase B10)
         "room_locks", "room_knock_requests",  # Virtual office: lock a room, knock to enter

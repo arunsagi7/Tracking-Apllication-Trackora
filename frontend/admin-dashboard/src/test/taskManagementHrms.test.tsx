@@ -162,14 +162,15 @@ describe('HRMS Tasks workspace integration', () => {
       total_week_assigned_hours: 0, average_week_assigned_hours: 0, total_week_capacity_hours: 0,
       week_capacity_percentage: 0, total_working_days: 0, days_meeting_target: 0, month_name: 'December',
       month_assigned_hours: 0, month_capacity_hours: 0, month_capacity_percentage: 0, month_remaining_hours: 0,
-      month_working_days: 0, days: [], employee_days: [],
+      month_working_days: 0, daily_target_hours: 10, working_day_indices: [0, 1, 2, 3, 4, 5], days: [], employee_days: [],
     })
     mockTask.workTimeline.mockResolvedValue({
       view_type: 'all_employees',
       date: '2026-12-11',
       office_schedule: {
-        start_time: '09:30', end_time: '18:30', total_office_hours: 9,
-        target_work_hours: 8, break_allowance_hours: 1, standard_breaks: [],
+        start_time: '09:00', end_time: '20:00', total_office_hours: 11, target_work_hours: 10,
+        break_allowance_hours: 0.5, break_allowance_minutes: 30, working_days: [0, 1, 2, 3, 4, 5],
+        standard_breaks: [{ name: 'Lunch', start: '13:00', end: '13:30', duration_minutes: 30 }],
       },
       employees_options: [],
       employees: [],
@@ -227,17 +228,18 @@ describe('HRMS Tasks workspace integration', () => {
       actor_name: 'All Employees', selected_employee_id: null, is_aggregate: true, active_employee_count: 1,
       employees: [{ id: 'e-zunith', name: 'Zunith', department: 'Design' }],
       week_start: '2026-12-07', week_end: '2026-12-13', week_label: '07 Dec - 13 Dec 2026',
-      total_week_assigned_hours: 0, average_week_assigned_hours: 0, total_week_capacity_hours: 48,
+      total_week_assigned_hours: 0, average_week_assigned_hours: 0, total_week_capacity_hours: 60,
       week_capacity_percentage: 0, total_working_days: 6, days_meeting_target: 0, month_name: 'December 2026',
-      month_assigned_hours: 0, month_capacity_hours: 216, month_capacity_percentage: 0, month_remaining_hours: 216,
-      month_working_days: 27, days: [], employee_days: [],
+      month_assigned_hours: 0, month_capacity_hours: 270, month_capacity_percentage: 0, month_remaining_hours: 270,
+      month_working_days: 27, daily_target_hours: 10, working_day_indices: [0, 1, 2, 3, 4, 5], days: [], employee_days: [],
     })
     mockTask.workTimeline.mockResolvedValue({
       view_type: 'all_employees',
       date: '2026-12-11',
       office_schedule: {
-        start_time: '09:30', end_time: '18:30', total_office_hours: 9,
-        target_work_hours: 8, break_allowance_hours: 1, standard_breaks: [],
+        start_time: '09:00', end_time: '20:00', total_office_hours: 11, target_work_hours: 10,
+        break_allowance_hours: 0.5, break_allowance_minutes: 30, working_days: [0, 1, 2, 3, 4, 5],
+        standard_breaks: [{ name: 'Lunch', start: '13:00', end: '13:30', duration_minutes: 30 }],
       },
       employees_options: [{ id: 'e-zunith', name: 'Zunith', department: 'Design' }],
       employees: [
@@ -308,7 +310,7 @@ describe('HRMS Tasks workspace integration', () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByText('33.3%')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('33.3% of all tracked tasks')).toBeInTheDocument())
     expect(screen.queryByText('No task in progress right now.')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /View your tasks/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Average per Employee/i })).not.toBeInTheDocument()
@@ -323,10 +325,10 @@ describe('HRMS Tasks workspace integration', () => {
     expect(screen.getByRole('option', { name: /All Employees/i })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
 
-    // Switch to Weekly Task Allocation Chart and verify 48h & 6 workdays
+    // Switch to Weekly Task Allocation Chart and verify 60h & 6 workdays
     await userEvent.click(screen.getByRole('tab', { name: 'Weekly' }))
     expect(screen.getByText('Weekly Task Allocation Chart')).toBeInTheDocument()
-    expect(screen.getByText('0h / 48h')).toBeInTheDocument()
+    expect(screen.getByText('0h / 60h')).toBeInTheDocument()
     expect(screen.getByText('0 / 6')).toBeInTheDocument()
 
     const dateButton = screen.getByRole('button', { name: /Choose a date in the week/i })
@@ -341,6 +343,9 @@ describe('HRMS Tasks workspace integration', () => {
     expect(screen.getByText('Daily Work & Break Time Overview')).toBeInTheDocument()
     expect(screen.getByText(/Timeline & Punch Sequence:/i)).toBeInTheDocument()
     expect(screen.getByText('Step-by-Step Punch History:')).toBeInTheDocument()
+    // Both charts follow the organization's work schedule.
+    expect(screen.getByText('9:00 AM – 8:00 PM')).toBeInTheDocument()
+    expect(screen.getByTitle('Scheduled Lunch (1:00 PM–1:30 PM)')).toBeInTheDocument()
     expect(screen.getAllByText(/Update documentation/i).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/15 Mins Refreshment Break/i)).toBeInTheDocument()
   })
@@ -385,14 +390,15 @@ describe('HRMS Tasks workspace integration', () => {
       total_week_assigned_hours: 0, average_week_assigned_hours: 0, total_week_capacity_hours: 0,
       week_capacity_percentage: 0, total_working_days: 0, days_meeting_target: 0, month_name: 'December',
       month_assigned_hours: 0, month_capacity_hours: 0, month_capacity_percentage: 0, month_remaining_hours: 0,
-      month_working_days: 0, days: [], employee_days: [],
+      month_working_days: 0, daily_target_hours: 10, working_day_indices: [0, 1, 2, 3, 4, 5], days: [], employee_days: [],
     })
     mockTask.workTimeline.mockResolvedValue({
       view_type: 'day',
       date: '2026-12-11',
       office_schedule: {
-        start_time: '09:30', end_time: '18:30', total_office_hours: 9,
-        target_work_hours: 8, break_allowance_hours: 1, standard_breaks: [],
+        start_time: '09:00', end_time: '20:00', total_office_hours: 11, target_work_hours: 10,
+        break_allowance_hours: 0.5, break_allowance_minutes: 30, working_days: [0, 1, 2, 3, 4, 5],
+        standard_breaks: [{ name: 'Lunch', start: '13:00', end: '13:30', duration_minutes: 30 }],
       },
       employees_options: [],
       employees: [],

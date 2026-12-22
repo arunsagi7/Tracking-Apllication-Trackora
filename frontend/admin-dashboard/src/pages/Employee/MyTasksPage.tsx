@@ -119,7 +119,7 @@ export default function MyTasksPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [creatingInterTeam, setCreatingInterTeam] = useState(false)
   const [query, setQuery] = useState('')
-  const canBeReporter = user?.role !== 'EMPLOYEE'
+  const canBeReporter = Boolean(user)
   const [filterReporter, setFilterReporter] = useState('ALL') // everything assigned to me, whoever asked for it
   const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
@@ -149,6 +149,8 @@ export default function MyTasksPage() {
     Boolean(user?.employee_id),
   )
   const canManageTeam = user?.role === 'TEAM_LEAD' || user?.role === 'MANAGER' || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
+  const canCreateTask = canManageTeam || user?.role === 'EMPLOYEE'
+  const selfAssignOnly = scope === 'mine' && !isAdmin
   const canCreateQuickInline = canManageTeam || user?.role === 'EMPLOYEE'
   const directReports = useRemote(
     `my-task-reports-${user?.id ?? 'none'}-${profile.data?.department_id ?? 'none'}`,
@@ -251,7 +253,7 @@ export default function MyTasksPage() {
       return nonExternal.filter(
         (t) =>
           !t.assignees?.length &&
-          (t.assigned_to_employee_id == null || t.status === 'NOT_STARTED' || t.status === 'ON_HOLD'),
+          t.assigned_to_employee_id == null,
       )
     }
     if (tab === 'list') {
@@ -448,7 +450,7 @@ export default function MyTasksPage() {
           onFilterStatusChange={setFilterStatus}
           groupBy={groupBy}
           onGroupByChange={setGroupBy}
-          showCreateButton={activeTab === 'list' && canManageTeam && mode !== 'interteam' && checkedIn}
+          showCreateButton={activeTab === 'list' && canCreateTask && mode !== 'interteam' && checkedIn}
           onCreateClick={() => setCreating(true)}
           refreshing={list.loading || reviewList.loading || externalList.loading}
           onRefresh={refresh}
@@ -503,21 +505,25 @@ export default function MyTasksPage() {
                 view={activeTab}
                 items={filtered}
                 totalCount={tabBaseItems.length}
-                employees={user?.role === 'EMPLOYEE' ? teamEmployees.filter((employee) => employee.id === user.employee_id) : teamEmployees}
+                employees={selfAssignOnly ? teamEmployees.filter((employee) => employee.id === user?.employee_id) : teamEmployees}
                 reporters={reporterOptions}
                 groupBy={groupBy}
                 currentEmployeeId={user?.employee_id}
+                selfAssignOnly={selfAssignOnly}
                 canEditTask={canEditRow}
                 canDeleteTask={(task) => Boolean(user?.id && task.created_by_user_id === user.id)}
                 busy={list.loading}
                 onOpenTask={setOpenId}
                 onChanged={refresh}
                 onRefresh={refresh}
-                onCreateTask={activeTab === 'list' && canManageTeam && mode !== 'interteam' && checkedIn ? () => setCreating(true) : undefined}
+                onCreateTask={activeTab === 'list' && canCreateTask && mode !== 'interteam' && checkedIn ? () => setCreating(true) : undefined}
                 onQuickInlineCreate={
                   activeTab === 'list' && canCreateQuickInline && mode !== 'interteam' && checkedIn
                     ? async (draft: QuickInlineTaskInput) => {
                         const today = new Date().toISOString().slice(0, 10)
+                        const assigned_to_employee_id = selfAssignOnly
+                          ? user.employee_id ?? null
+                          : draft.assigned_to_employee_id
                         if (mode === 'recurring') {
                           await taskService.createRecurring({
                             task_name: draft.task_name,
@@ -527,7 +533,7 @@ export default function MyTasksPage() {
                             due_date: draft.due_date,
                             due_time: draft.due_time,
                             allotted_time: draft.allotted_time,
-                            assigned_to_employee_id: draft.assigned_to_employee_id,
+                            assigned_to_employee_id,
                             workspace_scope: scope,
                             start_date: today,
                             weekdays: [0, 1, 2, 3, 4, 5, 6],
@@ -536,7 +542,7 @@ export default function MyTasksPage() {
                           await taskService.create({
                             task_name: draft.task_name,
                             department_id: profile.data?.department_id ?? undefined,
-                            assigned_to_employee_id: draft.assigned_to_employee_id,
+                            assigned_to_employee_id,
                             reporter_user_id: draft.reporter_user_id,
                             priority: draft.priority,
                             due_date: draft.due_date,
@@ -569,6 +575,7 @@ export default function MyTasksPage() {
                             department_id: profile.data?.department_id ?? undefined,
                             project_name: project,
                             assigned_to_employee_id,
+                            reporter_user_id: null,
                             priority: 'MEDIUM',
                             allotted_time: 1,
                             start_date: new Date().toISOString().slice(0, 10),
@@ -580,6 +587,7 @@ export default function MyTasksPage() {
                             department_id: profile.data?.department_id ?? undefined,
                             project_name: project,
                             assigned_to_employee_id,
+                            reporter_user_id: null,
                             priority: 'MEDIUM',
                           })
                         }
@@ -621,7 +629,7 @@ export default function MyTasksPage() {
           <InterTeamCreateModal
             departmentId={profile.data?.department_id ?? null}
             scope={scope}
-            teamLead={user?.role === 'TEAM_LEAD' ? { userId: user.id, employeeId: user.employee_id ?? null } : null}
+            peopleDepartmentId={user?.role === 'TEAM_LEAD' ? profile.data?.department_id ?? undefined : undefined}
             onClose={() => setCreatingInterTeam(false)}
             onCreated={(message) => {
               setCreatingInterTeam(false)
@@ -640,6 +648,7 @@ export default function MyTasksPage() {
             }}
             extraEmployees={profile.data ? [profile.data] : []}
             recurring={mode === 'recurring'}
+            selfAssignOnly={selfAssignOnly}
             workspaceScope={scope}
             onClose={() => {
               setCreating(false)

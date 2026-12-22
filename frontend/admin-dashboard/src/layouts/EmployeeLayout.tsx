@@ -10,8 +10,9 @@ export function EmployeeLayout() {
   const [isTaskFullView, setIsTaskFullView] = useState(false)
   const isFullBleed =
     pathname === '/me/rooms' || pathname === '/me/rooms/' || pathname.startsWith('/me/rooms/meet/')
-  const isTaskArea = ['/me/task-dashboard', '/me/tasks', '/me/team-tasks', '/me/departments', '/me/departments/board', '/me/task-requests', '/me/reports', '/me/audit-history'].includes(pathname)
+  const isTaskArea = ['/me/task-dashboard', '/me/tasks', '/me/team-tasks', '/me/departments', '/me/departments/board', '/me/task-requests', '/me/reports', '/me/kpi', '/me/audit-history'].includes(pathname)
   const fullViewActive = isTaskArea && isTaskFullView
+  const tableScalePage = pathname === '/me/reports' || pathname === '/me/audit-history'
 
   return (
     <div className="min-h-screen bg-canvas">
@@ -38,7 +39,7 @@ export function EmployeeLayout() {
             )}
           >
             {isTaskArea ? (
-              <div className="task-management-page-scale" style={{ zoom: 0.9, width: '100%' }}>
+              <div className="task-management-page-scale" style={{ zoom: tableScalePage ? 1 : 0.9, width: '100%' }}>
                 <Outlet />
               </div>
             ) : (

@@ -94,7 +94,7 @@ export function TaskSessions({ taskId, canRequestCorrection = false }: { taskId:
                   {msg && <p className="text-xs text-rose-600">{msg}</p>}
                   <div className="flex justify-end gap-2">
                     <button type="button" onClick={() => setFixing(null)} className="rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-slate-100">Cancel</button>
-                    <Button variant="primary" disabled={busy} onClick={() => void submitFix(s.id)}>
+                    <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy} onClick={() => void submitFix(s.id)}>
                       {busy ? 'Sending…' : 'Submit'}
                     </Button>
                   </div>

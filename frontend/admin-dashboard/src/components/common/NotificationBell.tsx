@@ -1,7 +1,7 @@
 import { Bell, CheckCheck } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useClickOutside } from '@/hooks/useClickOutside'
+import { createPortal } from 'react-dom'
 import { notificationService, type AppNotification } from '@/services/notificationService'
 import { cn } from '@/utils/cn'
 
@@ -26,8 +26,17 @@ export function NotificationBell() {
   const [count, setCount] = useState(0)
   const [items, setItems] = useState<AppNotification[] | null>(null)
   const [error, setError] = useState(false)
-  const close = useCallback(() => setOpen(false), [])
-  const ref = useClickOutside<HTMLDivElement>(close)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const [panelRef, setPanelRef] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const handler = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (!rootRef.current?.contains(target) && !panelRef?.contains(target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [panelRef])
 
   const refreshCount = useCallback(() => {
     notificationService.unreadCount().then(setCount).catch(() => undefined)
@@ -86,13 +95,14 @@ export function NotificationBell() {
   const label = count > 0 ? `Notifications, ${count} unread` : 'Notifications'
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative" ref={rootRef}>
       <button
         type="button"
         onClick={toggle}
         className="relative rounded-lg p-2 text-ink-muted hover:bg-slate-100"
         aria-label={label}
         aria-expanded={open}
+        ref={setAnchor}
       >
         <Bell size={20} />
         {count > 0 && (
@@ -104,8 +114,15 @@ export function NotificationBell() {
           </span>
         )}
       </button>
-      {open && (
-        <div className="absolute right-0 z-30 mt-2 w-80 rounded-xl border border-line bg-white p-2 shadow-pop">
+      {open && createPortal(
+        <div
+          ref={setPanelRef}
+          className="fixed z-[100] w-80 rounded-xl border border-line bg-white p-2 shadow-pop"
+          style={{
+            top: anchor ? anchor.getBoundingClientRect().bottom + 8 : 72,
+            right: anchor ? Math.max(8, window.innerWidth - anchor.getBoundingClientRect().right) : 8,
+          }}
+        >
           <div className="flex items-center justify-between px-2 py-1.5">
             <p className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Notifications</p>
             {count > 0 && (
@@ -139,7 +156,8 @@ export function NotificationBell() {
               ))}
             </ul>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

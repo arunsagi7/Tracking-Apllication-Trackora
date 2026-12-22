@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Coffee,
   Download,
   Equal,
@@ -37,7 +39,16 @@ import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskAttachment, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
 import { QUALITY_LEVELS } from '@/utils/taskQuality'
 
-export type HrmsTableView = 'list' | 'review' | 'completed' | 'backlog' | 'submitted' | 'external'
+export type HrmsTableView =
+  | 'list'
+  | 'review'
+  | 'completed'
+  | 'backlog'
+  | 'submitted'
+  | 'external'
+  /** HRMS "Requests From Other Department": read-only rows; only reassign (inside the task's department),
+   * Approve or Reject. */
+  | 'department_requests'
 export type HrmsGroupBy = 'none' | 'status' | 'assignee' | 'priority'
 
 export interface ReporterOption {
@@ -64,6 +75,7 @@ interface HrmsBoardTableProps {
   reporters: ReporterOption[]
   groupBy: HrmsGroupBy
   currentEmployeeId?: string | null
+  selfAssignOnly?: boolean
   canEditTask?: (task: Task) => boolean
   canDeleteTask?: (task: Task) => boolean
   busy?: boolean
@@ -240,18 +252,22 @@ function groupLabelFor(task: Task, groupBy: HrmsGroupBy): string {
 
 type CellMenu = {
   taskId: string
-  field: 'assignee' | 'status' | 'priority' | 'reporter' | 'row_more'
+  field: 'assignee' | 'status' | 'priority' | 'reporter' | 'row_more' | 'reject_request'
   rect: { top: number; bottom: number; left: number; right: number }
 }
+
+const interTeamNumber = (task: Task) => Number(task.sub_task_code?.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER
+const isWaitingAdopsFinal = (task: Task) =>
+  Boolean(task.is_adops_final) && !task.inter_team_is_active && task.status !== 'COMPLETED' && task.status !== 'CANCELLED'
 
 export function HrmsBoardTable({
   view,
   items,
-  totalCount,
   employees,
   reporters,
   groupBy,
   currentEmployeeId,
+  selfAssignOnly = false,
   canEditTask,
   canDeleteTask,
   busy = false,
@@ -262,13 +278,15 @@ export function HrmsBoardTable({
   onQuickInlineCreate,
 }: HrmsBoardTableProps) {
   const [openMenu, setOpenMenu] = useState<CellMenu | null>(null)
+  const [page, setPage] = useState(1)
   const [sortBy, setSortBy] = useState<'none' | 'due' | 'days'>('none')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
+  const pageSize = 30
   const [mutatingId, setMutatingId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const [approveTarget, setApproveTarget] = useState<Task | null>(null)
-  const [approveQuality, setApproveQuality] = useState<TaskQuality>('GOOD')
+  const [approveQuality, setApproveQuality] = useState<TaskQuality | ''>('')
   const [approveRating, setApproveRating] = useState<number>(4)
   const [approveRemarks, setApproveRemarks] = useState('')
   const [qualityDropdownOpen, setQualityDropdownOpen] = useState(false)
@@ -334,6 +352,7 @@ export function HrmsBoardTable({
 
   const tableRef = useRef<HTMLDivElement | null>(null)
   const portalMenuRef = useRef<HTMLDivElement | null>(null)
+  const cellMenuAnchorRef = useRef<HTMLElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const [quickInlineOpen, setQuickInlineOpen] = useState(false)
   const [quickInlineName, setQuickInlineName] = useState('')
@@ -362,7 +381,7 @@ export function HrmsBoardTable({
     try {
       await onQuickInlineCreate({
         task_name: trimmed,
-        assigned_to_employee_id: quickInlineAssignee || null,
+        assigned_to_employee_id: selfAssignOnly ? currentEmployeeId ?? null : quickInlineAssignee || null,
         priority: quickInlinePriority,
         reporter_user_id: quickInlineReporter || null,
         due_date: quickInlineDueDate || null,
@@ -391,15 +410,18 @@ export function HrmsBoardTable({
     el: HTMLElement,
   ) => {
     const rect = el.getBoundingClientRect()
-    setOpenMenu((cur) =>
-      cur?.taskId === taskId && cur.field === field
-        ? null
-        : {
-            taskId,
-            field,
-            rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
-          },
-    )
+    setOpenMenu((cur) => {
+      if (cur?.taskId === taskId && cur.field === field) {
+        cellMenuAnchorRef.current = null
+        return null
+      }
+      cellMenuAnchorRef.current = el
+      return {
+        taskId,
+        field,
+        rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+      }
+    })
   }
 
   const renderPortalMenu = (
@@ -431,25 +453,28 @@ export function HrmsBoardTable({
 
   useEffect(() => {
     if (!openMenu) return
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node
-      if (
-        tableRef.current &&
-        !tableRef.current.contains(target) &&
-        !portalMenuRef.current?.contains(target)
-      ) {
+      if (!portalMenuRef.current?.contains(target) && !cellMenuAnchorRef.current?.contains(target)) {
+        cellMenuAnchorRef.current = null
         setOpenMenu(null)
       }
     }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null)
+      if (e.key === 'Escape') {
+        cellMenuAnchorRef.current = null
+        setOpenMenu(null)
+      }
     }
-    const handleViewportChange = () => setOpenMenu(null)
-    document.addEventListener('mousedown', handlePointerDown)
+    const handleViewportChange = () => {
+      cellMenuAnchorRef.current = null
+      setOpenMenu(null)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
     window.addEventListener('resize', handleViewportChange)
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('pointerdown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('resize', handleViewportChange)
     }
@@ -470,7 +495,12 @@ export function HrmsBoardTable({
   }
 
   const sortedItems = useMemo(() => {
-    if (sortBy === 'none') return items
+    if (sortBy === 'none') {
+      // Inter-team steps are listed by their IT number (HRMS); every other list keeps the server's order.
+      return items.length > 0 && items.every((task) => task.inter_team_workflow_id)
+        ? [...items].sort((a, b) => interTeamNumber(a) - interTeamNumber(b))
+        : items
+    }
     return [...items].sort((a, b) => {
       if (sortBy === 'due') {
         const da = a.due_date ? new Date(a.due_date).getTime() : Number.MAX_SAFE_INTEGER
@@ -485,15 +515,23 @@ export function HrmsBoardTable({
     })
   }, [items, sortBy, sortDir])
 
+  useEffect(() => {
+    setPage(1)
+  }, [items, view, groupBy])
+
+  const pageCount = Math.max(1, Math.ceil(sortedItems.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const pageItems = sortedItems.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+
   const groupedSections = useMemo(() => {
-    if (groupBy === 'none') return [{ key: '__all__', label: '', rows: sortedItems }]
+    if (groupBy === 'none') return [{ key: '__all__', label: '', rows: pageItems }]
     const groups = new Map<string, Task[]>()
-    for (const task of sortedItems) {
+    for (const task of pageItems) {
       const key = groupLabelFor(task, groupBy)
       groups.set(key, [...(groups.get(key) ?? []), task])
     }
     return Array.from(groups, ([label, rows]) => ({ key: label, label, rows }))
-  }, [sortedItems, groupBy])
+  }, [pageItems, groupBy])
 
   const patchTask = async (taskId: string, payload: Parameters<typeof taskService.update>[1]) => {
     setActionError(null)
@@ -501,6 +539,21 @@ export function HrmsBoardTable({
     setOpenMenu(null)
     try {
       await taskService.update(taskId, payload)
+      onChanged()
+    } catch (err) {
+      setActionError(toUserMessage(err))
+    } finally {
+      setMutatingId(null)
+    }
+  }
+
+  const isRequestView = view === 'department_requests'
+  const decideDepartmentRequest = async (taskId: string, decision: 'APPROVE' | 'REJECT') => {
+    setActionError(null)
+    setMutatingId(taskId)
+    setOpenMenu(null)
+    try {
+      await taskService.decideDepartmentRequest(taskId, decision)
       onChanged()
     } catch (err) {
       setActionError(toUserMessage(err))
@@ -522,32 +575,16 @@ export function HrmsBoardTable({
     }
   }
 
-  const pickAutomaticEmployee = (task: Task): string | null => {
-    const active = employees.filter((e) => e.employment_status === 'ACTIVE')
-    if (active.length === 0) return null
-    const counts = new Map<string, number>()
-    for (const emp of active) counts.set(emp.id, 0)
-    for (const row of items) {
-      if (row.assigned_to_employee_id && counts.has(row.assigned_to_employee_id)) {
-        counts.set(row.assigned_to_employee_id, (counts.get(row.assigned_to_employee_id) ?? 0) + 1)
-      }
-    }
-    const candidates = active.filter((e) => e.id !== task.assigned_to_employee_id)
-    const pool = candidates.length > 0 ? candidates : active
-    pool.sort((a, b) => (counts.get(a.id) ?? 0) - (counts.get(b.id) ?? 0))
-    return pool[0]?.id ?? null
-  }
-
   const openApproveModal = (task: Task) => {
     setApproveTarget(task)
-    setApproveQuality('GOOD')
-    setApproveRating(4)
+    setApproveQuality('')
+    setApproveRating(0)
     setApproveRemarks('')
     setActionError(null)
   }
 
   const submitApprove = async () => {
-    if (!approveTarget) return
+    if (!approveTarget || !approveQuality) return
     setReviewSaving(true)
     setActionError(null)
     try {
@@ -718,7 +755,9 @@ export function HrmsBoardTable({
         ? 17
         : view === 'submitted'
           ? 18
-          : 14
+          : view === 'department_requests'
+            ? 13
+            : 14
 
   return (
     <div ref={tableRef} className="space-y-3">
@@ -805,8 +844,8 @@ export function HrmsBoardTable({
                   <th className="w-[96px] min-w-[96px] px-2 py-2.5">Completed On</th>
                 </>
               )}
-              <th className="w-[112px] min-w-[112px] px-2 py-2.5">Timer Actions</th>
-              {view !== 'review' && view !== 'completed' && (
+              <th className="w-[112px] min-w-[112px] px-2 py-2.5">{isRequestView ? 'Request Decision' : 'Timer Actions'}</th>
+              {view !== 'review' && view !== 'completed' && !isRequestView && (
                 <th className="w-[36px] px-1 py-2.5 text-center" aria-label="Settings">
                   <Settings size={14} className="inline text-[#626f86]" aria-hidden />
                 </th>
@@ -832,6 +871,11 @@ export function HrmsBoardTable({
                     </tr>
                   )}
                   {section.rows.map((task) => {
+                    const assignmentRows = task.assignment_id
+                      ? section.rows.filter((row) => row.id === task.id && row.assignment_id)
+                      : []
+                    const isFirstAssignmentRow = !task.assignment_id || assignmentRows[0] === task
+                    const sharedRowSpan = Math.max(1, assignmentRows.length)
                     const isClosed = task.status === 'COMPLETED' || task.status === 'CANCELLED'
                     const statusStyle = STATUS_STYLE[task.status] ?? STATUS_STYLE.NOT_STARTED
                     const prioStyle = PRIORITY_UI[task.priority] ?? PRIORITY_UI.MEDIUM
@@ -846,9 +890,15 @@ export function HrmsBoardTable({
                     const submissionAtts = allAtts.filter((a) => !a.is_creation_attachment)
                     const proofAtts = submissionAtts.length > 0 ? submissionAtts : allAtts
                     const editable = canEditTask ? canEditTask(task) : true
-                    const rowCanEdit = editable && !isClosed && view !== 'review' && view !== 'submitted' && view !== 'completed'
+                    const rowCanEdit =
+                      editable && !isClosed && view !== 'review' && view !== 'submitted' && view !== 'completed' && !isRequestView
+                    // HRMS: the receiving team lead / admin may only reassign a request, inside the task's department.
+                    const canReassign = rowCanEdit || (isRequestView && !isSharedTask)
+                    const assigneeChoices = isRequestView
+                      ? employees.filter((emp) => emp.department_id === task.department_id && emp.employment_status !== 'INACTIVE')
+                      : employees
                     const rowCanDelete = canDeleteTask ? canDeleteTask(task) : true
-                    const showTrailingCol = view !== 'review' && view !== 'completed'
+                    const showTrailingCol = view !== 'review' && view !== 'completed' && !isRequestView
                     const isDeleteDisabled = Number(task.total_time_taken) > 0 || !rowCanDelete
                     const isMyTask = Boolean(currentEmployeeId && task.assigned_to_employee_id === currentEmployeeId)
                     const isMoreMenuOpen = openMenu?.taskId === task.id && openMenu.field === 'row_more'
@@ -857,15 +907,18 @@ export function HrmsBoardTable({
                     return (
                       <tr key={task.assignment_id ?? task.id} className="transition-colors hover:bg-[#f8fafc]">
                         {/* Task ID */}
-                        <td className="whitespace-nowrap px-2 py-2">
+                        {isFirstAssignmentRow && <td rowSpan={sharedRowSpan} className="whitespace-nowrap px-2 py-2 align-middle">
                           <span className="inline-block whitespace-nowrap rounded bg-[#f1f2f4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#44546f]">
                             {task.task_code}
                           </span>
-                        </td>
+                          {task.adops_code && <span className="mt-0.5 block text-[10.5px] font-semibold text-[#b42318]">{task.adops_code}</span>}
+                        </td>}
 
                         {/* Sub Task ID */}
-                        <td className="whitespace-nowrap px-2 py-2">
-                          {task.sub_task_code ? (
+                        {isFirstAssignmentRow && <td rowSpan={sharedRowSpan} className="whitespace-nowrap px-2 py-2 align-middle">
+                          {task.sub_task_code && isRequestView ? (
+                            <span className="whitespace-nowrap text-[12px] font-medium text-[#44546f]">{task.sub_task_code}</span>
+                          ) : task.sub_task_code ? (
                             <button
                               type="button"
                               onClick={() => onOpenTask(task.id)}
@@ -876,11 +929,20 @@ export function HrmsBoardTable({
                           ) : (
                             <span className="text-xs text-[#94a3b8]">—</span>
                           )}
-                        </td>
+                        </td>}
 
                         {/* Task Name */}
-                        <td className="w-[240px] min-w-[240px] max-w-[240px] px-2 py-2">
+                        {isFirstAssignmentRow && <td rowSpan={sharedRowSpan} className="w-[240px] min-w-[240px] max-w-[240px] px-2 py-2 align-middle">
                           <div className="flex items-center gap-1.5">
+                            {isRequestView ? (
+                              <span
+                                className="flex min-w-0 cursor-default items-center gap-1.5 text-left font-medium text-[#172b4d]"
+                                title="Use the request actions to approve, reject, or reassign this task"
+                              >
+                                <Zap size={13} className="shrink-0 text-[#ea580c]" aria-hidden />
+                                <span className="truncate">{task.task_name}</span>
+                              </span>
+                            ) : (
                             <button
                               type="button"
                               onClick={() => onOpenTask(task.id)}
@@ -890,32 +952,50 @@ export function HrmsBoardTable({
                               <Zap size={13} className="shrink-0 text-[#ea580c]" aria-hidden />
                               <span className="truncate">{task.task_name}</span>
                             </button>
+                            )}
                             {task.recurring_source_id && (
                               <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[#bbf7d0] bg-[#f0fdf4] px-1.5 py-0.5 text-[10px] font-semibold text-[#16a34a]">
                                 <Repeat2 size={10} aria-hidden /> Recurring
                               </span>
                             )}
                           </div>
-                        </td>
+                        </td>}
 
                         {/* Assignee (inline dropdown) */}
                         <td className="relative px-2 py-2">
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={!rowCanEdit || isMutating || isSharedTask}
+                              disabled={!canReassign || isMutating || isSharedTask}
                               aria-label={isSharedTask ? `Assignees of ${taskCodeLabel(task)}: ${task.assignee_name}` : `Change assignee for ${taskCodeLabel(task)}`}
                               title={isSharedTask ? task.assignee_name : undefined}
                               onClick={(e) => toggleCellMenu(task.id, 'assignee', e.currentTarget)}
-                              className={`group inline-flex max-w-[108px] items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition ${
+                              className={`group inline-flex max-w-[170px] items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition ${
                                 isAssigneeMenuOpen
                                   ? 'border-[#0c66e4] bg-white ring-2 ring-[#0c66e4]/15'
-                                  : rowCanEdit
+                                  : canReassign
                                     ? 'border-transparent hover:border-[#dfe1e6] hover:bg-white'
                                     : 'border-transparent'
                               } disabled:cursor-default disabled:hover:border-transparent`}
                             >
-                              {task.assignee_name ? (
+                              {isSharedTask ? (
+                                <>
+                                  <span className="flex shrink-0 -space-x-1.5" aria-hidden>
+                                    {task.assignees!.slice(0, 3).map((assignee) => (
+                                      <span
+                                        key={assignee.assignment_id}
+                                        className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white"
+                                        style={{ backgroundColor: avatarColorFor(assignee.name) }}
+                                      >
+                                        {avatarInitials(assignee.name)}
+                                      </span>
+                                    ))}
+                                  </span>
+                                  <span className="min-w-0 truncate text-[13px] font-medium text-[#172b4d]" title={task.assignees!.map((person) => person.name).join(', ')}>
+                                    {task.assignees!.map((person) => shortEmployeeName(person.name)).join(', ')}
+                                  </span>
+                                </>
+                              ) : task.assignee_name ? (
                                 <>
                                   <span
                                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
@@ -923,9 +1003,7 @@ export function HrmsBoardTable({
                                   >
                                     {avatarInitials(task.assignee_name)}
                                   </span>
-                                  <span className="truncate text-[13px] font-medium text-[#172b4d]">
-                                    {isSharedTask ? `${task.assignees!.length} people` : shortEmployeeName(task.assignee_name)}
-                                  </span>
+                                  <span className="truncate text-[13px] font-medium text-[#172b4d]">{shortEmployeeName(task.assignee_name)}</span>
                                 </>
                               ) : (
                                 <>
@@ -955,6 +1033,7 @@ export function HrmsBoardTable({
                                 aria-label="Assignee options"
                                 className="max-h-64 w-64 overflow-y-auto rounded-lg border border-[#dfe1e6] bg-white py-1.5 shadow-[0_10px_30px_rgba(9,30,66,0.16)]"
                               >
+                              {!isRequestView && (
                               <button
                                 type="button"
                                 onClick={() => void patchTask(task.id, { assigned_to_employee_id: null })}
@@ -963,18 +1042,11 @@ export function HrmsBoardTable({
                                 <UserRound size={15} className="text-[#5b46c4]" aria-hidden />
                                 <span>Unassigned</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const autoId = pickAutomaticEmployee(task)
-                                  if (autoId) void patchTask(task.id, { assigned_to_employee_id: autoId })
-                                }}
-                                className="flex w-full items-center gap-2.5 border-b border-[#f1f5f9] px-3 py-2 text-left text-[13px] text-[#172b4d] hover:bg-[#f1f5f9]"
-                              >
-                                <UserRound size={15} className="text-[#5b46c4]" aria-hidden />
-                                <span>Automatic</span>
-                              </button>
-                              {employees.map((emp) => {
+                              )}
+                              {isRequestView && assigneeChoices.length === 0 && (
+                                <p className="px-3 py-2 text-[12px] text-[#64748b]">No active employees in this department.</p>
+                              )}
+                              {assigneeChoices.map((emp) => {
                                 const display = formatEmployeeOptionLabel(emp)
                                 const nameForAvatar =
                                   [emp.first_name, emp.last_name].filter(Boolean).join(' ').trim() || emp.user.email
@@ -1009,7 +1081,14 @@ export function HrmsBoardTable({
                         {/* Status (inline pill dropdown) */}
                         <td className="relative px-2 py-2">
                           {(() => {
-                            const canChangeStatus = rowCanEdit || isMyTask
+                            if (isWaitingAdopsFinal(task)) {
+                              return (
+                                <span title="This task unlocks after every project in the Adops flow is approved." className="whitespace-nowrap rounded border border-[#ffe58f] bg-[#fffbe6] px-2 py-0.5 text-[12px] font-medium text-[#ad6800]">
+                                  Waiting for projects
+                                </span>
+                              )
+                            }
+                            const canChangeStatus = (rowCanEdit || isMyTask) && !isClosed && !isRequestView
                             return (
                               <button
                                 type="button"
@@ -1441,8 +1520,54 @@ export function HrmsBoardTable({
 
                         {/* Timer Actions / Review Buttons / Done Tag */}
                         <td className="px-2 py-2">
-                          <div className="flex items-center gap-1.5">
-                            {view === 'review' ? (
+                          <div className="relative flex items-center gap-1.5">
+                            {isRequestView ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isMutating}
+                                  onClick={() => void decideDepartmentRequest(task.id, 'APPROVE')}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#16a34a] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#15803d] disabled:opacity-60"
+                                >
+                                  <Check size={12} aria-hidden /> Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isMutating}
+                                  onClick={(e) => toggleCellMenu(task.id, 'reject_request', e.currentTarget)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#ef4444] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#dc2626] disabled:opacity-60"
+                                >
+                                  <X size={12} aria-hidden /> Reject
+                                </button>
+                                {openMenu?.taskId === task.id && openMenu.field === 'reject_request' && renderPortalMenu(
+                                  <div
+                                    role="dialog"
+                                    aria-label="Reject this task request?"
+                                    className="w-56 rounded-lg border border-[#dfe1e6] bg-white p-3 text-left shadow-[0_10px_30px_rgba(9,30,66,0.16)]"
+                                  >
+                                    <p className="text-[12.5px] font-semibold text-[#172b4d]">Reject this task request?</p>
+                                    <p className="mt-1 text-[11.5px] text-[#64748b]">The requester will be notified.</p>
+                                    <div className="mt-2.5 flex justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setOpenMenu(null)}
+                                        className="rounded border border-[#d9d9d9] px-2 py-0.5 text-[11.5px] text-[#172b4d]"
+                                      >
+                                        No
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void decideDepartmentRequest(task.id, 'REJECT')}
+                                        className="rounded bg-[#ef4444] px-2 py-0.5 text-[11.5px] font-semibold text-white"
+                                      >
+                                        Yes, reject
+                                      </button>
+                                    </div>
+                                  </div>,
+                                  { maxHeight: 120, widthPx: 224, alignRight: true },
+                                )}
+                              </>
+                            ) : view === 'review' ? (
                               <>
                                 <button
                                   type="button"
@@ -1595,8 +1720,8 @@ export function HrmsBoardTable({
                       placeholder="What needs to be done? (Press Enter to create)"
                       className="h-10 min-w-64 flex-[2] rounded-md border border-[#D14E9A] bg-white px-3 text-sm text-[#172b4d] outline-none focus:ring-2 focus:ring-pink-100"
                     />
-                    <select aria-label="Quick task assignee" className="h-10 min-w-36 flex-1 rounded-md border border-[#f3c5e0] bg-white px-2 text-sm text-[#344054]" value={quickInlineAssignee} onChange={(e) => setQuickInlineAssignee(e.target.value)}>
-                      <option value="">Unassigned (Backlog)</option>
+                    <select aria-label="Quick task assignee" disabled={selfAssignOnly} className="h-10 min-w-36 flex-1 rounded-md border border-[#f3c5e0] bg-white px-2 text-sm text-[#344054] disabled:cursor-not-allowed disabled:bg-[#fafafa] disabled:text-[#667085]" value={selfAssignOnly ? currentEmployeeId ?? '' : quickInlineAssignee} onChange={(e) => setQuickInlineAssignee(e.target.value)}>
+                      {!selfAssignOnly && <option value="">Unassigned (Backlog)</option>}
                       {employees.filter((employee) => employee.employment_status === 'ACTIVE').map((employee) => <option key={employee.id} value={employee.id}>{formatEmployeeOptionLabel(employee)}</option>)}
                     </select>
                     <select aria-label="Quick task priority" className="h-10 min-w-28 flex-1 rounded-md border border-[#f3c5e0] bg-white px-2 text-sm text-[#344054]" value={quickInlinePriority} onChange={(e) => setQuickInlinePriority(e.target.value as TaskPriority)}>
@@ -1657,10 +1782,35 @@ export function HrmsBoardTable({
             )}
           </div>
 
-          <div className="ml-auto flex items-center gap-2 text-xs font-medium text-[#626f86]">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-xs font-medium text-[#626f86]">
             <span>
-              {items.length} of {totalCount}
+              {sortedItems.length === 0
+                ? '0 of 0'
+                : `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, sortedItems.length)} of ${sortedItems.length}`}
             </span>
+            {pageCount > 1 && (
+              <div className="flex items-center gap-1" aria-label="Task table pagination">
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                  className="inline-flex items-center justify-center rounded border border-[#dfe1e6] bg-white p-1 text-[#44546f] hover:border-[#D14E9A] hover:text-[#D14E9A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft size={14} aria-hidden />
+                </button>
+                <span className="min-w-12 text-center">{currentPage} / {pageCount}</span>
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+                  className="inline-flex items-center justify-center rounded border border-[#dfe1e6] bg-white p-1 text-[#44546f] hover:border-[#D14E9A] hover:text-[#D14E9A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight size={14} aria-hidden />
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={onRefresh}
@@ -1798,7 +1948,7 @@ export function HrmsBoardTable({
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
-                    disabled={reviewSaving}
+                    disabled={reviewSaving || !approveQuality}
                     onClick={() => {
                       setQualityDropdownOpen(false)
                       setApproveTarget(null)
@@ -1986,6 +2136,7 @@ export function HrmsBoardTable({
               </Button>
               <Button
                 variant="primary"
+                className="!bg-[#D14E9A] hover:!bg-[#B83681]"
                 onClick={() =>
                   void taskService.downloadAttachment(previewState.taskId, previewState.att.id, previewState.att.filename)
                 }

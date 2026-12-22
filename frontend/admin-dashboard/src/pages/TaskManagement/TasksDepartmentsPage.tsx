@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Check,
   CheckCircle2,
   ChevronRight,
   Folder,
@@ -10,10 +9,10 @@ import {
   RefreshCw,
   Search,
   Users,
-  X,
 } from 'lucide-react'
 import { DepartmentFormModal } from '@/components/departments/DepartmentFormModal'
 import ProjectBoardPage from '@/pages/TaskManagement/ProjectBoardPage'
+import { DepartmentRequestsBoard } from '@/components/tasks/DepartmentRequestsBoard'
 import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
 import { useRemote } from '@/hooks/useRemote'
 import { departmentService, employeeService } from '@/services/employeeService'
@@ -21,110 +20,6 @@ import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import type { Department } from '@/types/employee'
 import type { DepartmentOverview } from '@/types/task'
-import type { Task } from '@/types/task'
-
-type DepartmentRequestBucket = 'pending' | 'approved' | 'rejected'
-
-function DepartmentRequestsPanel({ departmentId }: { departmentId?: string }) {
-  const [bucket, setBucket] = useState<DepartmentRequestBucket>('pending')
-  const [mode, setMode] = useState<'normal' | 'recurring'>('normal')
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [selectedAssignees, setSelectedAssignees] = useState<Record<string, string>>({})
-  const requests = useRemote(`department-requests-${departmentId}-${mode}-${bucket}`, () =>
-    taskService.listDepartmentRequests({ page: 1, page_size: 100, status: bucket, mode }),
-  )
-  const employees = useRemote(`department-request-assignees-${departmentId}`, async () => {
-    const page = await employeeService.list({ page: 1, page_size: 100, ...(departmentId ? { department_id: departmentId } : {}) })
-    return page.items.filter((employee) => employee.employment_status === 'ACTIVE')
-  })
-  const departments = useRemote('department-request-directory', () => departmentService.listAll())
-  const items: Task[] = requests.data?.items ?? []
-  const decide = async (task: Task, decision: 'APPROVE' | 'REJECT') => {
-    setBusyId(task.id)
-    setError(null)
-    try {
-      await taskService.decideDepartmentRequest(
-        task.id,
-        decision,
-        selectedAssignees[task.id] || task.department_request_recipient_employee_id,
-      )
-      await requests.reload()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update this request.')
-    } finally {
-      setBusyId(null)
-    }
-  }
-  const reassign = async (task: Task, employeeId: string) => {
-    setBusyId(task.id)
-    setError(null)
-    try {
-      await taskService.update(task.id, { assigned_to_employee_id: employeeId || null })
-      await requests.reload()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not change the assignee.')
-    } finally {
-      setBusyId(null)
-    }
-  }
-  const bucketLabel: Record<DepartmentRequestBucket, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected' }
-  return (
-    <section className="rounded-xl border border-[#dbe1ea] bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e8f0] px-5 py-4">
-        <div>
-          <h2 className="text-lg font-bold text-[#172b4d]">Requests From Other Department</h2>
-          <p className="mt-1 text-sm text-[#64748b]">Review incoming tasks before they are assigned to your employees.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-lg bg-[#f1f3f5] p-1">
-            {(['normal', 'recurring'] as const).map((value) => <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)} className={`rounded-md px-3 py-2 text-xs font-semibold ${mode === value ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526079] hover:bg-white'}`}>{value === 'normal' ? 'Normal Tasks' : 'Recurring Tasks'}</button>)}
-          </div>
-          <div className="inline-flex rounded-lg bg-[#f1f3f5] p-1">
-            {(['pending', 'approved', 'rejected'] as const).map((value) => (
-            <button key={value} type="button" aria-pressed={bucket === value} onClick={() => setBucket(value)} className={`rounded-md px-3 py-2 text-sm font-semibold ${bucket === value ? 'bg-[#D14E9A] text-white shadow-sm' : 'text-[#526079] hover:bg-white'}`}>
-              {bucketLabel[value]}
-            </button>
-            ))}
-          </div>
-        </div>
-      </div>
-      {error && <p role="alert" className="mx-5 mt-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
-      {requests.loading && !requests.data ? <p className="px-5 py-10 text-center text-sm text-[#64748b]">Loading requests…</p> : requests.error ? <p role="alert" className="px-5 py-10 text-center text-sm text-rose-600">{requests.error}</p> : (
-        <div className="overflow-x-auto">
-          <table className="min-w-[1100px] w-full border-collapse text-left text-sm">
-            <thead className="bg-[#f7f8fa] text-xs font-semibold text-[#64748b]"><tr>
-              <th className="px-4 py-3">Task ID</th><th className="px-4 py-3">Sub Task ID</th><th className="px-4 py-3">Task</th><th className="px-4 py-3">From Department</th><th className="px-4 py-3">To Department</th><th className="px-4 py-3">Assignee</th><th className="px-4 py-3">Priority</th><th className="px-4 py-3">Created By</th>{bucket === 'pending' && <th className="px-4 py-3">Request Decision</th>}
-            </tr></thead>
-            <tbody className="divide-y divide-[#edf0f4]">
-              {items.map((task) => <tr key={task.id} className="text-[#172b4d]">
-                <td className="px-4 py-3"><span className="rounded bg-[#f1f2f4] px-2 py-1 text-xs font-bold text-[#526079]">{task.task_code}</span></td>
-                <td className="px-4 py-3 text-[#0c66e4] underline">{task.sub_task_code ?? '—'}</td>
-                <td className="max-w-[320px] truncate px-4 py-3 font-medium" title={task.task_name}>{task.task_name}</td>
-                <td className="px-4 py-3">{departments.data?.find((department) => department.id === task.created_by_department_id)?.name ?? 'Admin'}</td>
-                <td className="px-4 py-3">{task.department_name ?? '—'}</td>
-                <td className="px-4 py-3">
-                  {bucket === 'rejected' ? 'Unassigned' : <select aria-label={`Assignee for ${task.task_name}`} disabled={busyId === task.id || employees.loading} value={selectedAssignees[task.id] ?? task.assigned_to_employee_id ?? task.department_request_recipient_employee_id ?? ''} onChange={(event) => {
-                    const employeeId = event.target.value
-                    setSelectedAssignees((current) => ({ ...current, [task.id]: employeeId }))
-                    if (bucket === 'approved') void reassign(task, employeeId)
-                  }} className="h-9 min-w-44 rounded-lg border border-[#f2c9e0] bg-white px-2.5 text-sm outline-none focus:border-[#D14E9A]">
-                    <option value="">Unassigned</option>
-                    {(employees.data ?? []).filter((employee) => !task.department_id || employee.department_id === task.department_id).map((employee) => <option key={employee.id} value={employee.id}>{employee.user.role === 'TEAM_LEAD' ? `${employee.team_lead_order ? `TL - ${employee.team_lead_order}: ` : 'TL: '}` : ''}{[employee.first_name, employee.last_name].filter(Boolean).join(' ')}</option>)}
-                  </select>}
-                </td>
-                <td className="px-4 py-3">{task.priority}</td><td className="px-4 py-3">{task.created_by_name ?? '—'}</td>
-                {bucket === 'pending' && <td className="px-4 py-3"><div className="flex items-center gap-2"><button type="button" disabled={busyId === task.id} onClick={() => void decide(task, 'APPROVE')} className="inline-flex items-center gap-1 rounded-md bg-[#16a34a] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"><Check size={13} /> Approve</button><button type="button" disabled={busyId === task.id} onClick={() => void decide(task, 'REJECT')} className="inline-flex items-center gap-1 rounded-md border border-[#ef4444] px-3 py-2 text-xs font-semibold text-[#dc2626] disabled:opacity-50"><X size={13} /> Reject</button></div></td>}
-              </tr>)}
-              {!items.length && <tr><td colSpan={bucket === 'pending' ? 9 : 8} className="px-4 py-12 text-center text-sm text-[#64748b]">No {bucket} requests from other departments.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="border-t border-[#e2e8f0] px-5 py-3 text-right text-xs text-[#64748b]">{requests.data?.total ?? 0} of {requests.data?.total ?? 0}</div>
-    </section>
-  )
-}
 
 interface MergedDepartment extends DepartmentOverview {
   membersCount: number
@@ -167,12 +62,14 @@ export default function TasksDepartmentsPage() {
   const [params, setParams] = useSearchParams()
   const user = useAuthStore((state) => state.user)
   const isTeamLead = user?.role === 'TEAM_LEAD'
-  const canReviewDepartmentRequests = isTeamLead || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
+  const canReviewDepartmentRequests =
+    isTeamLead || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN' || user?.role === 'MANAGER'
   const [searchQuery, setSearchQuery] = useState('')
   // The URL is the source of truth, so the board's Back link (no ?dept) returns to the department cards.
   const deptParam = params.get('dept')
   const selectedDeptId: string | null = deptParam == null ? null : deptParam === 'none' ? '__none__' : deptParam
   const [showDepartmentRequests, setShowDepartmentRequests] = useState(false)
+  const requestsOpen = canReviewDepartmentRequests && showDepartmentRequests
   const [addOpen, setAddOpen] = useState(false)
   const profile = useRemote(
     `department-workspace-profile-${user?.employee_id ?? 'none'}`,
@@ -189,15 +86,21 @@ export default function TasksDepartmentsPage() {
     }, { replace: true })
   }, [isTeamLead, profile.data?.department_id, profile.data?.department?.name, params, setParams])
   const requestInbox = useRemote(
-    `department-workspace-requests-${user?.id ?? 'none'}`,
+    `department-workspace-requests-${user?.id ?? 'none'}-${profile.data?.department_id ?? 'all'}`,
     async () => {
-      const [normal, recurring] = await Promise.all([
-        taskService.listDepartmentRequests({ page: 1, page_size: 1, status: 'pending', mode: 'normal' }),
-        taskService.listDepartmentRequests({ page: 1, page_size: 1, status: 'pending', mode: 'recurring' }),
-      ])
-      return normal.total + recurring.total
+      // HRMS badge: every pending request across normal, recurring and inter-team work.
+      const departmentId = isTeamLead ? profile.data?.department_id ?? undefined : undefined
+      const counts = await Promise.all(
+        (['normal', 'recurring', 'interteam'] as const).map((mode) =>
+          taskService
+            .workspace({ scope: 'department_requests', mode, request_status: 'pending', department_id: departmentId })
+            .then((rows) => rows.length)
+            .catch(() => 0),
+        ),
+      )
+      return counts.reduce((sum, n) => sum + n, 0)
     },
-    canReviewDepartmentRequests,
+    canReviewDepartmentRequests && (!isTeamLead || Boolean(profile.data?.department_id)),
   )
 
   const remote = useRemote('hrms-departments-overview', async () => {
@@ -316,7 +219,7 @@ export default function TasksDepartmentsPage() {
         </div>
       )}
       {/* Header Bar (department list only: an opened department shows the board's own breadcrumb and Back) */}
-      {!selectedDept && <div className="flex flex-wrap items-center justify-between gap-4">
+      {!selectedDept && !requestsOpen && <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
               <LayoutGrid size={18} className="text-[#D14E9A]" strokeWidth={2} />
@@ -366,7 +269,7 @@ export default function TasksDepartmentsPage() {
       </div>}
 
       {/* Quick Metrics Ribbon (Main departments view) */}
-      {!selectedDept && (
+      {!selectedDept && !requestsOpen && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-[14px] border border-[#e2e8f0] border-t-[3px] border-t-[#D14E9A] bg-white px-5 py-4 shadow-[0_2px_8px_rgba(15,23,42,0.03)] transition-transform hover:-translate-y-0.5">
             <div className="flex items-center justify-between">
@@ -431,7 +334,10 @@ export default function TasksDepartmentsPage() {
           <HrmsSpinner tip="Loading department boards..." />
         </div>
       ) : canReviewDepartmentRequests && showDepartmentRequests ? (
-        <DepartmentRequestsPanel departmentId={isTeamLead ? profile.data?.department_id ?? selectedDept?.department_id ?? undefined : undefined} />
+        <DepartmentRequestsBoard
+          departmentId={isTeamLead ? profile.data?.department_id ?? undefined : undefined}
+          onChanged={() => void requestInbox.reload()}
+        />
       ) : selectedDept ? (
         <ProjectBoardPage />
       ) : visibleDepartments.length === 0 ? (

@@ -12,11 +12,12 @@ import {
   Settings,
   Trash2,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react'
 import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
 import { useRemote } from '@/hooks/useRemote'
-import { adminService, departmentService, employeeService } from '@/services/employeeService'
+import { adminService, employeeService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import { toUserMessage } from '@/utils/apiError'
@@ -27,6 +28,9 @@ import type {
   Task,
   TaskPriority,
   TaskStatus,
+  TaskRequest,
+  TaskRequestRecipient,
+  RecurringTaskUpdateInput,
   TaskUpdateInput,
 } from '@/types/task'
 import { QUALITY_LABELS } from '@/utils/taskQuality'
@@ -55,6 +59,17 @@ const PRIORITY_OPTIONS: { value: TaskPriority; label: string; cls: string }[] = 
   { value: 'MEDIUM', label: 'Medium', cls: 'text-[#d97706]' },
   { value: 'HIGH', label: 'High', cls: 'text-[#dc2626]' },
 ]
+
+/** "Admin" choice in the request department list (HRMS sends requests to admins as well). */
+const ADMIN_REQUEST_DEPARTMENT = '__admin__'
+
+/** The current round (or the first request) still waits for the recipient's response. */
+function requestAwaiting(r: TaskRequest): boolean {
+  if (r.decision_status !== 'PENDING') return false
+  if (typeof r.awaiting_response === 'boolean') return r.awaiting_response
+  const latest = r.rounds.at(-1)
+  return latest ? !latest.responded_at : !r.responded_at
+}
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -91,14 +106,33 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
   const attachmentsRemote = useRemote(`task-att-${taskId}`, () => taskService.listAttachments(taskId))
   const commentsRemote = useRemote(`task-comments-${taskId}`, () => taskService.listComments(taskId))
   const requestsRemote = useRemote(`task-requests-${taskId}`, () => taskService.listTaskRequests(taskId))
-  const employeesRemote = useRemote('task-detail-employees', () =>
-    employeeService.list({ page: 1, page_size: 100 }).catch(() => ({ items: [] })),
+  const employeesRemote = useRemote(
+    `task-detail-employees-${currentUser?.role ?? 'guest'}-${currentUser?.employee_id ?? 'none'}`,
+    async () => {
+      // Employee accounts may read only their own employee profile; their task assignee menu
+      // should therefore offer self-assignment instead of calling the org directory endpoint.
+      if (currentUser?.role === 'EMPLOYEE') {
+        if (!currentUser.employee_id) return { items: [] }
+        return { items: [await employeeService.get(currentUser.employee_id)] }
+      }
+      const firstPage = await employeeService.list({ page: 1, page_size: 100 })
+      const items = [...firstPage.items]
+      for (let page = 2; page <= firstPage.pages; page += 1) {
+        items.push(...(await employeeService.list({ page, page_size: 100 })).items)
+      }
+      return { ...firstPage, items }
+    },
+    Boolean(currentUser),
   )
   const adminsRemote = useRemote('task-detail-admins', () =>
     adminService.list().catch(() => []),
   )
-  const departmentsRemote = useRemote('task-detail-depts', () =>
-    departmentService.listAll().catch(() => []),
+  // HRMS request_recipients: every active employee (with department) and the admins, for any task user.
+  const recipientsRemote = useRemote('task-detail-request-recipients', () =>
+    taskService.taskRequestRecipients({}).catch(() => [] as TaskRequestRecipient[]),
+  )
+  const adminRecipientsRemote = useRemote('task-detail-request-admins', () =>
+    taskService.taskRequestRecipients({ admins: true }).catch(() => [] as TaskRequestRecipient[]),
   )
   const recurringRemote = useRemote('task-detail-recurring', () =>
     taskService.listRecurring().catch(() => [] as RecurringTaskDefinition[]),
@@ -141,6 +175,14 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
   const [reqFiles, setReqFiles] = useState<File[]>([])
   const [reqBusy, setReqBusy] = useState(false)
   const [reqReplies, setReqReplies] = useState<Record<string, string>>({})
+  const [reqReplyFiles, setReqReplyFiles] = useState<Record<string, File[]>>({})
+  const [reqDecision, setReqDecision] = useState<{ id: string; step: 'rework' | 'close'; text: string } | null>(null)
+  const [reqAcceptConfirm, setReqAcceptConfirm] = useState<{ id: string; top: number; left: number } | null>(null)
+  const [reqRejectConfirm, setReqRejectConfirm] = useState<{ id: string; top: number; left: number } | null>(null)
+  const [reqDecisionFiles, setReqDecisionFiles] = useState<File[]>([])
+  const [reqDecisionError, setReqDecisionError] = useState<string | null>(null)
+  const [reqDecisionBusy, setReqDecisionBusy] = useState(false)
+  const [recurringSaving, setRecurringSaving] = useState(false)
 
   const [draftsFor, setDraftsFor] = useState<Task | null>(null)
   if (task && draftsFor !== task) {
@@ -164,6 +206,19 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
 
   const patchTask = async (patch: TaskUpdateInput) => {
     if (!task) return
+    const statusOnly = Object.keys(patch).length === 1 && 'status' in patch
+    const taskIsClosed = task.status === 'COMPLETED' || task.status === 'CANCELLED'
+    const canEdit = task.created_by_user_id === currentUser?.id || currentUser?.role === 'SUPER_ADMIN'
+    const canUpdateStatus = canEdit || task.assigned_to_employee_id === currentUser?.employee_id ||
+      task.assignees?.some((assignee) => assignee.employee_id === currentUser?.employee_id)
+    if (taskIsClosed) {
+      setActionError('Completed or cancelled tasks cannot be changed.')
+      return
+    }
+    if (!canEdit && !(statusOnly && canUpdateStatus)) {
+      setActionError('Only the task creator can edit its details.')
+      return
+    }
     setSavingField(true)
     setActionError(null)
     setOpenDropdown(null)
@@ -244,9 +299,24 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     }
   }
 
+  const requestAdmins = adminRecipientsRemote.data ?? []
+  const requestPeople = recipientsRemote.data ?? []
+  const requestRecipientOptions: TaskRequestRecipient[] =
+    reqDeptId === ADMIN_REQUEST_DEPARTMENT
+      ? requestAdmins
+      : reqDeptId
+        ? requestPeople.filter((r) => r.department_id === reqDeptId)
+        : [...requestPeople, ...requestAdmins]
+
   const sendTaskRequest = async () => {
-    if (!task || !reqContent.trim() || (!reqDeptId && !reqUserId)) {
-      setActionError('Select a department or user and enter your request message.')
+    if (!task) return
+    const recipient = requestRecipientOptions.find((r) => r.id === reqUserId)
+    if (!recipient) {
+      setActionError('Please select a user.')
+      return
+    }
+    if (!reqContent.trim()) {
+      setActionError('Please enter request content.')
       return
     }
     setReqBusy(true)
@@ -254,7 +324,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     try {
       const created = await taskService.createTaskRequest(task.id, {
         content: reqContent.trim(),
-        ...(reqUserId ? { recipient_employee_id: reqUserId } : { recipient_department_id: reqDeptId }),
+        ...(recipient.kind === 'admin'
+          ? { recipient_user_id: recipient.id }
+          : { recipient_employee_id: recipient.id }),
       })
       for (const file of reqFiles) {
         await taskService.addTaskRequestAttachment(created.id, {
@@ -295,10 +367,95 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     return out
   }, [adminsRemote.data, employees])
 
-  const filteredEmployeesForReq = useMemo(() => {
-    if (!reqDeptId) return employees
-    return employees.filter((e) => e.department_id === reqDeptId)
-  }, [employees, reqDeptId])
+  // HRMS: departments from the people you can ask, plus "Admin"; users follow the chosen department.
+  const requestDepartments = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const r of recipientsRemote.data ?? []) {
+      if (r.department_id && !seen.has(r.department_id)) seen.set(r.department_id, r.department_name || 'Department')
+    }
+    return [...seen.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+  }, [recipientsRemote.data])
+
+  const submitRequestResponse = async (r: TaskRequest) => {
+    const text = (reqReplies[r.id] || '').trim()
+    const files = reqReplyFiles[r.id] || []
+    if (!text && files.length === 0) {
+      setActionError('Please enter requirement content or attach at least one file.')
+      return
+    }
+    setReqDecisionBusy(true)
+    setActionError(null)
+    try {
+      const openRound = r.rounds.at(-1)
+      for (const file of files) {
+        await taskService.addTaskRequestAttachment(r.id, {
+          filename: file.name,
+          content_type: file.type || 'application/octet-stream',
+          content_base64: await fileToBase64(file),
+          kind: 'RESPONSE',
+          round_id: openRound?.id,
+        })
+      }
+      await taskService.respondToTaskRequest(r.id, text)
+      setReqReplies((cur) => ({ ...cur, [r.id]: '' }))
+      setReqReplyFiles((cur) => ({ ...cur, [r.id]: [] }))
+      requestsRemote.reload()
+      showUpdatedToast('Requirement submitted')
+    } catch (err) {
+      setActionError(toUserMessage(err))
+    } finally {
+      setReqDecisionBusy(false)
+    }
+  }
+
+  const decideRequest = async (id: string, decision: 'ACCEPT' | 'REWORK' | 'REJECT', text = '') => {
+    if (decision !== 'ACCEPT' && !text.trim()) {
+      setActionError(decision === 'REWORK' ? 'Enter the changes required.' : 'Enter a reason for closing this request.')
+      return
+    }
+    setReqDecisionBusy(true)
+    setReqDecisionError(null)
+    try {
+      const updated = await taskService.decideTaskRequest(id, decision, text.trim())
+      if (decision === 'REWORK') {
+        const round = updated.rounds.at(-1)
+        for (const file of reqDecisionFiles) {
+          if (file.size > 10 * 1024 * 1024) throw new Error('Files must be 10 MB or smaller.')
+          await taskService.addTaskRequestAttachment(id, {
+            filename: file.name,
+            content_type: file.type || 'application/octet-stream',
+            content_base64: await fileToBase64(file),
+            kind: 'REWORK',
+            round_id: round?.id,
+          })
+        }
+      }
+      setReqDecisionFiles([])
+      setReqDecision(null)
+      requestsRemote.reload()
+      showUpdatedToast(decision === 'ACCEPT' ? 'Response accepted' : decision === 'REWORK' ? 'Rework requested' : 'Request closed')
+    } catch (err) {
+      setReqDecisionError(toUserMessage(err))
+    } finally {
+      setReqDecisionBusy(false)
+    }
+  }
+
+  const updateRecurringSchedule = async (changes: RecurringTaskUpdateInput) => {
+    if (!recurringDef || !canEditDetails || recurringSaving) return
+    setRecurringSaving(true)
+    setActionError(null)
+    try {
+      await taskService.updateRecurring(recurringDef.id, changes)
+      recurringRemote.reload()
+      reload()
+      onChanged()
+    } catch (err) {
+      setActionError(toUserMessage(err))
+    } finally {
+      setRecurringSaving(false)
+    }
+  }
 
   const attachments = useMemo(() => attachmentsRemote.data ?? [], [attachmentsRemote.data])
   const filteredAttachments = useMemo(() => {
@@ -312,9 +469,18 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     () => allRequests.filter((r) => r.created_by_user_id === currentUser?.id),
     [allRequests, currentUser?.id],
   )
+  // HRMS: Receive Request lists only what was sent to me (admins included), never everyone's requests.
+  const myUserId = currentUser?.id ?? null
+  const myEmployeeId = currentUser?.employee_id ?? null
   const receivedRequests = useMemo(
-    () => allRequests.filter((r) => r.created_by_user_id !== currentUser?.id),
-    [allRequests, currentUser?.id],
+    () =>
+      allRequests.filter(
+        (r) =>
+          r.created_by_user_id !== myUserId &&
+          ((!!myUserId && r.recipient_user_id === myUserId) ||
+            (!!myEmployeeId && r.recipient_employee_id === myEmployeeId)),
+      ),
+    [allRequests, myUserId, myEmployeeId],
   )
 
   const recurringDef = task?.recurring_source_id
@@ -327,6 +493,15 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
   const loggedHours = Number(task?.total_time_taken || 0)
   const trackedPct = allottedHours > 0 ? Math.min(100, Math.round((loggedHours / allottedHours) * 100)) : 0
   const isRecurring = Boolean(task?.recurring_source_id)
+  const canEditDetails = Boolean(task && currentUser && (
+    task.created_by_user_id === currentUser.id || currentUser.role === 'SUPER_ADMIN'
+  ))
+  const canUpdateStatus = Boolean(task && currentUser && (
+    task.status !== 'COMPLETED' && task.status !== 'CANCELLED' && (
+      canEditDetails || task.assigned_to_employee_id === currentUser.employee_id ||
+      task.assignees?.some((assignee) => assignee.employee_id === currentUser.employee_id)
+    )
+  ))
 
   return createPortal(
     <div
@@ -351,7 +526,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
         aria-modal="true"
         aria-label={task ? task.task_name : 'Task details'}
         style={{ zoom: 0.9 }}
-        className="task-form-typography flex max-h-[98vh] w-full max-w-[1200px] flex-col overflow-hidden rounded-xl bg-white shadow-[0_20px_60px_rgba(15,23,42,0.22)]"
+        className="task-form-typography flex max-h-[94vh] w-full max-w-[1200px] flex-col overflow-hidden rounded-xl bg-white shadow-[0_20px_60px_rgba(15,23,42,0.22)]"
       >
         {/* Top Breadcrumb + Close */}
         <div className="flex items-center justify-between border-b border-[#f0f0f0] px-6 py-3.5">
@@ -378,7 +553,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {/* Title + Status Dropdown Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-6 pb-3 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-6 pb-4 pt-4">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <span className="h-4 w-4 shrink-0 rounded-[4px] bg-[#7c3aed]" aria-hidden />
                 {editingTitle ? (
@@ -399,13 +574,13 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setEditingTitle(true)}
+                    onClick={() => canEditDetails && setEditingTitle(true)}
                     className="group flex min-w-0 items-center gap-2 text-left"
                   >
                     <h2 className="truncate text-2xl font-bold text-[#172b4d] group-hover:text-[#D14E9A]">
                       {task.task_name}
                     </h2>
-                    <Pencil size={13} className="shrink-0 text-[#94a3b8] group-hover:text-[#D14E9A]" aria-hidden />
+                    {canEditDetails && <Pencil size={13} className="shrink-0 text-[#94a3b8] group-hover:text-[#D14E9A]" aria-hidden />}
                   </button>
                 )}
               </div>
@@ -414,7 +589,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
               <div className="relative">
                 <button
                   type="button"
-                  disabled={savingField}
+                  disabled={savingField || !canUpdateStatus}
                   onClick={() => setOpenDropdown((cur) => (cur === 'status' ? null : 'status'))}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-[7px] border px-3 py-1 text-[12.5px] font-semibold',
@@ -445,6 +620,12 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
               </div>
             </div>
 
+            {!canEditDetails && (
+              <div className="mx-6 mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-600">
+                Only the task creator can edit its details.
+              </div>
+            )}
+
             {actionError && (
               <div className="mx-6 mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 {actionError}
@@ -452,9 +633,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
             )}
 
             {/* Two-column Jira Body */}
-            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto px-6 pb-6 pt-1 lg:grid-cols-[1.55fr_1fr] lg:gap-6">
+            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-x-hidden overflow-y-auto px-6 pb-6 pt-1 lg:grid-cols-[1.55fr_1fr] lg:gap-6">
               {/* LEFT COLUMN */}
-              <div className="space-y-5 pr-1">
+              <div className="min-w-0 space-y-5 pr-1">
                 {/* Description */}
                 <div>
                   <button
@@ -500,11 +681,11 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                       <div
                         role="button"
                         tabIndex={0}
-                        onClick={() => setEditingDesc(true)}
+                        onClick={() => canEditDetails && setEditingDesc(true)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') setEditingDesc(true)
                         }}
-                        className="min-h-[44px] cursor-pointer rounded-lg border border-[#f1f5f9] bg-[#f8fafc] px-3.5 py-2.5 text-[13px] text-[#334155] hover:border-[#e2e8f0]"
+                        className={cn('min-h-[44px] rounded-lg border border-[#f1f5f9] bg-[#f8fafc] px-3.5 py-2.5 text-[13px] text-[#334155]', canEditDetails && 'cursor-pointer hover:border-[#e2e8f0]')}
                       >
                         {task.task_details || <span className="text-[#94a3b8]">Add a description...</span>}
                       </div>
@@ -516,12 +697,16 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                 {task.inter_team_workflow_id && (
                   <div className="rounded-xl border border-[#c7d2fe] bg-[#f5f3ff] p-4 text-[#4338ca]">
                     <h3 className="mb-1 text-[13px] font-bold">
-                      {task.inter_team_code} · Series {task.inter_team_sequence} of {task.inter_team_total_steps}
+                      {task.adops_code ? `${task.adops_code} · ` : ''}{task.is_adops_final
+                        ? 'Final task'
+                        : `${task.inter_team_code} · Series ${task.inter_team_sequence} of ${task.inter_team_total_steps}`}
                     </h3>
                     <p className="text-[12px] text-[#5b5b83]">
                       {task.inter_team_is_active
-                        ? 'This series is active.'
-                        : 'This series unlocks when the previous series is submitted.'}{' '}
+                        ? task.is_adops_final ? 'Every project is approved, so this task is open.' : 'This series is active.'
+                        : task.is_adops_final
+                          ? 'This task unlocks after every project in the Adops flow is approved.'
+                          : 'This series unlocks when the previous series is submitted.'}{' '}
                       Workflow status: {(task.inter_team_status ?? '').replaceAll('_', ' ') || '—'}
                       {task.inter_team_current_step ? ` · current series ${task.inter_team_current_step}` : ''}
                     </p>
@@ -571,17 +756,26 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                       </p>
                       <div className="flex flex-wrap items-center gap-3">
                         {WEEKDAYS.map((day, idx) => {
-                          const checked = recurringDef ? recurringDef.weekdays.includes(idx) : true
+                          const checked = (recurringDef?.weekdays ?? [0, 1, 2, 3, 4, 5]).includes(idx)
                           return (
-                            <label key={day} className="inline-flex items-center gap-1.5 text-[12.5px] text-[#334155]">
-                              <span
-                                className={cn(
-                                  'flex h-4 w-4 items-center justify-center rounded-[4px] border text-white',
-                                  checked ? 'border-[#D14E9A] bg-[#D14E9A]' : 'border-slate-300 bg-white',
-                                )}
-                              >
-                                {checked && <Check size={11} strokeWidth={3} />}
-                              </span>
+                            <label key={day} className={cn('inline-flex items-center gap-1.5 text-[12.5px] text-[#334155]', canEditDetails && 'cursor-pointer')}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={!canEditDetails || recurringSaving || !recurringDef}
+                                onChange={(event) => {
+                                  const weekdays = recurringDef?.weekdays ?? [0, 1, 2, 3, 4, 5]
+                                  const next = event.target.checked
+                                    ? [...weekdays, idx].sort((a, b) => a - b)
+                                    : weekdays.filter((value) => value !== idx)
+                                  if (next.length === 0) {
+                                    setActionError('Select at least one repeat day.')
+                                    return
+                                  }
+                                  void updateRecurringSchedule({ weekdays: next })
+                                }}
+                                className="h-4 w-4 accent-[#D14E9A] disabled:cursor-not-allowed"
+                              />
                               <span>{day}</span>
                             </label>
                           )
@@ -593,19 +787,48 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                         <p className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[#64748b]">
                           START DATE
                         </p>
-                        <div className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-[12.5px] text-[#334155]">
-                          {formatShortDate(recurringDef?.start_date || task.start_date) || '—'}
-                        </div>
+                        {canEditDetails && recurringDef ? (
+                          <input
+                            type="date"
+                            value={recurringDef.start_date.slice(0, 10)}
+                            disabled={recurringSaving}
+                            onChange={(event) => {
+                              const startDate = event.target.value
+                              if (!startDate) return
+                              void updateRecurringSchedule({
+                                start_date: startDate,
+                                ...(recurringDef.end_date && recurringDef.end_date < startDate ? { end_date: null } : {}),
+                              })
+                            }}
+                            className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-[12.5px] text-[#334155] outline-none focus:border-[#D14E9A] focus:ring-2 focus:ring-[#fce7f3] disabled:bg-[#f8fafc]"
+                          />
+                        ) : (
+                          <div className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-[12.5px] text-[#334155]">
+                            {formatShortDate(recurringDef?.start_date || task.start_date) || '—'}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <p className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[#64748b]">
                           END DATE (OPTIONAL)
                         </p>
-                        <div className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-[12.5px] text-[#64748b]">
-                          {recurringDef?.end_date ? formatShortDate(recurringDef.end_date) : 'Ongoing'}
-                        </div>
+                        {canEditDetails && recurringDef ? (
+                          <input
+                            type="date"
+                            value={recurringDef.end_date?.slice(0, 10) || ''}
+                            min={recurringDef.start_date.slice(0, 10)}
+                            disabled={recurringSaving}
+                            onChange={(event) => void updateRecurringSchedule({ end_date: event.target.value || null })}
+                            className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-[12.5px] text-[#334155] outline-none focus:border-[#D14E9A] focus:ring-2 focus:ring-[#fce7f3] disabled:bg-[#f8fafc]"
+                          />
+                        ) : (
+                          <div className="rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-[12.5px] text-[#64748b]">
+                            {recurringDef?.end_date ? formatShortDate(recurringDef.end_date) : 'Ongoing'}
+                          </div>
+                        )}
                       </div>
                     </div>
+                    {recurringSaving && <p className="mt-2 text-[11px] text-[#94a3b8]">Saving schedule...</p>}
                   </div>
                 )}
 
@@ -632,7 +855,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                       />
                       <button
                         type="button"
-                        disabled={uploadingAtt}
+                        disabled={uploadingAtt || !canEditDetails}
                         onClick={() => fileInputRef.current?.click()}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1 text-[12px] font-medium text-[#334155] hover:border-[#D14E9A] hover:text-[#D14E9A]"
                       >
@@ -737,6 +960,11 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                       )}
                     >
                       Request
+                      {allRequests.length > 0 && (
+                        <span className="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#FDF2F8] px-1.5 py-0.5 text-[10px] font-bold text-[#B83681]">
+                          {allRequests.length}
+                        </span>
+                      )}
                     </button>
                   </div>
 
@@ -804,10 +1032,10 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                           type="button"
                           onClick={() => setReqSubTab('send')}
                           className={cn(
-                            'rounded-md border px-3 py-1 text-[12px] font-semibold',
+                            'rounded-md border px-3 py-1.5 text-[12px] font-semibold transition-colors',
                             reqSubTab === 'send'
-                              ? 'border-[#D14E9A] bg-[#FDF2F8] text-[#D14E9A]'
-                              : 'border-[#e2e8f0] bg-white text-[#475569]',
+                              ? 'border-[#E9A8CF] bg-[#FFFBFE] text-[#D14E9A]'
+                              : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#E9A8CF] hover:bg-[#FFFBFE]',
                           )}
                         >
                           Send Request ({sentRequests.length})
@@ -816,10 +1044,10 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                           type="button"
                           onClick={() => setReqSubTab('receive')}
                           className={cn(
-                            'rounded-md border px-3 py-1 text-[12px] font-semibold',
+                            'rounded-md border px-3 py-1.5 text-[12px] font-semibold transition-colors',
                             reqSubTab === 'receive'
-                              ? 'border-[#D14E9A] bg-[#FDF2F8] text-[#D14E9A]'
-                              : 'border-[#e2e8f0] bg-white text-[#475569]',
+                              ? 'border-[#E9A8CF] bg-[#FFFBFE] text-[#D14E9A]'
+                              : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#E9A8CF] hover:bg-[#FFFBFE]',
                           )}
                         >
                           Receive Request ({receivedRequests.length})
@@ -827,8 +1055,15 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                       </div>
 
                       {reqSubTab === 'send' ? (
-                        <div className="overflow-x-auto rounded-lg border border-[#e2e8f0]">
-                          <table className="w-full min-w-[540px] border-collapse text-left text-[12px]">
+                        <div className="overflow-x-auto rounded-lg border border-[#e2e8f0] bg-white">
+                          <table className="w-full min-w-[620px] table-fixed border-collapse text-left text-[12px]">
+                            <colgroup>
+                              <col className="w-[16%]" />
+                              <col className="w-[18%]" />
+                              <col className="w-[29%]" />
+                              <col className="w-[27%]" />
+                              <col className="w-[10%]" />
+                            </colgroup>
                             <thead className="border-b border-[#e2e8f0] bg-[#f8fafc] text-[11px] font-bold text-[#475569]">
                               <tr>
                                 <th className="px-2.5 py-2">Department</th>
@@ -849,12 +1084,13 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                                     }}
                                     className="w-24 rounded border border-[#e2e8f0] bg-white px-1.5 py-1 text-[11.5px] outline-none"
                                   >
-                                    <option value="">All depts</option>
-                                    {(departmentsRemote.data ?? []).map((d) => (
+                                    <option value="">All departments</option>
+                                    {requestDepartments.map((d) => (
                                       <option key={d.id} value={d.id}>
                                         {d.name}
                                       </option>
                                     ))}
+                                    <option value={ADMIN_REQUEST_DEPARTMENT}>Admin</option>
                                   </select>
                                 </td>
                                 <td className="p-2">
@@ -864,9 +1100,10 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                                     className="w-28 rounded border border-[#e2e8f0] bg-white px-1.5 py-1 text-[11.5px] outline-none"
                                   >
                                     <option value="">Select user</option>
-                                    {filteredEmployeesForReq.map((emp) => (
-                                      <option key={emp.id} value={emp.id}>
-                                        {[emp.first_name, emp.last_name].filter(Boolean).join(' ') || emp.user.email}
+                                    {requestRecipientOptions.map((person) => (
+                                      <option key={`${person.kind}-${person.id}`} value={person.id}>
+                                        {person.name}
+                                        {!reqDeptId && person.department_name ? ` (${person.department_name})` : ''}
                                       </option>
                                     ))}
                                   </select>
@@ -879,7 +1116,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                                     placeholder="Type your request message..."
                                     className="w-40 rounded border border-[#e2e8f0] p-1.5 text-[11.5px] outline-none focus:border-[#D14E9A]"
                                   />
-                                  <div className="mt-1.5 flex items-center gap-1.5">
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                     <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#e2e8f0] bg-white px-2 py-0.5 text-[11px] text-[#475569] hover:border-[#D14E9A]">
                                       <Paperclip size={11} /> Attach File
                                       <input
@@ -893,9 +1130,16 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                                         }}
                                       />
                                     </label>
+                                    {reqFiles.map((file, index) => (
+                                      <span key={`${file.name}-${index}`} className="inline-flex max-w-36 items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] text-slate-700" title={file.name}>
+                                        <Paperclip size={10} className="shrink-0" />
+                                        <span className="truncate">{file.name}</span>
+                                        <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setReqFiles((files) => files.filter((_, fileIndex) => fileIndex !== index))} className="shrink-0 text-slate-500 hover:text-rose-600"><X size={11} /></button>
+                                      </span>
+                                    ))}
                                     <button
                                       type="button"
-                                      disabled={reqBusy || !reqContent.trim()}
+                                      disabled={reqBusy}
                                       onClick={() => void sendTaskRequest()}
                                       className="inline-flex items-center gap-1 rounded bg-[#D14E9A] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#B83681] disabled:opacity-60"
                                     >
@@ -909,17 +1153,134 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                                 <td className="p-2" />
                               </tr>
 
-                              {sentRequests.map((r) => (
-                                <tr key={r.id} className="border-b border-[#f1f5f9] align-top">
-                                  <td className="p-2 font-medium text-[#475569]">{r.recipient_department || '—'}</td>
-                                  <td className="p-2 font-medium text-[#172b4d]">{r.recipient_name}</td>
-                                  <td className="p-2 text-[#172b4d]">{r.content}</td>
-                                  <td className="p-2 text-[#166534]">
-                                    {r.response_content || <span className="italic text-[#94a3b8]">Pending</span>}
-                                  </td>
-                                  <td className="p-2 text-[11px] font-semibold text-[#64748b]">{r.decision_status}</td>
-                                </tr>
-                              ))}
+                              {sentRequests.map((r) => {
+                                const awaiting = requestAwaiting(r)
+                                const latestRound = r.rounds.at(-1)
+                                const latestResponse = latestRound ? latestRound.response_content : r.response_content
+                                const responseFiles = r.attachments.filter(
+                                  (f) => f.kind === 'RESPONSE' && (f.round_id ?? null) === (latestRound?.id ?? null),
+                                )
+                                return (
+                                  <tr key={r.id} className="border-b border-[#f1f5f9] align-top">
+                                    <td className="p-2 font-medium text-[#475569]">{r.recipient_department || 'Admin'}</td>
+                                    <td className="p-2 font-medium text-[#172b4d]">{r.recipient_name}</td>
+                                    <td className="p-2 text-[#172b4d]">
+                                      <p className="whitespace-pre-wrap">{r.content}</p>
+                                      {r.attachments.filter((file) => file.kind === 'REQUEST').map((file) => (
+                                        <button
+                                          key={file.id}
+                                          type="button"
+                                          onClick={() => void taskService.downloadTaskRequestAttachment(r.id, file.id, file.filename)}
+                                          className="mt-1 inline-flex max-w-full items-center gap-1 rounded border border-[#dbeafe] bg-[#eff6ff] px-2 py-1 text-left text-[10.5px] text-[#0c66e4] hover:bg-[#dbeafe]"
+                                          title={file.filename}
+                                        >
+                                          <Paperclip size={11} className="shrink-0" />
+                                          <span className="truncate">{file.filename}</span>
+                                          <Download size={11} className="shrink-0" />
+                                        </button>
+                                      ))}
+                                      {r.rounds.map((round) => {
+                                        const reworkFiles = r.attachments.filter(
+                                          (file) => file.kind === 'REWORK' && file.round_id === round.id,
+                                        )
+                                        return (
+                                          <div key={round.id} className="mt-2 rounded-lg border border-rose-200 bg-rose-50 p-2 text-[11px] leading-5 text-rose-700">
+                                            <strong className="block">Rework:</strong>
+                                            <p className="whitespace-pre-wrap">{round.rework_content}</p>
+                                            {reworkFiles.map((file) => (
+                                              <button key={file.id} type="button" onClick={() => void taskService.downloadTaskRequestAttachment(r.id, file.id, file.filename)} className="mt-1 inline-flex max-w-full items-center gap-1 rounded-md border border-rose-200 bg-white/70 px-2 py-1 text-left text-[10.5px] font-medium text-rose-700 hover:bg-white" title={file.filename}>
+                                                <Paperclip size={11} className="shrink-0" /><span className="truncate">{file.filename}</span><Download size={11} className="shrink-0" />
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )
+                                      })}
+                                    </td>
+                                    <td className="p-2 text-[#166534]">
+                                      {awaiting ? (
+                                        <span className="italic text-[#94a3b8]">Awaiting recipient response</span>
+                                      ) : (
+                                        <>
+                                          {(latestResponse || responseFiles.length > 0) && (
+                                            <div className="w-full max-w-[220px] rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-[11px] leading-5 text-emerald-700">
+                                              {latestResponse && <>
+                                                {responseFiles.length > 0 && <p className="mb-1 font-semibold">Attachment</p>}
+                                                <p className="whitespace-pre-wrap">{latestResponse}</p>
+                                              </>}
+                                              {responseFiles.map((f) => (
+                                                <button
+                                                  key={f.id}
+                                                  type="button"
+                                                  onClick={() => void taskService.downloadTaskRequestAttachment(r.id, f.id, f.filename)}
+                                                  className="mt-1 inline-flex max-w-full items-center gap-1 rounded-md border border-emerald-200 bg-white/70 px-2 py-1 text-left text-[10.5px] font-medium text-emerald-700 hover:bg-white"
+                                                  title={f.filename}
+                                                >
+                                                  <Paperclip size={11} className="shrink-0" />
+                                                  <span className="truncate">{f.filename}</span>
+                                                  <Download size={11} className="shrink-0" />
+                                                </button>
+                                              ))}
+                                              {latestRound?.responded_at || r.responded_at ? (
+                                                <p className="mt-1 text-[10px] text-emerald-700/80">
+                                                  Submitted {new Date((latestRound?.responded_at || r.responded_at) as string).toLocaleString()}
+                                                </p>
+                                              ) : null}
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
+                                    </td>
+                                    <td className="p-2 text-[11px]">
+                                      {r.decision_status === 'ACCEPTED' ? (
+                                        <span className="font-semibold text-[#16a34a]">Accepted</span>
+                                      ) : r.decision_status === 'REJECTED' ? (
+                                        <span className="font-semibold text-[#ef4444]" title={r.rejection_reason}>
+                                          Closed{r.rejection_reason ? `: ${r.rejection_reason}` : ''}
+                                        </span>
+                                      ) : awaiting ? (
+                                        <span className="text-[#94a3b8]">—</span>
+                                      ) : (
+                                        <div className="flex gap-1">
+                                          <button
+                                            type="button"
+                                            title="Accept response"
+                                            aria-label="Accept response"
+                                            disabled={reqDecisionBusy}
+                                            onClick={(event) => {
+                                              const rect = event.currentTarget.getBoundingClientRect()
+                                              setReqAcceptConfirm({
+                                                id: r.id,
+                                                top: Math.min(rect.bottom + 8, window.innerHeight - 92),
+                                                left: Math.max(8, Math.min(rect.right - 250, window.innerWidth - 258)),
+                                              })
+                                            }}
+                                            className="text-[#16a34a] hover:opacity-80"
+                                          >
+                                            <CheckCircle2 size={18} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            title="Reject response"
+                                            aria-label="Reject response"
+                                            onClick={(event) => {
+                                              const rect = event.currentTarget.getBoundingClientRect()
+                                              setReqRejectConfirm({
+                                                id: r.id,
+                                                top: Math.min(rect.bottom + 8, window.innerHeight - 116),
+                                                left: Math.max(8, Math.min(rect.right - 260, window.innerWidth - 268)),
+                                              })
+                                              setReqDecisionFiles([])
+                                            }}
+                                            className="text-[#ef4444] hover:opacity-80"
+                                          >
+                                            <XCircle size={18} />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                )
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -931,40 +1292,92 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                             <div key={r.id} className="rounded-lg border border-[#e2e8f0] p-3 text-[12px]">
                               <div className="flex items-center justify-between">
                                 <span className="font-bold text-[#172b4d]">{r.created_by_name}</span>
-                                <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-                                  {r.decision_status}
+                                <span
+                                  className={cn(
+                                    'rounded px-2 py-0.5 text-[11px] font-semibold',
+                                    r.decision_status === 'ACCEPTED'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : r.decision_status === 'REJECTED'
+                                        ? 'bg-rose-50 text-rose-700'
+                                        : 'bg-amber-50 text-amber-700',
+                                  )}
+                                >
+                                  {r.decision_status === 'ACCEPTED' ? 'Accepted' : r.decision_status === 'REJECTED' ? 'Closed' : 'Pending'}
                                 </span>
                               </div>
-                              <p className="mt-1 text-[#334155]">{r.content}</p>
-                              {r.response_content ? (
-                                <p className="mt-2 rounded bg-emerald-50 p-2 text-[#166534]">{r.response_content}</p>
-                              ) : (
-                                <div className="mt-2 flex gap-2">
-                                  <input
+                              <p className="mt-1 whitespace-pre-wrap text-[#334155]">{r.content}</p>
+                              {r.attachments.filter((file) => file.kind === 'REQUEST').map((file) => (
+                                <button key={file.id} type="button" onClick={() => void taskService.downloadTaskRequestAttachment(r.id, file.id, file.filename)} className="mt-2 mr-1 inline-flex max-w-full items-center gap-1 rounded border border-[#dbeafe] bg-[#eff6ff] px-2 py-1 text-left text-[10.5px] text-[#0c66e4] hover:bg-[#dbeafe]" title={file.filename}>
+                                  <Paperclip size={11} className="shrink-0" /><span className="truncate">{file.filename}</span><Download size={11} className="shrink-0" />
+                                </button>
+                              ))}
+                              {r.response_content && (
+                                <p className="mt-2 whitespace-pre-wrap rounded bg-emerald-50 p-2 text-[#166534]">{r.response_content}</p>
+                              )}
+                              {r.attachments.filter((file) => file.kind === 'RESPONSE').map((file) => (
+                                <button key={file.id} type="button" onClick={() => void taskService.downloadTaskRequestAttachment(r.id, file.id, file.filename)} className="mt-2 mr-1 inline-flex max-w-full items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-left text-[10.5px] text-emerald-700 hover:bg-emerald-100" title={file.filename}>
+                                  <Paperclip size={11} className="shrink-0" /><span className="truncate">{file.filename}</span><Download size={11} className="shrink-0" />
+                                </button>
+                              ))}
+                              {r.rounds.map((round) => (
+                                <div key={round.id} className="mt-2 space-y-1">
+                                  <p className="rounded bg-rose-50 p-2 text-rose-700">
+                                    <strong>Rework {round.round_number}: </strong>
+                                    {round.rework_content}
+                                  </p>
+                                  {round.response_content && (
+                                    <p className="whitespace-pre-wrap rounded bg-emerald-50 p-2 text-[#166534]">{round.response_content}</p>
+                                  )}
+                                </div>
+                              ))}
+                              {r.decision_status === 'REJECTED' && r.rejection_reason && (
+                                <p className="mt-2 text-[11.5px] text-rose-600">Closed: {r.rejection_reason}</p>
+                              )}
+                              {requestAwaiting(r) ? (
+                                <div className="mt-2 space-y-1.5">
+                                  <textarea
+                                    rows={2}
                                     value={reqReplies[r.id] || ''}
                                     onChange={(e) =>
                                       setReqReplies((cur) => ({ ...cur, [r.id]: e.target.value }))
                                     }
-                                    placeholder="Submit response..."
-                                    className="flex-1 rounded border border-[#e2e8f0] px-2.5 py-1 text-[12px] outline-none focus:border-[#D14E9A]"
+                                    placeholder="Submit requirement content..."
+                                    className="w-full rounded border border-[#e2e8f0] px-2.5 py-1 text-[12px] outline-none focus:border-[#D14E9A]"
                                   />
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void taskService
-                                        .respondToTaskRequest(r.id, (reqReplies[r.id] || '').trim())
-                                        .then(() => {
-                                          setReqReplies((cur) => ({ ...cur, [r.id]: '' }))
-                                          requestsRemote.reload()
-                                          showUpdatedToast('Response submitted')
-                                        })
-                                    }
-                                    className="rounded bg-[#D14E9A] px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-[#B83681]"
-                                  >
-                                    Submit
-                                  </button>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#e2e8f0] bg-white px-2 py-0.5 text-[11px] text-[#475569] hover:border-[#D14E9A]">
+                                      <Paperclip size={11} /> Attach File
+                                      <input
+                                        type="file"
+                                        multiple
+                                        className="sr-only"
+                                        onChange={(e) => {
+                                          const picked = Array.from(e.target.files || [])
+                                          setReqReplyFiles((cur) => ({ ...cur, [r.id]: [...(cur[r.id] || []), ...picked] }))
+                                          e.target.value = ''
+                                        }}
+                                      />
+                                    </label>
+                                    {(reqReplyFiles[r.id] || []).map((f, i) => (
+                                      <span key={`${f.name}-${i}`} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                                        {f.name}
+                                      </span>
+                                    ))}
+                                    <button
+                                      type="button"
+                                      disabled={reqDecisionBusy}
+                                      onClick={() => void submitRequestResponse(r)}
+                                      className="ml-auto rounded bg-[#D14E9A] px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-[#B83681] disabled:opacity-60"
+                                    >
+                                      Submit
+                                    </button>
+                                  </div>
                                 </div>
-                              )}
+                              ) : r.decision_status === 'PENDING' ? (
+                                <p className="mt-2 text-[11.5px] italic text-[#94a3b8]">
+                                  Submitted. Waiting for the requester to accept it or ask for rework.
+                                </p>
+                              ) : null}
                             </div>
                           ))}
                         </div>
@@ -975,11 +1388,14 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
               </div>
 
               {/* RIGHT COLUMN: Details */}
-              <div className="mt-6 rounded-xl border border-[#e2e8f0] bg-white p-4 lg:mt-0">
+              <div className="mt-6 min-w-0 bg-white p-4 lg:mt-0 lg:border-l lg:border-[#edf0f5] lg:pl-6">
                 <div className="mb-4 flex items-center justify-between">
                   <h3 className="text-[13px] font-bold text-[#172b4d]">Details</h3>
                   <Settings size={14} className="text-[#64748b]" aria-hidden />
                 </div>
+                {!canEditDetails && (
+                  <p className="mb-4 text-[12px] text-[#94a3b8]">Only the task creator can edit these details.</p>
+                )}
 
                 <div className="space-y-3.5 text-[12.5px]">
                   {/* Assignee */}
@@ -987,8 +1403,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                     <label className="mb-1 block text-[11px] font-semibold text-[#64748b]">Assignee</label>
                     <button
                       type="button"
+                      disabled={!canEditDetails}
                       onClick={() => setOpenDropdown((cur) => (cur === 'assignee' ? null : 'assignee'))}
-                      className="flex w-full items-center justify-between rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-left hover:border-[#D14E9A]"
+                      className="flex w-full items-center justify-between rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-left disabled:cursor-not-allowed disabled:bg-[#fafafa] enabled:hover:border-[#D14E9A]"
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         {task.assignee_name ? (
@@ -1019,7 +1436,13 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                         >
                           Unassigned
                         </button>
-                        {employees.map((emp) => {
+                        {employeesRemote.loading ? (
+                          <p className="px-3 py-2 text-[12px] text-[#94a3b8]">Loading employees...</p>
+                        ) : employeesRemote.error ? (
+                          <p className="px-3 py-2 text-[12px] text-rose-600">Could not load assignees.</p>
+                        ) : employees.length === 0 ? (
+                          <p className="px-3 py-2 text-[12px] text-[#94a3b8]">No active employees available.</p>
+                        ) : employees.map((emp) => {
                           const nm = [emp.first_name, emp.last_name].filter(Boolean).join(' ').trim() || emp.user.email
                           const active = emp.id === task.assigned_to_employee_id
                           return (
@@ -1054,8 +1477,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                     <label className="mb-1 block text-[11px] font-semibold text-[#64748b]">Priority</label>
                     <button
                       type="button"
+                      disabled={!canEditDetails}
                       onClick={() => setOpenDropdown((cur) => (cur === 'priority' ? null : 'priority'))}
-                      className="flex w-full items-center justify-between rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-left hover:border-[#D14E9A]"
+                      className="flex w-full items-center justify-between rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-left disabled:cursor-not-allowed disabled:bg-[#fafafa] enabled:hover:border-[#D14E9A]"
                     >
                       <span className={cn('font-semibold', priorityMeta.cls)}>{priorityMeta.label}</span>
                       <ChevronDown size={13} className="text-[#94a3b8]" />
@@ -1090,10 +1514,11 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                         <input
                           type="number"
                           min={0}
+                          disabled={!canEditDetails}
                           value={hrsDraft}
                           onChange={(e) => setHrsDraft(e.target.value)}
                           onBlur={() => void saveAllottedTime()}
-                          className="w-full px-2.5 py-1.5 text-[12.5px] text-[#172b4d] outline-none"
+                          className="w-full px-2.5 py-1.5 text-[12.5px] text-[#172b4d] outline-none disabled:bg-[#fafafa] disabled:text-[#98a2b3]"
                         />
                         <span className="bg-[#f8fafc] px-2.5 py-1.5 text-[11.5px] text-[#64748b]">hrs</span>
                       </div>
@@ -1102,10 +1527,11 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                           type="number"
                           min={0}
                           max={59}
+                          disabled={!canEditDetails}
                           value={minsDraft}
                           onChange={(e) => setMinsDraft(e.target.value)}
                           onBlur={() => void saveAllottedTime()}
-                          className="w-full px-2.5 py-1.5 text-[12.5px] text-[#172b4d] outline-none"
+                          className="w-full px-2.5 py-1.5 text-[12.5px] text-[#172b4d] outline-none disabled:bg-[#fafafa] disabled:text-[#98a2b3]"
                         />
                         <span className="bg-[#f8fafc] px-2.5 py-1.5 text-[11.5px] text-[#64748b]">mins</span>
                       </div>
@@ -1122,8 +1548,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                         <input
                           type="date"
                           value={task.start_date?.slice(0, 10) || ''}
+                          disabled={!canEditDetails}
                           onChange={(e) => void patchTask({ start_date: e.target.value || null })}
-                          className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12.5px] text-[#172b4d] outline-none focus:border-[#D14E9A]"
+                          className="w-full rounded-md border border-[#f0d5e4] bg-white px-3 py-2 text-[12.5px] text-[#172b4d] outline-none focus:border-[#D14E9A] focus:ring-2 focus:ring-[#fce7f3] disabled:cursor-not-allowed disabled:bg-[#fafafa] disabled:text-[#98a2b3]"
                         />
                       </div>
 
@@ -1134,8 +1561,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                         <input
                           type="date"
                           value={task.due_date?.slice(0, 10) || ''}
+                          disabled={!canEditDetails}
                           onChange={(e) => void patchTask({ due_date: e.target.value || null })}
-                          className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12.5px] text-[#172b4d] outline-none focus:border-[#D14E9A]"
+                          className="w-full rounded-md border border-[#f0d5e4] bg-white px-3 py-2 text-[12.5px] text-[#172b4d] outline-none focus:border-[#D14E9A] focus:ring-2 focus:ring-[#fce7f3] disabled:cursor-not-allowed disabled:bg-[#fafafa] disabled:text-[#98a2b3]"
                         />
                       </div>
 
@@ -1146,8 +1574,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                         <input
                           type="time"
                           value={task.due_time?.slice(0, 5) || ''}
+                          disabled={!canEditDetails}
                           onChange={(e) => void patchTask({ due_time: e.target.value || null })}
-                          className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-[12.5px] text-[#172b4d] outline-none focus:border-[#D14E9A]"
+                          className="w-full rounded-md border border-[#f0d5e4] bg-white px-3 py-2 text-[12.5px] text-[#172b4d] outline-none focus:border-[#D14E9A] focus:ring-2 focus:ring-[#fce7f3] disabled:cursor-not-allowed disabled:bg-[#fafafa] disabled:text-[#98a2b3]"
                         />
                       </div>
                     </>
@@ -1158,8 +1587,9 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                     <label className="mb-1 block text-[11px] font-semibold text-[#64748b]">Reporter</label>
                     <button
                       type="button"
+                      disabled={!canEditDetails}
                       onClick={() => setOpenDropdown((cur) => (cur === 'reporter' ? null : 'reporter'))}
-                      className="flex w-full items-center justify-between rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-left hover:border-[#D14E9A]"
+                      className="flex w-full items-center justify-between rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-left disabled:cursor-not-allowed disabled:bg-[#fafafa] enabled:hover:border-[#D14E9A]"
                     >
                       <span className="truncate font-medium text-[#172b4d]">
                         {task.reporter_name || 'Unassigned'}
@@ -1217,6 +1647,132 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
           </div>
         )}
       </div>
+      {reqAcceptConfirm && (
+        <div
+          className="fixed inset-0 z-[105]"
+          onMouseDown={() => setReqAcceptConfirm(null)}
+        >
+          <div
+            role="dialog"
+            aria-label="Confirm accepting request response"
+            style={{ top: reqAcceptConfirm.top, left: reqAcceptConfirm.left }}
+            onMouseDown={(event) => event.stopPropagation()}
+            className="fixed z-[106] w-[250px] rounded-xl border border-[#e2e8f0] bg-white p-3.5 shadow-[0_8px_24px_rgba(15,23,42,0.18)]"
+          >
+            <p className="mb-2.5 text-[13px] font-medium text-[#334155]">Accept the submitted response?</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReqAcceptConfirm(null)}
+                className="rounded-md border border-[#e2e8f0] px-2.5 py-1 text-[12px] font-medium text-[#475569] hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={reqDecisionBusy}
+                onClick={() => {
+                  const requestId = reqAcceptConfirm.id
+                  setReqAcceptConfirm(null)
+                  void decideRequest(requestId, 'ACCEPT')
+                }}
+                className="rounded-md bg-[#D14E9A] px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-[#B83681] disabled:opacity-60"
+              >
+                Accept
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {reqRejectConfirm && (
+        <div className="fixed inset-0 z-[105]" onMouseDown={() => setReqRejectConfirm(null)}>
+          <div
+            role="dialog"
+            aria-label="Choose how to reject this response"
+            style={{ top: reqRejectConfirm.top, left: reqRejectConfirm.left }}
+            onMouseDown={(event) => event.stopPropagation()}
+            className="fixed z-[106] w-[260px] rounded-xl border border-[#e2e8f0] bg-white p-3.5 shadow-[0_8px_24px_rgba(15,23,42,0.18)]"
+          >
+            <p className="mb-1 text-[13px] font-semibold text-[#172b4d]">Reject the submitted response?</p>
+            <p className="mb-3 text-[11.5px] text-[#64748b]">Ask for rework or close this request.</p>
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setReqDecisionError(null)
+                  setReqRejectConfirm(null)
+                  setReqDecision({ id: reqRejectConfirm.id, step: 'rework', text: '' })
+                }}
+                className="rounded-md bg-[#D14E9A] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#B83681]"
+              >
+                Rework
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReqDecisionError(null)
+                  setReqRejectConfirm(null)
+                  setReqDecision({ id: reqRejectConfirm.id, step: 'close', text: '' })
+                }}
+                className="rounded-md bg-[#ef4444] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#dc2626]"
+              >
+                Close this request
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {reqDecision && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !reqDecisionBusy) setReqDecision(null)
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-label={reqDecision.step === 'rework' ? 'Send response for rework' : 'Close this request'} onMouseDown={(event) => event.stopPropagation()} className="w-full max-w-xl rounded-xl border border-[#e2e8f0] bg-white shadow-[0_20px_60px_rgba(15,23,42,0.25)]">
+            <div className="border-b border-[#edf0f5] px-6 py-4">
+              <h2 className="text-lg font-semibold text-[#172b4d]">{reqDecision.step === 'rework' ? 'Send response for rework' : 'Close this request?'}</h2>
+              {reqDecision.step === 'close' && <p className="mt-1 text-sm text-[#64748b]">Add a reason so the recipient knows why this request is closed.</p>}
+            </div>
+            <div className="space-y-4 p-5">
+              <textarea
+                rows={reqDecision.step === 'rework' ? 4 : 3}
+                autoFocus
+                value={reqDecision.text}
+                onChange={(event) => setReqDecision((current) => current ? { ...current, text: event.target.value } : null)}
+                placeholder={reqDecision.step === 'rework' ? 'Describe the changes required...' : 'Reason for closing this request...'}
+                className="w-full rounded-lg border border-[#D14E9A] p-3 text-sm text-[#192b4d] outline-none focus:ring-2 focus:ring-[#D14E9A]/15"
+              />
+              {reqDecision.step === 'rework' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-medium text-[#192b4d] hover:border-[#D14E9A]">
+                    <Paperclip size={13} /> Attach files
+                    <input type="file" multiple className="sr-only" onChange={(event) => { setReqDecisionFiles((files) => [...files, ...Array.from(event.target.files || [])]); event.target.value = '' }} />
+                  </label>
+                  {reqDecisionFiles.map((file, index) => (
+                    <span key={`${file.name}-${index}`} className="inline-flex max-w-48 items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700" title={file.name}>
+                      <span className="truncate">{file.name}</span>
+                      <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setReqDecisionFiles((files) => files.filter((_, fileIndex) => fileIndex !== index))} className="text-slate-400 hover:text-rose-600"><X size={12} /></button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {reqDecisionError && <p role="alert" className="text-xs text-rose-600">{reqDecisionError}</p>}
+              <div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-3">
+                <button type="button" disabled={reqDecisionBusy} onClick={() => setReqDecision(null)} className="rounded-lg border border-[#e2e8f0] px-3.5 py-2 text-sm font-medium text-[#172b4d] disabled:opacity-60">Back</button>
+                <button
+                  type="button"
+                  disabled={reqDecisionBusy || !reqDecision.text.trim()}
+                  onClick={() => void decideRequest(reqDecision.id, reqDecision.step === 'rework' ? 'REWORK' : 'REJECT', reqDecision.text)}
+                  className={cn('rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-60', reqDecision.step === 'rework' ? 'bg-[#D14E9A] hover:bg-[#B83681]' : 'bg-[#ef4444] hover:bg-[#dc2626]')}
+                >
+                  {reqDecisionBusy ? 'Saving...' : reqDecision.step === 'rework' ? 'Send for rework' : 'Close request'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>,
     document.body,
   )

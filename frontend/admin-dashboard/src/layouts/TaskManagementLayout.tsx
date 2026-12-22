@@ -3,11 +3,12 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   FolderKanban,
   ChartColumn,
+  Clock3,
+  Gauge,
   History,
   LayoutDashboard,
   Maximize,
   Minimize,
-  UsersRound,
   type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
@@ -23,8 +24,9 @@ interface TaskNavItem {
 const TASK_NAV_ITEMS: TaskNavItem[] = [
   { label: 'Dashboard', path: '/tasks', end: true, icon: LayoutDashboard },
   { label: 'Departments', path: '/tasks/departments', icon: FolderKanban },
-  { label: 'Team Access', path: '/tasks/team-access', icon: UsersRound },
+  { label: 'Work Schedule', path: '/tasks/work-schedule', icon: Clock3 },
   { label: 'Reports', path: '/tasks/reports', icon: ChartColumn },
+  { label: 'KPI', path: '/tasks/kpi', icon: Gauge },
   { label: 'Audit History', path: '/tasks/audit-history', icon: History },
 ]
 
@@ -34,6 +36,8 @@ const PAGE_TITLES: { match: (p: string) => boolean; title: string; subtitle: str
   { match: (p) => p === '/tasks' || p === '/tasks/', title: 'Dashboard', subtitle: 'Tasks overview, capacity & daily activity' },
   { match: (p) => p.startsWith('/tasks/departments'), title: 'Departments', subtitle: 'Department boards, projects & task progress' },
   { match: (p) => p.startsWith('/tasks/team-access'), title: 'Team Access', subtitle: 'Manage team members, admins, reporting & bulk import' },
+  { match: (p) => p.startsWith('/tasks/work-schedule'), title: 'Work Schedule', subtitle: 'Working days, shift, breaks & daily target hours' },
+  { match: (p) => p.startsWith('/tasks/kpi'), title: 'KPI', subtitle: 'Monthly targets, quality and annual performance' },
   { match: (p) => p.startsWith('/tasks/reports'), title: 'Task Reports', subtitle: 'Task progress, workload and review results' },
   { match: (p) => p.startsWith('/tasks/audit-history'), title: 'Task Audit History', subtitle: 'Task activity and status changes in your task scope' },
   { match: (p) => p.startsWith('/tasks/projects/board'), title: 'Project Workspace', subtitle: 'Project tasks, board, calendar & summary' },
@@ -45,6 +49,7 @@ const PAGE_TITLES: { match: (p: string) => boolean; title: string; subtitle: str
 export function TaskManagementLayout() {
   const { pathname } = useLocation()
   const [isFullView, setIsFullView] = useState(false)
+  const tableScalePage = pathname.startsWith('/tasks/reports') || pathname.startsWith('/tasks/audit-history')
   const activeMeta = PAGE_TITLES.find((entry) => entry.match(pathname)) ?? PAGE_TITLES[0]
 
   return (
@@ -85,7 +90,7 @@ export function TaskManagementLayout() {
         </nav>
       </header>
       <main className="overflow-x-hidden p-5 lg:p-7">
-        <div className="task-management-page-scale" style={{ zoom: 0.9, width: '100%' }}>
+        <div className="task-management-page-scale" style={{ zoom: tableScalePage ? 1 : 0.9, width: '100%' }}>
           <Outlet />
         </div>
       </main>
