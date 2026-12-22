@@ -9,7 +9,7 @@ import { formatDisplayDate } from '@/utils/allocationDates'
 import type { PerformanceMonth, PerformanceReport, TargetMetCode } from '@/types/task'
 
 const ROLE_NAMES: Record<string, string> = {
-  SUPER_ADMIN: 'Super Admin', ADMIN: 'Admin', MANAGER: 'Manager', TEAM_LEAD: 'Team Lead', EMPLOYEE: 'Employee',
+  SUPER_ADMIN: 'Super Admin', ADMIN: 'Admin', MANAGER: 'Manager', TEAM_LEAD: 'Team Lead', EMPLOYEE: 'Employee', CONSULTANT: 'Consultant',
 }
 
 const TARGET_BADGES: Record<TargetMetCode, { label: string; className: string; icon: LucideIcon }> = {

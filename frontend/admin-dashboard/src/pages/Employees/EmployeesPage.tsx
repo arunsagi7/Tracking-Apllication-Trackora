@@ -331,6 +331,6 @@ function RestrictedView({ employeeId }: { employeeId: string | null }) {
 
 export default function EmployeesPage() {
   const user = useAuthStore((s) => s.user)
-  if (user?.role === 'EMPLOYEE') return <RestrictedView employeeId={user.employee_id} />
+  if (user?.role === 'EMPLOYEE' || user?.role === 'CONSULTANT') return <RestrictedView employeeId={user.employee_id} />
   return <EmployeeDirectory />
 }

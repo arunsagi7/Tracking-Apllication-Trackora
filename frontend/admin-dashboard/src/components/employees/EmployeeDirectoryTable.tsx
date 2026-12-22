@@ -37,7 +37,7 @@ export function EmployeeDirectoryTable({ employees, canEdit, canDelete, canReset
               </td>
               <td className="max-w-[170px] truncate px-3 py-3.5 text-ink-muted" title={e.user.email}>{e.user.email}</td>
               <td className="whitespace-nowrap px-3 py-3.5 text-ink-muted">{e.department?.name ?? '—'}</td>
-              <td className="whitespace-nowrap px-3 py-3.5 text-ink-muted"><span className="rounded-full bg-[#FDF2F8] px-2 py-1 text-xs font-semibold text-[#B83681]">{e.user.role === 'TEAM_LEAD' ? `TL${e.team_lead_order ? `-${e.team_lead_order}` : ''}` : e.user.role === 'MANAGER' ? 'Manager' : 'Employee'}</span></td>
+              <td className="whitespace-nowrap px-3 py-3.5 text-ink-muted"><span className="rounded-full bg-[#FDF2F8] px-2 py-1 text-xs font-semibold text-[#B83681]">{e.user.role === 'TEAM_LEAD' ? `TL${e.team_lead_order ? `-${e.team_lead_order}` : ''}` : e.user.role === 'MANAGER' ? 'Manager' : e.user.role === 'CONSULTANT' ? 'Consultant' : 'Employee'}</span></td>
               <td className="whitespace-nowrap px-3 py-3.5 text-ink-muted">{e.reports_to_name ? `${e.reports_to_role === 'TEAM_LEAD' ? `TL${e.reports_to_team_lead_order ? `-${e.reports_to_team_lead_order}` : ''}` : e.reports_to_role === 'MANAGER' ? 'Manager' : 'Admin'}: ${e.reports_to_name}` : '—'}</td>
               <td className="whitespace-nowrap px-3 py-3.5"><PasswordResetCell employee={e} canReset={canResetPassword} /></td>
               <td className="whitespace-nowrap px-3 py-3.5"><EmploymentBadge status={e.employment_status} /></td>

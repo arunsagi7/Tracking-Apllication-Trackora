@@ -351,7 +351,7 @@ function deadlineFromDuration(startDate: string, hours: string, minutes: string)
 export function TaskFormModal({ task, defaults, extraEmployees = [], recurring = false, selfAssignOnly = false, workspaceScope, onClose, onSaved }: Props) {
   const editing = Boolean(task)
   const currentUser = useAuthStore((s) => s.user)
-  const defaultSelfAssignee = ['EMPLOYEE', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
+  const defaultSelfAssignee = ['EMPLOYEE', 'CONSULTANT', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
     ? currentUser?.employee_id ?? ''
     : ''
   const employees = useRemote('task-assignees', async () => {
@@ -392,7 +392,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   const [multiIds, setMultiIds] = useState<string[]>([])
   const [multiHours, setMultiHours] = useState<Record<string, string>>({})
   const multiTotalHours = multiIds.reduce((sum, id) => sum + (Number(multiHours[id]) || 0), 0)
-  const canLoadReporterOptions = ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD', 'EMPLOYEE'].includes(currentUser?.role ?? '')
+  const canLoadReporterOptions = ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD', 'EMPLOYEE', 'CONSULTANT'].includes(currentUser?.role ?? '')
   const reporters = useRemote(
     `task-reporter-options-${form.department_id || 'none'}`,
     () => taskService.reporterOptions({ department_id: form.department_id || undefined }),
@@ -407,7 +407,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   const options = mergedEmployees.filter((e) =>
     e.employment_status !== 'INACTIVE' &&
     (!form.department_id || e.department_id === form.department_id) &&
-    ((!selfAssignOnly && currentUser?.role !== 'EMPLOYEE') || e.id === currentUser?.employee_id),
+    ((!selfAssignOnly && currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT') || e.id === currentUser?.employee_id),
   )
   const selectedAssignee = options.find((e) => e.id === form.assigned_to_employee_id)
   const currentEmployee = options.find((e) => e.user_id === currentUser?.id)

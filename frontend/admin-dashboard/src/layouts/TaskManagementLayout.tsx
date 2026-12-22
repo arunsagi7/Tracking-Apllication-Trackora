@@ -18,7 +18,7 @@ interface TaskNavItem {
   path: string
   end?: boolean
   icon: LucideIcon
-  roles?: Array<'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'>
+  roles?: Array<'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE' | 'CONSULTANT'>
 }
 
 const TASK_NAV_ITEMS: TaskNavItem[] = [

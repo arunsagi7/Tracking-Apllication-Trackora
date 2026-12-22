@@ -22,7 +22,7 @@ class EmployeeCreate(InputModel):
     """Creates the employee profile together with its login identity.
 
     Without ``password`` the person has a profile but cannot log in yet. ``role`` may only be
-    EMPLOYEE, TEAM_LEAD or MANAGER: ADMIN and SUPER_ADMIN can never be granted through this endpoint.
+    EMPLOYEE, CONSULTANT, TEAM_LEAD or MANAGER: ADMIN and SUPER_ADMIN can never be granted through this endpoint.
     """
 
     email: EmailStr
@@ -47,8 +47,8 @@ class EmployeeCreate(InputModel):
     @field_validator("role")
     @classmethod
     def _role_is_not_privileged(cls, value: UserRole) -> UserRole:
-        if value not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.MANAGER):
-            raise ValueError("role must be EMPLOYEE, TEAM_LEAD or MANAGER")
+        if value not in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD, UserRole.MANAGER):
+            raise ValueError("role must be EMPLOYEE, CONSULTANT, TEAM_LEAD or MANAGER")
         return value
 
     @model_validator(mode="after")
@@ -76,8 +76,8 @@ class EmployeeUpdate(InputModel):
     @field_validator("role")
     @classmethod
     def _role_is_not_privileged(cls, value: UserRole | None) -> UserRole | None:
-        if value is not None and value not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.MANAGER):
-            raise ValueError("role must be EMPLOYEE, TEAM_LEAD or MANAGER")
+        if value is not None and value not in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD, UserRole.MANAGER):
+            raise ValueError("role must be EMPLOYEE, CONSULTANT, TEAM_LEAD or MANAGER")
         return value
 
     @model_validator(mode="after")
@@ -137,8 +137,8 @@ class EmployeeBulkItem(InputModel):
     @field_validator("role")
     @classmethod
     def _role_is_not_privileged(cls, value: UserRole) -> UserRole:
-        if value not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.MANAGER):
-            raise ValueError("role must be EMPLOYEE, TEAM_LEAD or MANAGER")
+        if value not in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD, UserRole.MANAGER):
+            raise ValueError("role must be EMPLOYEE, CONSULTANT, TEAM_LEAD or MANAGER")
         return value
 
     @model_validator(mode="after")

@@ -292,7 +292,7 @@ class PresenceService:
                 organization_id=self.organization_id, recipient_user_id=r.id, sender_name=sender,
                 title=VISIT_TITLE, message=f"{sender} is coming to you in the virtual office",
                 event_type=NotificationEventType.GENERAL,
-                action_url="/guest/rooms" if r.role == UserRole.GUEST else "/me/rooms" if r.role == UserRole.EMPLOYEE else "/rooms",
+                action_url="/guest/rooms" if r.role == UserRole.GUEST else "/me/rooms" if r.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT) else "/rooms",
                 created_at=now,
             ))
             sent += 1

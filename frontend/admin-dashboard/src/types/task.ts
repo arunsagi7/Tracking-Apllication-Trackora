@@ -312,7 +312,7 @@ export interface RecurringToggleResult {
 export interface TaskReporterOption {
   user_id: string
   name: string
-  role: 'ADMIN' | 'SUPER_ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE'
+  role: 'ADMIN' | 'SUPER_ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE' | 'CONSULTANT'
   department_name: string | null
   team_lead_order: number | null
   /** Listed because an employee of the department reports to them (HRMS "Reporting To"). */
@@ -434,7 +434,7 @@ export interface TaskAuditEntry extends TaskActivity {
   task_code: string
   sub_task_code: string | null
   task_name: string
-  actor_role: 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE' | null
+  actor_role: 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEAM_LEAD' | 'EMPLOYEE' | 'CONSULTANT' | null
 }
 
 export interface TaskAuditPage {

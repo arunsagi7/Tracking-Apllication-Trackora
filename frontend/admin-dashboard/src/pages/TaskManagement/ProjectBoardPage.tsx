@@ -183,7 +183,7 @@ export default function ProjectBoardPage() {
       if (map.has(reporter.user_id)) continue
       map.set(reporter.user_id, { id: reporter.user_id, name: reporterLabel(reporter), isMe: reporter.user_id === currentUser?.id })
     }
-    if (currentUser?.id && currentUser.role !== 'EMPLOYEE' && !map.has(currentUser.id)) {
+    if (currentUser?.id && currentUser.role !== 'EMPLOYEE' && currentUser.role !== 'CONSULTANT' && !map.has(currentUser.id)) {
       const meName = (currentUser as { full_name?: string | null }).full_name || currentUser.email.split('@')[0]
       map.set(currentUser.id, { id: currentUser.id, name: meName, isMe: true })
     }
@@ -256,7 +256,7 @@ export default function ProjectBoardPage() {
         onFilterStatusChange={setFilterStatus}
         groupBy={groupBy}
         onGroupByChange={setGroupBy}
-        showCreateButton={tab === 'list' && (!interTeamMode || currentUser?.role !== 'EMPLOYEE')}
+        showCreateButton={tab === 'list' && (!interTeamMode || (currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT'))}
         onCreateClick={() => interTeamMode ? setInterTeamCreatedMessage('') : setCreating(true)}
         showSummaryScope={tab === 'summary'}
         refreshing={list.loading}
@@ -303,7 +303,7 @@ export default function ProjectBoardPage() {
                   task_name: title,
                   department_id: departmentId,
                   project_name: project || projectName,
-                  assigned_to_employee_id: ['EMPLOYEE', 'TEAM_LEAD'].includes(currentUser?.role ?? '') ? currentUser?.employee_id ?? null : null,
+                  assigned_to_employee_id: ['EMPLOYEE', 'CONSULTANT', 'TEAM_LEAD'].includes(currentUser?.role ?? '') ? currentUser?.employee_id ?? null : null,
                   priority: 'MEDIUM',
                 })
                 refresh()
