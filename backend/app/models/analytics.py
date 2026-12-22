@@ -1,5 +1,6 @@
 """Analytics configuration (Step 13): admin-defined application categories and the classification policy.
 
+
 Nothing is classified as "productive" or "unproductive" by default. An application has a category only
 when an organization administrator assigns one, and the administrator's written policy explains how the
 organization uses those categories.
