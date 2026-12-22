@@ -102,7 +102,7 @@ interface ChartBarRow {
 
 export function WeeklyTaskAllocationChart() {
   const role = useAuthStore((state) => state.user?.role)
-  const canSelectEmployee = role !== 'EMPLOYEE'
+  const canSelectEmployee = role !== 'EMPLOYEE' && role !== 'CONSULTANT'
   const [viewMode, setViewMode] = useState<'daily' | 'weekly'>(() => (canSelectEmployee ? 'daily' : 'weekly'))
   const [weekDate, setWeekDate] = useState(() => localIso(new Date()))
   const [employeeId, setEmployeeId] = useState('')

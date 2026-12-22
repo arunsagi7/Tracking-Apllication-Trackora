@@ -82,7 +82,7 @@ const ADMIN_ROLES = ['ADMIN', 'MANAGER', 'SUPER_ADMIN']
 /** HRMS tab visibility: which tabs a role sees in a workspace scope and task mode. */
 function tabsFor(role: string | undefined, scope: 'mine' | 'team', mode: TaskMode): MyTab[] {
   const isAdmin = ADMIN_ROLES.includes(role ?? '')
-  const isEmployeeUser = role === 'EMPLOYEE' || role === 'TEAM_LEAD'
+  const isEmployeeUser = role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'TEAM_LEAD'
   return ALL_TABS.map((t) => t.key).filter((key) => {
     if (key === 'external') return isEmployeeUser && mode !== 'interteam'
     if (key === 'review') return isAdmin || scope === 'team'
@@ -107,7 +107,7 @@ export default function MyTasksPage() {
   // A team lead's "Team Tasks" workspace is the same screen over their direct reports (HRMS team scope).
   const scope: 'mine' | 'team' = params.get('scope') === 'team' && user?.role === 'TEAM_LEAD' ? 'team' : 'mine'
   const isAdmin = ADMIN_ROLES.includes(user?.role ?? '')
-  const needsCheckIn = user?.role === 'EMPLOYEE' || user?.role === 'TEAM_LEAD'
+  const needsCheckIn = user?.role === 'EMPLOYEE' || user?.role === 'CONSULTANT' || user?.role === 'TEAM_LEAD'
   useDocumentTitle(`${scope === 'team' ? 'Team ' : ''}${MODE_LABEL[mode]}`)
 
   const visibleTabKeys = useMemo(() => tabsFor(user?.role, scope, mode), [user?.role, scope, mode])
@@ -149,9 +149,9 @@ export default function MyTasksPage() {
     Boolean(user?.employee_id),
   )
   const canManageTeam = user?.role === 'TEAM_LEAD' || user?.role === 'MANAGER' || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
-  const canCreateTask = canManageTeam || user?.role === 'EMPLOYEE'
+  const canCreateTask = canManageTeam || user?.role === 'EMPLOYEE' || user?.role === 'CONSULTANT'
   const selfAssignOnly = scope === 'mine' && !isAdmin
-  const canCreateQuickInline = canManageTeam || user?.role === 'EMPLOYEE'
+  const canCreateQuickInline = canManageTeam || user?.role === 'EMPLOYEE' || user?.role === 'CONSULTANT'
   const directReports = useRemote(
     `my-task-reports-${user?.id ?? 'none'}-${profile.data?.department_id ?? 'none'}`,
     async () => {
@@ -568,7 +568,7 @@ export default function MyTasksPage() {
                 onAddCard={
                   canCreateQuickInline && mode !== 'interteam' && checkedIn
                     ? async (project, title) => {
-                        const assigned_to_employee_id = ['EMPLOYEE', 'TEAM_LEAD'].includes(user?.role ?? '') ? user?.employee_id ?? null : null
+                        const assigned_to_employee_id = ['EMPLOYEE', 'CONSULTANT', 'TEAM_LEAD'].includes(user?.role ?? '') ? user?.employee_id ?? null : null
                         if (mode === 'recurring') {
                           await taskService.createRecurring({
                             task_name: title,

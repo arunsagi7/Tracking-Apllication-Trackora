@@ -55,7 +55,7 @@ function dashboardMetrics(summary: Summary, role: 'admin' | 'lead' | 'employee')
 
 export default function TasksDashboardPage() {
   const user = useAuthStore((state) => state.user)
-  const role = user?.role === 'EMPLOYEE' ? 'employee' : user?.role === 'TEAM_LEAD' ? 'lead' : 'admin'
+  const role = user?.role === 'EMPLOYEE' || user?.role === 'CONSULTANT' ? 'employee' : user?.role === 'TEAM_LEAD' ? 'lead' : 'admin'
   const isAdmin = role === 'admin'
   const dashState = useRemote(`task-dashboard-${user?.id ?? 'unknown'}`, async () => {
     const [report, session, attendance] = await Promise.all([

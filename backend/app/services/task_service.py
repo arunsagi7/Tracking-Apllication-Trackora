@@ -152,7 +152,7 @@ class TaskService:
 
     def _require_checked_in(self, action: str) -> None:
         """HRMS: employees and team leads must be checked in (an open work session) for task work."""
-        if self.user.role not in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD):
+        if self.user.role not in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD):
             return
         employee = self.user.employee
         if employee is None or AttendanceRepository(self.db).active_session(employee.id) is None:
@@ -192,7 +192,7 @@ class TaskService:
         role, department_id = self._creator_info(task.created_by_user_id)
         return bool(
             task.department_id is not None
-            and role in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD)
+            and role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD)
             and department_id != task.department_id
         )
 
@@ -359,7 +359,7 @@ class TaskService:
 
     def _resolve_assignee(self, employee_id: uuid.UUID) -> Employee:
         employee = self._active_employee(employee_id)
-        if self.user.role == UserRole.EMPLOYEE:
+        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
             own = self._my_employee()
             if employee.id != own.id:
                 raise ForbiddenError("Employees can only assign tasks to themselves")
@@ -375,6 +375,10 @@ class TaskService:
     def _resolve_reporter(self, reporter_id: uuid.UUID | None) -> User | None:
         if reporter_id is None:
             return None
+        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+            own = self.user.employee
+            if own is None or reporter_id != own.reports_to_user_id:
+                raise NotFoundError("Reporter not found")
         reporter = self.db.get(User, reporter_id)
         if reporter is None or reporter.organization_id != self.organization_id or not reporter.is_active:
             raise NotFoundError("Reporter not found")
@@ -395,14 +399,25 @@ class TaskService:
         return [TaskDepartmentOption(id=row[0], name=row[1], employee_count=row[2] or 0) for row in rows]
 
     def reporter_options(self, department_id: uuid.UUID | None = None) -> list[TaskReporterOption]:
-        """Reporter choices (HRMS): all admins, all team leads, and the department's Reporting To people."""
+        """Employee and consultant accounts can choose only their configured reporting person."""
+        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+            employee = self.user.employee
+            reporter = self.db.get(User, employee.reports_to_user_id) if employee and employee.reports_to_user_id else None
+            if reporter is None or reporter.organization_id != self.organization_id or not reporter.is_active:
+                return []
+            return [TaskReporterOption(
+                user_id=reporter.id,
+                name=reporter.full_name or reporter.email,
+                role=reporter.role,
+                is_reporting_to=True,
+            )]
+
+        # Other staff can choose admins, team leads, and department reporting-to people.
         if self.user.role == UserRole.TEAM_LEAD:
             department_id = department_id or (self.user.employee.department_id if self.user.employee else None)
             department = self.db.get(Department, department_id) if department_id else None
             if department_id and (department is None or department.organization_id != self.organization_id):
                 raise NotFoundError("Department not found")
-        elif self.user.role == UserRole.EMPLOYEE:
-            department_id = self.user.employee.department_id if self.user.employee else None
         elif department_id is not None:
             department = self.db.get(Department, department_id)
             if department is None or department.organization_id != self.organization_id:
@@ -628,7 +643,7 @@ class TaskService:
                 "created_by_role": role,
                 "created_by_department_id": creator_department,
                 "is_external": bool(
-                    r.department_id is not None and role in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD)
+                    r.department_id is not None and role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD)
                     and creator_department != r.department_id
                 ),
                 "department_request_recipient_name": recipients.get(r.department_request_recipient_employee_id),
@@ -733,7 +748,7 @@ class TaskService:
         user = self.db.get(User, user_id) if user_id else None
         if user is not None and user.role == UserRole.TEAM_LEAD:
             return "/me/departments"
-        if user is not None and user.role == UserRole.EMPLOYEE:
+        if user is not None and user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
             return "/me/tasks"
         return "/tasks"
 
@@ -1072,13 +1087,13 @@ class TaskService:
     def create_recurring(self, data: RecurringTaskCreate) -> RecurringTaskResponse:
         if not self._is_admin():
             self._require_checked_in("creating a recurring task")
-        personal_workspace = self.user.role == UserRole.EMPLOYEE or (
+        personal_workspace = self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT) or (
             self.user.role == UserRole.TEAM_LEAD and data.workspace_scope == "mine"
         )
         employee = self._my_employee() if personal_workspace else (
             self._resolve_assignee(data.assigned_to_employee_id) if data.assigned_to_employee_id else None
         )
-        if employee is None and self.user.role == UserRole.EMPLOYEE:
+        if employee is None and self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
             employee = self._my_employee()
         weekdays = sorted(set(data.weekdays))
         if not weekdays:
@@ -1087,7 +1102,7 @@ class TaskService:
             raise BusinessRuleError("The end date cannot be before the start date")
         department_id = employee.department_id if employee else data.department_id or self._own_department_id()
         self._department(department_id)
-        if self.user.role == UserRole.EMPLOYEE and department_id != self._own_department_id():
+        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT) and department_id != self._own_department_id():
             raise ForbiddenError("You can only create recurring tasks in your own department")
         reporter = self._resolve_reporter(data.reporter_user_id)
         rule = RecurringTaskDefinition(
@@ -1300,7 +1315,7 @@ class TaskService:
                 department = self.db.get(Department, department_id) if department_id else None
                 creator_role, creator_department_id = self._creator_info(rule.created_by_user_id)
                 needs_department_approval = bool(
-                    employee is not None and creator_role in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD)
+                    employee is not None and creator_role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD)
                     and department_id != creator_department_id
                 )
                 occurrence = Task(

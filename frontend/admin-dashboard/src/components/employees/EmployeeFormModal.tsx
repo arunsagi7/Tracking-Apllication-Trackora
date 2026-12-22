@@ -29,7 +29,7 @@ interface FormState {
   phone: string
   date_of_joining: string
   employment_status: EmploymentStatus
-  role: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
+  role: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
   reports_to_user_id: string
   team_lead_order: string
   password: string
@@ -52,7 +52,7 @@ function initial(e?: EmployeeRecord): FormState {
     phone: e?.phone ?? '',
     date_of_joining: e?.date_of_joining ?? '',
     employment_status: e?.employment_status ?? 'ACTIVE',
-    role: e?.user.role === 'MANAGER' ? 'MANAGER' : e?.user.role === 'TEAM_LEAD' ? 'TEAM_LEAD' : 'EMPLOYEE',
+    role: e?.user.role === 'MANAGER' ? 'MANAGER' : e?.user.role === 'TEAM_LEAD' ? 'TEAM_LEAD' : e?.user.role === 'CONSULTANT' ? 'CONSULTANT' : 'EMPLOYEE',
     reports_to_user_id: e?.reports_to_user_id ?? '',
     team_lead_order: e?.team_lead_order ? String(e.team_lead_order) : '',
     password: '',
@@ -117,7 +117,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
   )
   const reporters = [
     ...(admins.data ?? []).filter((a) => a.is_active).map((a) => ({ id: a.id, label: `Admin: ${a.full_name || a.email}` })),
-    ...(form.role === 'EMPLOYEE' ? teamLeads.map((tl) => ({ id: tl.user_id, label: `TL${tl.team_lead_order ? `-${tl.team_lead_order}` : ''}: ${tl.first_name} ${tl.last_name ?? ''}` })) : []),
+    ...(['EMPLOYEE', 'CONSULTANT'].includes(form.role) ? teamLeads.map((tl) => ({ id: tl.user_id, label: `TL${tl.team_lead_order ? `-${tl.team_lead_order}` : ''}: ${tl.first_name} ${tl.last_name ?? ''}` })) : []),
   ]
   const occupiedOrders = useMemo(() => new Set((members.data?.items ?? [])
     .filter((candidate) => candidate.department_id === form.department_id && candidate.id !== employee?.id && candidate.user.role === 'TEAM_LEAD')
@@ -192,7 +192,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
       ...current,
       role,
       team_lead_order: role === 'TEAM_LEAD' ? current.team_lead_order : '',
-      reports_to_user_id: role === 'EMPLOYEE' ? current.reports_to_user_id : (admins.data?.find((admin) => admin.is_active)?.id ?? current.reports_to_user_id),
+      reports_to_user_id: role === 'EMPLOYEE' || role === 'CONSULTANT' ? current.reports_to_user_id : (admins.data?.find((admin) => admin.is_active)?.id ?? current.reports_to_user_id),
     }))
   }
 
@@ -250,7 +250,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
           {!limitedEdit && <div className="grid gap-4 sm:grid-cols-2">
             <Field id="role" label="Role *" error={errors.role}>
               <select id="role" value={form.role} onChange={(e) => setRole(e.target.value as FormState['role'])} className={fieldClass(err('role'))}>
-                <option value="EMPLOYEE">Employee</option><option value="TEAM_LEAD">Team Lead (TL)</option><option value="MANAGER">Manager</option>
+                <option value="EMPLOYEE">Employee</option><option value="CONSULTANT">Consultant</option><option value="TEAM_LEAD">Team Lead (TL)</option><option value="MANAGER">Manager</option>
               </select>
             </Field>
             {form.role === 'TEAM_LEAD' ? <Field id="team_lead_order" label="Team lead order in department *" error={errors.team_lead_order} hint="Each department can have one TL-1, TL-2, and TL-3.">
@@ -259,7 +259,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
                 {[1, 2, 3].filter((order) => !occupiedOrders.has(order)).map((order) => <option key={order} value={order}>TL-{order}</option>)}
               </select>
             </Field> : null}
-            <Field id="reports_to_user_id" label="Reporting to *" error={errors.reports_to_user_id} hint={form.role === 'TEAM_LEAD' ? 'Team leads report to an admin.' : 'Employees can report to an admin or a team lead.'}>
+            <Field id="reports_to_user_id" label="Reporting to *" error={errors.reports_to_user_id} hint={form.role === 'TEAM_LEAD' ? 'Team leads report to an admin.' : 'Employees and consultants can report to an admin or a team lead.'}>
               <select id="reports_to_user_id" value={form.reports_to_user_id} onChange={(e) => set('reports_to_user_id', e.target.value)} className={fieldClass(err('reports_to_user_id'))}>
                 <option value="">Choose a reporting person</option>{reporters.map((reporter) => <option key={reporter.id} value={reporter.id}>{reporter.label}</option>)}
               </select>

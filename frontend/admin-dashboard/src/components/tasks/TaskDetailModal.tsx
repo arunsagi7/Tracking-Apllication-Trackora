@@ -111,7 +111,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     async () => {
       // Employee accounts may read only their own employee profile; their task assignee menu
       // should therefore offer self-assignment instead of calling the org directory endpoint.
-      if (currentUser?.role === 'EMPLOYEE') {
+      if (currentUser?.role === 'EMPLOYEE' || currentUser?.role === 'CONSULTANT') {
         if (!currentUser.employee_id) return { items: [] }
         return { items: [await employeeService.get(currentUser.employee_id)] }
       }
@@ -358,7 +358,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
       out.push({ id: a.id, name: `${a.full_name || a.email} (Admin)` })
     }
     for (const e of employees) {
-      if (e.user.role === 'EMPLOYEE') continue
+      if (e.user.role === 'EMPLOYEE' || e.user.role === 'CONSULTANT') continue
       if (e.user_id && !out.some((x) => x.id === e.user_id)) {
         const nm = [e.first_name, e.last_name].filter(Boolean).join(' ').trim() || e.user.email
         out.push({ id: e.user_id, name: nm })

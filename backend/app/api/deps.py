@@ -121,7 +121,7 @@ def require_roles(*roles: UserRole, enforce_mfa: bool = False):
 ADMIN_ROLES = (UserRole.SUPER_ADMIN, UserRole.ADMIN)
 MANAGEMENT_ROLES = (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
 TASK_MANAGEMENT_ROLES = (*MANAGEMENT_ROLES, UserRole.TEAM_LEAD)
-TASK_CREATOR_ROLES = (*TASK_MANAGEMENT_ROLES, UserRole.EMPLOYEE)
+TASK_CREATOR_ROLES = (*TASK_MANAGEMENT_ROLES, UserRole.EMPLOYEE, UserRole.CONSULTANT)
 TEAM_DIRECTORY_ROLES = (*MANAGEMENT_ROLES, UserRole.TEAM_LEAD)
 
 # MFA enforcement (Phase C4) applies to administrator roles only. An un-enrolled admin is blocked

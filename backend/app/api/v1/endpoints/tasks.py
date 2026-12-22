@@ -102,7 +102,7 @@ def task_department_options(_: TaskCreatorDep, service: TaskServiceDep):
     return service.department_options()
 
 
-@router.get("/reporter-options", response_model=list[TaskReporterOption], summary="Admins, team leads and Reporting To people available as task reporters")
+@router.get("/reporter-options", response_model=list[TaskReporterOption], summary="Task reporters available to the signed-in account")
 def task_reporter_options(
     _: TaskCreatorDep,
     service: TaskServiceDep,

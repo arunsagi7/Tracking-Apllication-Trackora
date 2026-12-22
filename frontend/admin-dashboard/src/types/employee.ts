@@ -66,7 +66,7 @@ export interface EmployeeCreateInput {
   phone?: string | null
   date_of_joining?: string | null
   employment_status: EmploymentStatus
-  role: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
+  role: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
 }
 
@@ -86,7 +86,7 @@ export type EmployeeUpdateInput = Partial<
     | 'employment_status'
   >
 > & {
-  role?: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
+  role?: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
 }
 
 export interface AdminMember {
@@ -124,7 +124,7 @@ export interface EmployeeBulkItemInput {
   team_lead_order?: number | null
   designation?: string | null
   employment_status?: EmploymentStatus
-  role?: 'EMPLOYEE' | 'TEAM_LEAD' | 'MANAGER'
+  role?: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
 }
 

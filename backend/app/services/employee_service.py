@@ -262,7 +262,7 @@ class EmployeeService:
         try:
             self.employees.clear_reports_to(self.organization_id, user.id)
             self.employees.delete(employee)
-            if user.role in (UserRole.EMPLOYEE, UserRole.MANAGER, UserRole.TEAM_LEAD):
+            if user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.MANAGER, UserRole.TEAM_LEAD):
                 self.users.delete(user)
             self.db.commit()
         except IntegrityError:

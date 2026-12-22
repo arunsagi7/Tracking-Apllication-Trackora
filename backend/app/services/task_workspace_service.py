@@ -482,7 +482,7 @@ class TaskWorkspaceService(TaskService):
         def creator_department(workflow: InterTeamWorkflow) -> uuid.UUID | str | None:
             if workflow.id not in creator_departments:
                 role, dept = self._creator_info(workflow.created_by_user_id)
-                creator_departments[workflow.id] = dept if role in (UserRole.EMPLOYEE, UserRole.TEAM_LEAD) else "admin"
+                creator_departments[workflow.id] = dept if role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD) else "admin"
             return creator_departments[workflow.id]
 
         def is_request(step: Task, workflow: InterTeamWorkflow) -> bool:
