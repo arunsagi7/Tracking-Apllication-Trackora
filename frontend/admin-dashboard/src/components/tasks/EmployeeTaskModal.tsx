@@ -128,7 +128,7 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
           {submitting ? (
             <>
               <Button variant="secondary" onClick={() => { setSubmitting(false); setActionError(null) }} disabled={busy}>Back</Button>
-              <Button variant="primary" disabled={busy}
+              <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy}
                 onClick={() => void run(() => taskService.submit(task.id, { task_sheet_link: link, employee_remarks: remarks }))}>
                 {busy ? 'Submitting…' : 'Confirm submit'}
               </Button>
@@ -136,7 +136,7 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
           ) : pausing ? (
             <>
               <Button variant="secondary" onClick={() => { setPausing(false); setActionError(null) }} disabled={busy}>Back</Button>
-              <Button variant="primary" disabled={busy}
+              <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy}
                 onClick={() => void run(() => taskService.pause(task.id, breakOption ? { break_option: breakOption } : {}))}>
                 {busy ? 'Pausing…' : 'Confirm pause'}
               </Button>
@@ -144,10 +144,10 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
           ) : (
             <>
               {(task.status === 'NOT_STARTED' || task.status === 'REWORK_NEEDED') && (
-                <Button variant="primary" disabled={busy} onClick={() => void run(() => taskService.start(task.id))}>Start</Button>
+                <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy} onClick={() => void run(() => taskService.start(task.id))}>Start</Button>
               )}
               {task.status === 'PAUSED' && (
-                <Button variant="primary" disabled={busy} onClick={() => void run(() => taskService.resume(task.id))}>Resume</Button>
+                <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy} onClick={() => void run(() => taskService.resume(task.id))}>Resume</Button>
               )}
               {task.status === 'IN_PROGRESS' && (
                 <Button variant="secondary" disabled={busy} onClick={() => setPausing(true)}>Pause</Button>

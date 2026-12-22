@@ -14,6 +14,15 @@ import { useAuthStore } from '@/stores/authStore'
 import { loadAllTasks } from '@/utils/taskWorkspace'
 import type { Task } from '@/types/task'
 
+async function loadAllEmployees() {
+  const firstPage = await employeeService.list({ page: 1, page_size: 100 })
+  const employees = [...firstPage.items]
+  for (let page = 2; page <= firstPage.pages; page += 1) {
+    employees.push(...(await employeeService.list({ page, page_size: 100 })).items)
+  }
+  return employees
+}
+
 export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) {
   const [params, setParams] = useSearchParams()
   const mode = params.get('mode') === 'recurring' ? 'recurring' : 'normal'
@@ -25,7 +34,7 @@ export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) 
       ? taskService.listTeamTasks({ page, page_size: 100, mode, unassigned: backlogOnly || undefined })
       : taskService.listForReview({ page, page_size: 100, mode, unassigned: backlogOnly || undefined })),
   )
-  const employees = useRemote('task-assignees', () => employeeService.list({ page: 1, page_size: 100 }))
+  const employees = useRemote('task-assignees', loadAllEmployees)
   const recurringRules = useRemote('recurring-task-definitions', () => taskService.listRecurring(), mode === 'recurring')
   const [creating, setCreating] = useState<{ project_name?: string; department_id?: string | null } | null>(null)
   const [view, setView] = useState<'list' | 'reports'>('list')
@@ -98,7 +107,7 @@ export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) 
           <h2 className="mb-3 text-base font-semibold text-ink">Recurring schedules</h2>
           {recurringRules.loading ? <p className="text-sm text-ink-muted">Loading schedules…</p> : recurringRules.error ? <p role="alert" className="text-sm text-rose-600">{recurringRules.error}</p> : !recurringRules.data?.length ? <p className="text-sm text-ink-muted">No recurring schedules yet.</p> : <div className="divide-y divide-line">
             {recurringRules.data.map((rule) => <div key={rule.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-              <div><p className="font-medium text-ink">{rule.task_name}</p><p className="text-xs text-ink-muted">{rule.project_name || 'No project'} · {rule.assigned_to_employee_id ? employees.data?.items.find((e) => e.id === rule.assigned_to_employee_id)?.first_name ?? 'Employee' : 'Unassigned (Backlog)'} · {rule.weekdays.map((d) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]).join(', ')} · from {rule.start_date}{rule.end_date ? ` to ${rule.end_date}` : ' · no end date'}</p></div>
+              <div><p className="font-medium text-ink">{rule.task_name}</p><p className="text-xs text-ink-muted">{rule.project_name || 'No project'} · {rule.assigned_to_employee_id ? employees.data?.find((e) => e.id === rule.assigned_to_employee_id)?.first_name ?? 'Employee' : 'Unassigned (Backlog)'} · {rule.weekdays.map((d) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]).join(', ')} · from {rule.start_date}{rule.end_date ? ` to ${rule.end_date}` : ' · no end date'}</p></div>
               {rule.is_active ? <Button variant="secondary" onClick={() => void stopSchedule(rule.id)}><Square size={14} aria-hidden /> Stop</Button> : <span className="text-xs text-ink-muted">Stopped</span>}
             </div>)}
           </div>}
@@ -111,7 +120,7 @@ export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) 
           error={list.error}
           onReload={refresh}
           onOpen={setDetailId}
-          employees={employees.data?.items ?? []}
+          employees={employees.data ?? []}
           onNewTask={(defaults) => setCreating(defaults ?? {})}
         />
         </>

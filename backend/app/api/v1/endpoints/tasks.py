@@ -5,8 +5,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import (
-    CurrentUserDep, TeamLeadDep, TaskCreatorDep, TaskManagerDep, PaginationDep,
-    TaskCollaborationServiceDep, TaskReportServiceDep, TaskServiceDep,
+    CurrentUserDep, DbDep, ManagerDep, TeamLeadDep, TaskCreatorDep, TaskManagerDep, PaginationDep,
+    TaskCollaborationServiceDep, TaskPerformanceServiceDep, TaskReportServiceDep, TaskServiceDep,
 )
 from app.models.task import TaskPriority, TaskStatus
 from app.models.task_activity import TaskActivityAction
@@ -14,6 +14,7 @@ from app.models.task_correction import CorrectionStatus
 from app.models.task_collaboration import TaskProjectMode
 from app.schemas.common import Page
 from app.schemas.task import (
+    TaskRequestRecipient,
     AdminReport,
     AllocationPoint,
     TaskOverview,
@@ -49,8 +50,13 @@ from app.schemas.task import (
     RecurringTaskUpdate,
     RecurringToggleDate,
     RecurringToggleResponse,
+    AdopsFlowCreate,
+    AdopsFlowCreateResponse,
     InterTeamCreate,
     InterTeamCreateResponse,
+    PerformanceReport,
+    WorkScheduleResponse,
+    WorkScheduleUpdate,
     TaskProjectCreate,
     TaskProjectResponse,
     TaskRequestAttachmentCreate,
@@ -62,6 +68,7 @@ from app.schemas.task import (
     TaskRequestRoundCreate,
     TaskRequestRoundResponse,
 )
+from app.services.task_work_schedule import get_work_schedule, save_work_schedule
 
 router = APIRouter()
 
@@ -117,17 +124,29 @@ def delete_task_project(project_id: uuid.UUID, _: TaskManagerDep, service: TaskC
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get("/request-recipients", response_model=list[TaskRequestRecipient],
+            summary="People a task request can be sent to: a department's active employees, or the admins")
+def task_request_recipients(
+    _: CurrentUserDep,
+    service: TaskCollaborationServiceDep,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
+    admins: Annotated[bool, Query()] = False,
+):
+    return service.request_recipients(department_id=department_id, admins=admins)
+
+
 @router.get("/requests/inbox", response_model=list[TaskRequestResponseModel], summary="List task requests sent or received")
 def task_request_inbox(
     _: CurrentUserDep,
     service: TaskCollaborationServiceDep,
     direction: Annotated[Literal["sent", "received"], Query()] = "received",
+    bucket: Annotated[Literal["pending", "completed"] | None, Query()] = None,
 ):
-    return service.list_inbox(sent=direction == "sent")
+    return service.list_inbox(sent=direction == "sent", bucket=bucket)
 
 
 @router.post("/requests/{request_id}/decision", response_model=TaskRequestResponseModel,
-             summary="Accept or reject a received task request")
+             summary="Requester accepts, sends for rework, or closes a submitted response")
 def decide_task_request(request_id: uuid.UUID, data: TaskRequestDecision, _: CurrentUserDep,
                         service: TaskCollaborationServiceDep):
     return service.decide_request(request_id, data)
@@ -247,6 +266,23 @@ def create_inter_team(data: InterTeamCreate, _: TaskManagerDep, service: TaskSer
     return service.create_interteam(data)
 
 
+@router.post("/inter-team/adops", response_model=AdopsFlowCreateResponse, status_code=status.HTTP_201_CREATED,
+             summary="Create an AdOps Team Flow: parallel projects that unlock one final task")
+def create_adops_flow(data: AdopsFlowCreate, _: TaskManagerDep, service: TaskServiceDep):
+    return service.create_adops_flow(data)
+
+
+@router.get("/settings/work-schedule", response_model=WorkScheduleResponse,
+            summary="Company work schedule behind task capacity and KPI targets")
+def read_work_schedule(user: ManagerDep, db: DbDep):
+    return get_work_schedule(db, user.organization_id)
+
+
+@router.put("/settings/work-schedule", response_model=WorkScheduleResponse, summary="Change the company work schedule")
+def update_work_schedule(data: WorkScheduleUpdate, user: ManagerDep, db: DbDep):
+    return save_work_schedule(db, user, data)
+
+
 @router.get("/", response_model=Page[TaskResponse],
             summary="Tasks to manage (ADMIN and MANAGER: whole org; TEAM_LEAD: direct reports)")
 def list_tasks(_: TaskManagerDep, service: TaskServiceDep, pagination: PaginationDep, status_filter: StatusFilter = None,
@@ -310,6 +346,17 @@ def task_report(
 @router.get("/reports/mine", response_model=MyReport, summary="My task report")
 def my_report(_: CurrentUserDep, service: TaskReportServiceDep):
     return service.report_mine()
+
+
+@router.get("/reports/monthly-performance", response_model=PerformanceReport,
+            summary="KPI: closed months and annual score (admins and managers: anyone; others: their own)")
+def monthly_performance(
+    _: CurrentUserDep,
+    service: TaskPerformanceServiceDep,
+    year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+    employee_id: Annotated[uuid.UUID | None, Query()] = None,
+):
+    return service.report_performance(year=year, employee_id=employee_id)
 
 
 @router.get("/reports/daily-timeline", response_model=list[TimelinePoint],
@@ -387,7 +434,7 @@ def project_tasks(
     items, total = service.list_project(
         department_id, project_name, statuses, pagination.offset, pagination.page_size,
         recurring=None if mode is None else mode == "recurring", all_projects=all_projects,
-        unassigned_only=unassigned_only,
+        unassigned_only=unassigned_only, bucket=bucket,
     )
     return Page.build(items, total, pagination.page, pagination.page_size)
 

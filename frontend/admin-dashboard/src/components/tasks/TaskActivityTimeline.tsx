@@ -20,6 +20,14 @@ const LABELS: Record<TaskActivityAction, string> = {
   CORRECTION_REQUESTED: 'Correction requested',
   CORRECTION_DECIDED: 'Correction decided',
   COMMENT: 'Comment',
+  REQUEST_SENT: 'Request sent',
+  REQUEST_RESPONDED: 'Request response submitted',
+  REQUEST_REWORK_REQUESTED: 'Rework requested for response',
+  REQUEST_ACCEPTED: 'Request response accepted',
+  REQUEST_CLOSED: 'Request closed',
+  DEPARTMENT_REQUEST_APPROVED: 'Department request approved',
+  DEPARTMENT_REQUEST_REJECTED: 'Department request rejected',
+  DEPARTMENT_REQUEST_SENT: 'Department request sent',
 }
 
 export function TaskActivityTimeline({ taskId }: { taskId: string }) {

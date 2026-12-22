@@ -1,6 +1,8 @@
 import { apiClient } from '@/services/apiClient'
 import type {
   ActiveSession,
+  AdopsFlowCreateInput,
+  AdopsFlowCreateResult,
   AllocationPoint,
   Correction,
   CorrectionCreateInput,
@@ -36,6 +38,9 @@ import type {
   WorkspaceBucket,
   WorkspaceScope,
   ProjectSummary,
+  PerformanceReport,
+  WorkSchedule,
+  WorkScheduleInput,
   TaskBucket,
   TimelinePoint,
   TimerSession,
@@ -47,6 +52,7 @@ import type {
   TaskRequest,
   TaskRequestAttachment,
   TaskRequestAttachmentKind,
+  TaskRequestRecipient,
 } from '@/types/task'
 
 function clean<T extends object>(params: T): Partial<T> {
@@ -98,6 +104,10 @@ export const taskService = {
   createInterTeam(input: InterTeamCreateInput): Promise<InterTeamCreateResult> {
     return apiClient.post<InterTeamCreateResult>('/tasks/inter-team', input).then((r) => r.data)
   },
+  /** Create an Adops Team Flow: every project and the final task are created together or not at all. */
+  createAdopsFlow(input: AdopsFlowCreateInput): Promise<AdopsFlowCreateResult> {
+    return apiClient.post<AdopsFlowCreateResult>('/tasks/inter-team/adops', input).then((r) => r.data)
+  },
   createProject(input: { project_name: string; department_id?: string | null; mode?: TaskProjectMode }): Promise<TaskProject> {
     return apiClient.post<TaskProject>('/tasks/projects', clean(input)).then((r) => r.data)
   },
@@ -112,11 +122,31 @@ export const taskService = {
   }): Promise<TaskRequest> {
     return apiClient.post<TaskRequest>(`/tasks/${taskId}/requests`, input).then((r) => r.data)
   },
-  taskRequestInbox(direction: 'sent' | 'received' = 'received'): Promise<TaskRequest[]> {
-    return apiClient.get<TaskRequest[]>('/tasks/requests/inbox', { params: { direction } }).then((r) => r.data)
+  /** HRMS: My Request = sent by me, External Request = sent to me; bucket splits Pending from Completed. */
+  taskRequestInbox(direction: 'sent' | 'received' = 'received', bucket?: 'pending' | 'completed'): Promise<TaskRequest[]> {
+    return apiClient
+      .get<TaskRequest[]>('/tasks/requests/inbox', { params: clean({ direction, bucket }) })
+      .then((r) => r.data)
   },
-  decideTaskRequest(id: string, decision: 'ACCEPT' | 'REJECT', rejection_reason = ''): Promise<TaskRequest> {
-    return apiClient.post<TaskRequest>(`/tasks/requests/${id}/decision`, { decision, rejection_reason }).then((r) => r.data)
+  /** People a request can go to: a department's active employees, or the admins. */
+  taskRequestRecipients(params: { department_id?: string; admins?: boolean }): Promise<TaskRequestRecipient[]> {
+    return apiClient
+      .get<TaskRequestRecipient[]>('/tasks/request-recipients', { params: clean(params) })
+      .then((r) => r.data)
+  },
+  /** Requester only, once a response is submitted: accept it, send it back for rework, or close the request. */
+  decideTaskRequest(
+    id: string,
+    decision: 'ACCEPT' | 'REWORK' | 'REJECT',
+    text = '',
+  ): Promise<TaskRequest> {
+    return apiClient
+      .post<TaskRequest>(`/tasks/requests/${id}/decision`, {
+        decision,
+        rejection_reason: decision === 'REJECT' ? text : '',
+        rework_content: decision === 'REWORK' ? text : '',
+      })
+      .then((r) => r.data)
   },
   respondToTaskRequest(id: string, content: string): Promise<TaskRequest> {
     return apiClient.post<TaskRequest>(`/tasks/requests/${id}/respond`, { content }).then((r) => r.data)
@@ -309,6 +339,16 @@ export const taskService = {
   },
   workTimeline(params?: { date?: string; mode?: 'day' | 'week'; employee_id?: string; tz_offset?: number }): Promise<WorkTimelineReport> {
     return apiClient.get<WorkTimelineReport>('/tasks/reports/work-timeline', { params: clean(params ?? {}) }).then((r) => r.data)
+  },
+  /** The company work schedule behind capacity charts and KPI targets (admins only). */
+  workSchedule(): Promise<WorkSchedule> {
+    return apiClient.get<WorkSchedule>('/tasks/settings/work-schedule').then((r) => r.data)
+  },
+  saveWorkSchedule(input: WorkScheduleInput): Promise<WorkSchedule> {
+    return apiClient.put<WorkSchedule>('/tasks/settings/work-schedule', input).then((r) => r.data)
+  },
+  performanceReport(params: { year?: number; employee_id?: string }): Promise<PerformanceReport> {
+    return apiClient.get<PerformanceReport>('/tasks/reports/monthly-performance', { params: clean(params) }).then((r) => r.data)
   },
   overview(): Promise<TaskOverview> {
     return apiClient.get<TaskOverview>('/tasks/overview').then((r) => r.data)

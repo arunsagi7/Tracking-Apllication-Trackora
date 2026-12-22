@@ -51,6 +51,7 @@ function isRequestCompleted(request: TaskRequest): boolean {
 
 function isAwaitingResponse(request: TaskRequest): boolean {
   if (isRequestCompleted(request)) return false
+  if (typeof request.awaiting_response === 'boolean') return request.awaiting_response
   const latestRound = request.rounds.at(-1)
   if (latestRound) return !latestRound.responded_at
   return !request.responded_at
@@ -168,7 +169,7 @@ function RequestRowItem({
           round_id: latestRound && !latestRound.responded_at ? latestRound.id : undefined,
         })
       }
-      await taskService.respondToTaskRequest(request.id, text || 'Attached file(s)')
+      await taskService.respondToTaskRequest(request.id, text)
       setDraft('')
       setPendingFiles([])
       onChanged()
@@ -281,6 +282,7 @@ function RequestRowItem({
         <div className="grid gap-2">
           {hasInitialResponse && (
             <div className="rounded-[6px] border border-[#bbf7d0] bg-[#f0fdf4] p-2 text-[12.5px] text-[#166534]">
+              {initialResponseFiles.length > 0 && <div className="mb-0.5 font-medium">Attachment</div>}
               {request.response_content && (
                 <div className="whitespace-pre-wrap break-words">{request.response_content}</div>
               )}
@@ -305,15 +307,15 @@ function RequestRowItem({
             return (
               <div
                 key={`resp-${round.id}`}
-                className="rounded-[6px] border border-[#f2a6a0] bg-[#fff3f2] p-2 text-[12.5px] text-[#b42318]"
+                className="rounded-[6px] border border-[#bbf7d0] bg-[#f0fdf4] p-2 text-[12.5px] text-[#166534]"
               >
-                <div className="mb-0.5 text-[11px] font-bold">Rework:</div>
+                {roundRespFiles.length > 0 && <div className="mb-0.5 font-medium">Attachment</div>}
                 {round.response_content && (
                   <div className="whitespace-pre-wrap break-words">{round.response_content}</div>
                 )}
-                <FileChipList requestId={request.id} files={roundRespFiles} tone="red" onPreview={onPreview} />
+                <FileChipList requestId={request.id} files={roundRespFiles} tone="green" onPreview={onPreview} />
                 {round.responded_at && (
-                  <small className="mt-1 block text-[11px] text-[#b42318]">
+                  <small className="mt-1 block text-[11px] text-[#4b8b69]">
                     Submitted {formatSubmittedAt(round.responded_at)}
                   </small>
                 )}
@@ -360,9 +362,13 @@ function RequestRowItem({
                 >
                   {busy ? 'Submitting...' : reworkCount > 0 ? 'Submit rework' : 'Submit'}
                 </button>
-                {pendingFiles.length > 0 && (
-                  <span className="text-[11px] text-[#718096]">{pendingFiles.length} file(s)</span>
-                )}
+                {pendingFiles.map((file, index) => (
+                  <span key={`${file.name}-${index}`} title={file.name} className="inline-flex max-w-44 items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700">
+                    <Paperclip size={11} className="shrink-0" />
+                    <span className="truncate">{file.name}</span>
+                    <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setPendingFiles((files) => files.filter((_, fileIndex) => fileIndex !== index))} className="text-slate-400 hover:text-rose-600">×</button>
+                  </span>
+                ))}
               </div>
             </div>
           )}
@@ -468,10 +474,12 @@ export default function TaskRequestsPage() {
   const [decisionBusy, setDecisionBusy] = useState(false)
   const [decisionError, setDecisionError] = useState<string | null>(null)
 
-  const requests = useRemote(`task-request-inbox-${direction}`, () => taskService.taskRequestInbox(direction))
+  const requests = useRemote(`task-request-inbox-${direction}-${bucket}`, () =>
+    taskService.taskRequestInbox(direction, bucket),
+  )
   const receivedPendingRemote = useRemote(
     'task-request-inbox-received-count',
-    () => taskService.taskRequestInbox('received'),
+    () => taskService.taskRequestInbox('received', 'pending'),
   )
 
   const urlView = `${searchParams.get('tab')}|${searchParams.get('bucket')}`
@@ -546,7 +554,7 @@ export default function TaskRequestsPage() {
     setDecisionBusy(true)
     setDecisionError(null)
     try {
-      const updated = await taskService.addTaskRequestRound(decisionDialog.row.id, reworkContent.trim())
+      const updated = await taskService.decideTaskRequest(decisionDialog.row.id, 'REWORK', reworkContent.trim())
       const latestRound = updated.rounds.at(-1)
       for (const file of reworkFiles) {
         if (file.size > 10 * 1024 * 1024) {

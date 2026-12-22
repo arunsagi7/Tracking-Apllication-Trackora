@@ -107,7 +107,7 @@ export default function ProjectBoardPage() {
   const tab: Tab = visibleTabs.some((candidate) => candidate.key === tabState) ? tabState : 'summary'
   const [query, setQuery] = useState('')
   const [assignee, setAssignee] = useState('ALL')
-  const [filterReporter, setFilterReporter] = useState<string>(() => currentUser?.id ? 'MINE' : 'ALL')
+  const [filterReporter, setFilterReporter] = useState<string>('ALL')
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
   const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
   const [groupBy, setGroupBy] = useState<HrmsGroupBy>('none')
@@ -273,7 +273,12 @@ export default function ProjectBoardPage() {
       )}
 
       {tab === 'schedule' ? (
-        <RecurringScheduleTab scope="department" departmentId={departmentId} projectName={projectName || undefined} onChanged={refresh} />
+        <RecurringScheduleTab
+          scope={currentUser?.role === 'TEAM_LEAD' ? 'team' : 'department'}
+          departmentId={departmentId}
+          projectName={projectName || undefined}
+          onChanged={refresh}
+        />
       ) : (tab === 'summary' ? summaryLoading : list.loading) ? (
         <div className="flex justify-center py-20">
           <HrmsSpinner tip="Loading workspace..." />

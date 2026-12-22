@@ -26,6 +26,7 @@ import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import type { WorkTimelineDayData, WorkTimelineEvent } from '@/types/task'
 import { formatDisplayDate, localIso } from '@/utils/allocationDates'
+import { clockMinutes, DEFAULT_OFFICE_SCHEDULE, formatClock } from '@/utils/workSchedule'
 import { DateCalendarInput, EmployeeScopeDropdown } from './AllocationControls'
 
 function formatMins(mins: number): string {
@@ -41,16 +42,6 @@ function formatTimeOfDay(isoString: string): string {
   const d = new Date(isoString)
   if (Number.isNaN(d.getTime())) return ''
   return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
-}
-
-function formatClock24To12(hhmm: string): string {
-  const [hStr, mStr] = hhmm.split(':')
-  const h = Number(hStr)
-  const m = Number(mStr)
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm
-  const suffix = h >= 12 ? 'PM' : 'AM'
-  const h12 = h % 12 || 12
-  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${suffix}`
 }
 
 function minutesSinceOfficeStart(isoString: string, officeStartTime: string): number {
@@ -75,7 +66,11 @@ interface TimelineChartRow {
 function CustomBarTooltip({
   active,
   payload,
+  targetHours,
+  breakAllowance,
 }: {
+  targetHours: number
+  breakAllowance: number
   active?: boolean
   payload?: Array<{ payload: TimelineChartRow }>
 }) {
@@ -103,20 +98,20 @@ function CustomBarTooltip({
       </div>
       <div className="space-y-1.5 border-t border-[#F1F5F9] pt-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-[#4B5563]">8h Work Goal:</span>
+          <span className="text-[#4B5563]">{targetHours}h Work Goal:</span>
           {raw.work_target_met ? (
             <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Achieved</span>
           ) : (
             <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-              {formatMins(Math.max(0, 480 - raw.work_minutes))} remaining
+              {formatMins(Math.max(0, targetHours * 60 - raw.work_minutes))} remaining
             </span>
           )}
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-[#4B5563]">1h Break Limit:</span>
+          <span className="text-[#4B5563]">{formatMins(breakAllowance)} Break Limit:</span>
           {raw.break_exceeded ? (
             <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-              Exceeded by {formatMins(raw.break_minutes - 60)}
+              Exceeded by {formatMins(raw.break_minutes - breakAllowance)}
             </span>
           ) : (
             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#334155]">
@@ -151,18 +146,12 @@ export function WorkTimelineChart() {
   )
 
   const report = state.data
-  const schedule = report?.office_schedule ?? {
-    start_time: '09:30',
-    end_time: '18:30',
-    total_office_hours: 9.0,
-    target_work_hours: 8.0,
-    break_allowance_hours: 1.0,
-    standard_breaks: [
-      { name: 'Morning Refreshment', start: '10:45', end: '11:00', alt_start: null, alt_end: null, duration_minutes: 15 },
-      { name: 'Lunch Break', start: '13:30', end: '14:00', alt_start: '14:00', alt_end: '14:30', duration_minutes: 30 },
-      { name: 'Evening Refreshment', start: '16:45', end: '17:00', alt_start: null, alt_end: null, duration_minutes: 15 },
-    ],
-  }
+  const schedule = report?.office_schedule ?? DEFAULT_OFFICE_SCHEDULE
+  const targetHours = schedule.target_work_hours
+  const targetMinutes = targetHours * 60
+  const breakAllowance = schedule.break_allowance_minutes
+  const shiftHours = schedule.total_office_hours
+  const shiftStartMinutes = clockMinutes(schedule.start_time)
 
   const allScopeLabel = role === 'TEAM_LEAD'
     ? 'My Team'
@@ -225,7 +214,13 @@ export function WorkTimelineChart() {
     return null
   }, [report, focusedActorId])
 
-  const totalSpanMinutes = Math.max(60, Math.round(schedule.total_office_hours * 60))
+  const totalSpanMinutes = Math.max(60, Math.round(shiftHours * 60))
+  // Every second hour, plus the work target and the end of the shift.
+  const axisTicks = Array.from(new Set([
+    ...Array.from({ length: Math.ceil(shiftHours / 2) }, (_, i) => i * 2), targetHours, shiftHours,
+  ])).sort((a, b) => a - b)
+  const ribbonLabels = Array.from({ length: 6 }, (_, i) =>
+    formatClock(shiftStartMinutes + Math.round((totalSpanMinutes * i) / 5)))
   const sectionTitle = report?.view_type === 'all_employees'
     ? `Team Attendance & Time Breakdown (${formatDisplayDate(selectedDate)})`
     : report?.view_type === 'week'
@@ -242,7 +237,7 @@ export function WorkTimelineChart() {
             <h2 className="text-[15px] font-bold text-[#D14E9A]">Daily Work &amp; Break Time Overview</h2>
           </div>
           <p className="mt-1 text-[11px] text-[#6B7280]">
-            Office Hours: <strong>9:30 AM – 6:30 PM</strong> (9 hrs total) • Target Work: <strong>8 hrs</strong> • Break Allowance: <strong>1 hr</strong>
+            Office Hours: <strong>{formatClock(schedule.start_time)} – {formatClock(schedule.end_time)}</strong> ({shiftHours} hrs total) • Target Work: <strong>{targetHours} hrs</strong> • Break Allowance: <strong>{formatMins(breakAllowance)}</strong>
           </p>
         </div>
 
@@ -314,23 +309,15 @@ export function WorkTimelineChart() {
         </span>
         <span className="flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-[#2563EB]" aria-hidden />
-          Work: <strong>{formatClock24To12(schedule.start_time)} – {formatClock24To12(schedule.end_time)} ({schedule.target_work_hours}h target)</strong>
+          Work: <strong>{formatClock(schedule.start_time)} – {formatClock(schedule.end_time)} ({targetHours}h target)</strong>
         </span>
-        <span className="text-[#CBD5E1]" aria-hidden>•</span>
-        <span className="flex items-center gap-1">
-          <Coffee size={13} className="text-[#C27827]" aria-hidden />
-          Tea Break: <strong>10:45 – 11:00 AM (15m)</strong>
-        </span>
-        <span className="text-[#CBD5E1]" aria-hidden>•</span>
-        <span className="flex items-center gap-1">
-          <Coffee size={13} className="text-[#C27827]" aria-hidden />
-          Lunch Break: <strong>1:30 – 2:00 PM or 2:00 – 2:30 PM (30m)</strong>
-        </span>
-        <span className="text-[#CBD5E1]" aria-hidden>•</span>
-        <span className="flex items-center gap-1">
-          <Coffee size={13} className="text-[#C27827]" aria-hidden />
-          Tea Break: <strong>4:45 – 5:00 PM (15m)</strong>
-        </span>
+        {schedule.standard_breaks.map((item) => (
+          <span key={`${item.name}-${item.start}`} className="flex items-center gap-1">
+            <span className="mr-2 text-[#CBD5E1]" aria-hidden>•</span>
+            <Coffee size={13} className="text-[#C27827]" aria-hidden />
+            {item.name}: <strong>{formatClock(item.start)} – {formatClock(item.end)} ({item.duration_minutes}m)</strong>
+          </span>
+        ))}
       </div>
 
       {state.error && (
@@ -353,7 +340,7 @@ export function WorkTimelineChart() {
           <div className="mb-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] font-bold text-[#1F2937]">{sectionTitle}</span>
-              <span className="text-[11px] text-[#6B7280]">X-axis: Hours (Max: 9h office day)</span>
+              <span className="text-[11px] text-[#6B7280]">X-axis: Hours (Max: {shiftHours}h office day)</span>
             </div>
 
             <div className="w-full" style={{ height: Math.max(220, chartData.length * 46 + 70) }}>
@@ -372,8 +359,8 @@ export function WorkTimelineChart() {
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#F1F5F9" />
                   <XAxis
                     type="number"
-                    domain={[0, 9]}
-                    ticks={[0, 1.5, 3, 4.5, 6, 7.5, 8, 9]}
+                    domain={[0, shiftHours]}
+                    ticks={axisTicks}
                     tickFormatter={(val) => `${val}h`}
                     tick={{ fontSize: 11, fill: '#64748B' }}
                   />
@@ -383,7 +370,7 @@ export function WorkTimelineChart() {
                     tick={{ fontSize: 12, fill: '#1E293B', fontWeight: 600 }}
                     width={120}
                   />
-                  <Tooltip content={<CustomBarTooltip />} />
+                  <Tooltip content={<CustomBarTooltip targetHours={targetHours} breakAllowance={breakAllowance} />} />
                   <Legend
                     verticalAlign="bottom"
                     height={32}
@@ -393,11 +380,11 @@ export function WorkTimelineChart() {
                     )}
                   />
                   <ReferenceLine
-                    x={8}
+                    x={targetHours}
                     stroke="#10B981"
                     strokeDasharray="4 4"
                     label={{
-                      value: '8h Work Target',
+                      value: `${targetHours}h Work Target`,
                       position: 'top',
                       fill: '#10B981',
                       fontSize: 10,
@@ -434,21 +421,21 @@ export function WorkTimelineChart() {
                 <div className="flex flex-wrap items-center gap-2">
                   {singleDayData.work_target_met ? (
                     <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
-                      <CheckCircle2 size={13} aria-hidden /> 8h Work Target Met
+                      <CheckCircle2 size={13} aria-hidden /> {targetHours}h Work Target Met
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
-                      <Clock3 size={13} aria-hidden /> {formatMins(Math.max(0, 480 - singleDayData.work_minutes))} to 8h Goal
+                      <Clock3 size={13} aria-hidden /> {formatMins(Math.max(0, targetMinutes - singleDayData.work_minutes))} to {targetHours}h Goal
                     </span>
                   )}
 
                   {singleDayData.break_exceeded ? (
                     <span className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700">
-                      <TriangleAlert size={13} aria-hidden /> Break Exceeded by {formatMins(singleDayData.break_minutes - 60)}
+                      <TriangleAlert size={13} aria-hidden /> Break Exceeded by {formatMins(singleDayData.break_minutes - breakAllowance)}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-700">
-                      <Coffee size={13} aria-hidden /> Break: {formatMins(singleDayData.break_minutes)} / 1h allowed
+                      <Coffee size={13} aria-hidden /> Break: {formatMins(singleDayData.break_minutes)} / {formatMins(breakAllowance)} allowed
                     </span>
                   )}
                 </div>
@@ -462,7 +449,7 @@ export function WorkTimelineChart() {
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/80">
                     <div
                       className="h-full rounded-full bg-[#2563EB]"
-                      style={{ width: `${Math.min(100, Math.round((singleDayData.work_minutes / 480) * 100))}%` }}
+                      style={{ width: `${Math.min(100, Math.round((singleDayData.work_minutes / targetMinutes) * 100))}%` }}
                     />
                   </div>
                 </div>
@@ -473,7 +460,7 @@ export function WorkTimelineChart() {
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/80">
                     <div
                       className="h-full rounded-full bg-[#C27827]"
-                      style={{ width: `${Math.min(100, Math.round((singleDayData.break_minutes / 60) * 100))}%` }}
+                      style={{ width: `${Math.min(100, Math.round((singleDayData.break_minutes / Math.max(1, breakAllowance)) * 100))}%` }}
                     />
                   </div>
                 </div>
@@ -487,40 +474,33 @@ export function WorkTimelineChart() {
                 <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
                   <div className="text-[10.5px] font-bold uppercase text-[#475569]">Logged vs Office Span</div>
                   <div className="mt-0.5 text-lg font-extrabold text-[#1E293B]">
-                    {formatMins(Math.round(singleDayData.total_logged_hours * 60))} / 9h
+                    {formatMins(Math.round(singleDayData.total_logged_hours * 60))} / {shiftHours}h
                   </div>
                   <div className="mt-0.5 text-[11px] text-[#64748B]">Untracked: {formatMins(singleDayData.untracked_minutes)}</div>
                 </div>
               </div>
 
-              {/* Visual Timeline Ribbon (09:30 AM to 06:30 PM) */}
+              {/* Visual Timeline Ribbon (shift start to shift end) */}
               <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-4">
                 <div className="mb-2 flex justify-between text-[11px] font-semibold text-[#64748B]">
-                  <span>09:30 AM (Start)</span>
-                  <span>11:00 AM</span>
-                  <span>01:30 PM</span>
-                  <span>03:30 PM</span>
-                  <span>05:00 PM</span>
-                  <span>06:30 PM (End)</span>
+                  {ribbonLabels.map((label, i) => (
+                    <span key={i}>{label}{i === 0 ? ' (Start)' : i === ribbonLabels.length - 1 ? ' (End)' : ''}</span>
+                  ))}
                 </div>
 
                 <div className="relative flex h-9 w-full overflow-hidden rounded-lg bg-[#E2E8F0]">
                   {/* Scheduled Break Guide Markers */}
-                  <div
-                    title="Scheduled Tea (10:45–11:00)"
-                    className="pointer-events-none absolute z-[1] h-full border-x border-dashed border-[#C27827] bg-[#C27827]/15"
-                    style={{ left: `${(75 / totalSpanMinutes) * 100}%`, width: `${(15 / totalSpanMinutes) * 100}%` }}
-                  />
-                  <div
-                    title="Scheduled Lunch (1:30–2:00)"
-                    className="pointer-events-none absolute z-[1] h-full border-x border-dashed border-[#C27827] bg-[#C27827]/15"
-                    style={{ left: `${(240 / totalSpanMinutes) * 100}%`, width: `${(30 / totalSpanMinutes) * 100}%` }}
-                  />
-                  <div
-                    title="Scheduled Tea (4:45–5:00)"
-                    className="pointer-events-none absolute z-[1] h-full border-x border-dashed border-[#C27827] bg-[#C27827]/15"
-                    style={{ left: `${(435 / totalSpanMinutes) * 100}%`, width: `${(15 / totalSpanMinutes) * 100}%` }}
-                  />
+                  {schedule.standard_breaks.map((item) => (
+                    <div
+                      key={`${item.name}-${item.start}`}
+                      title={`Scheduled ${item.name} (${formatClock(item.start)}–${formatClock(item.end)})`}
+                      className="pointer-events-none absolute z-[1] h-full border-x border-dashed border-[#C27827] bg-[#C27827]/15"
+                      style={{
+                        left: `${((clockMinutes(item.start) - shiftStartMinutes) / totalSpanMinutes) * 100}%`,
+                        width: `${(item.duration_minutes / totalSpanMinutes) * 100}%`,
+                      }}
+                    />
+                  ))}
 
                   {singleDayData.events.length === 0 ? (
                     <div className="w-full text-center text-[11px] leading-9 text-[#94A3B8]">

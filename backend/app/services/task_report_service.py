@@ -1,9 +1,10 @@
 import calendar
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
+from functools import cached_property
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -11,7 +12,9 @@ from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
-from app.models.task import Task, TaskPriority, TaskStatus
+from app.models.task import Task, TaskPriority, TaskQuality, TaskStatus
+from app.models.task_assignment import InterTeamStatus, InterTeamWorkflow, TaskAssignment
+from app.models.task_collaboration import TaskRequest, TaskRequestStatus
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.user import User
 from app.repositories.attendance_repository import AttendanceRepository
@@ -43,6 +46,7 @@ from app.schemas.task import (
     WeeklyAllocationEmployeeOption,
     WeeklyAllocationReport,
     WeeklyAllocationTask,
+    WorkScheduleResponse,
     WorkTimelineDayData,
     WorkTimelineEvent,
     WorkTimelineOfficeSchedule,
@@ -51,11 +55,19 @@ from app.schemas.task import (
 )
 from app.services import attendance_rules as rules_lib
 from app.services.access_policy import can_view_employee
+from app.services.task_work_schedule import get_work_schedule, scheduled_workdays
 
 _OPEN_OVERDUE_EXCLUDE = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
-# Task allocation & capacity use standard production schedule: 8h/day, Mon-Sat (6 days), Sunday always off.
-TASK_DAILY_PRODUCTION_HOURS = 8.0
-TASK_WORKING_DAYS = frozenset({0, 1, 2, 3, 4, 5})
+_IN_REVIEW = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
+
+
+def _due_between(start: date, end: date):
+    """HRMS: a task counts on its due date, or on the day it was assigned when it has none."""
+    return or_(Task.due_date.between(start, end), Task.due_date.is_(None) & Task.assigned_date.between(start, end))
+
+
+def _full_name(employee: Employee) -> str:
+    return f"{employee.first_name} {employee.last_name or ''}".strip()
 
 
 def _rate(part: int, whole: int) -> float:
@@ -90,11 +102,12 @@ class TaskReportService:
     def _rules(self) -> rules_lib.AttendanceRules:
         return rules_lib.rules_from_settings(AttendanceRepository(self.db).get_settings(self.org))
 
-    @staticmethod
-    def _hours_per_day(rules: rules_lib.AttendanceRules) -> float:
-        return (
-            datetime.combine(date.min, rules.end) - datetime.combine(date.min, rules.start)
-        ).total_seconds() / 3600
+    @cached_property
+    def schedule(self) -> WorkScheduleResponse:
+        return get_work_schedule(self.db, self.org)
+
+    def _today(self) -> date:
+        return clock.utcnow().astimezone(self._rules().tz).date()
 
     def _resolve_employee(self, employee_id: uuid.UUID | None) -> Employee:
         """Resolve the employee a dashboard query targets, enforcing role scope.
@@ -111,42 +124,46 @@ class TaskReportService:
             raise NotFoundError("Employee not found")
         return employee
 
-    def _capacity(self, base_conds: list) -> CapacityMetrics:
-        """Current-month assigned hours vs the org's working-time capacity.
+    def _capacity(self, base_conds: list, share_conds: list | None = None) -> CapacityMetrics:
+        """Hours due this month vs one person's capacity: the daily target on every scheduled workday.
 
-        Capacity comes from the organization's attendance settings: the working weekdays and the
-        expected daily window (end - start), counted over the current month in the org's time zone.
-        ``base_conds`` scopes the assigned-hours sum (org, and the manager's department / the
-        employee, as applicable).
+        ``base_conds`` scopes the tasks counted; ``share_conds`` adds one person's shares of shared tasks.
         """
-        rules = self._rules()
-        today_local = clock.utcnow().astimezone(rules.tz).date()
-        days_in_month = calendar.monthrange(today_local.year, today_local.month)[1]
-        working_days = sum(
-            1
-            for day in range(1, days_in_month + 1)
-            if date(today_local.year, today_local.month, day).weekday() in TASK_WORKING_DAYS
-        )
-        monthly_working_hours = round(working_days * TASK_DAILY_PRODUCTION_HOURS, 1)
-
-        month_start = date(today_local.year, today_local.month, 1)
-        month_end = date(today_local.year, today_local.month, days_in_month)
-        assigned = float(
-            self.db.scalar(
-                select(func.coalesce(func.sum(Task.allotted_time), 0)).where(
-                    *base_conds, Task.assigned_date >= month_start, Task.assigned_date <= month_end
-                )
-            )
-            or 0
-        )
-        pct = round((assigned / monthly_working_hours) * 100, 1) if monthly_working_hours else 0.0
+        today = self._today()
+        month_start = today.replace(day=1)
+        month_end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+        in_month = _due_between(month_start, month_end)
+        assigned = float(self.db.scalar(
+            select(func.coalesce(func.sum(Task.allotted_time), 0)).where(*base_conds, in_month)) or 0)
+        if share_conds is not None:
+            assigned += float(self.db.scalar(
+                select(func.coalesce(func.sum(TaskAssignment.allotted_time), 0))
+                .join(Task, Task.id == TaskAssignment.task_id).where(*share_conds, in_month)) or 0)
+        working_days = scheduled_workdays(today.year, today.month, self.schedule.working_days)
+        capacity = round(working_days * self.schedule.daily_target_hours, 1)
         return CapacityMetrics(
-            monthly_assigned_hours=round(assigned, 1),
-            monthly_working_hours=monthly_working_hours,
+            monthly_assigned_hours=round(assigned, 2),
+            monthly_working_hours=capacity,
             monthly_working_days=working_days,
-            monthly_capacity_percentage=pct,
-            month_name=today_local.strftime("%B %Y"),
+            monthly_capacity_percentage=round(assigned / capacity * 100, 1) if capacity else 0.0,
+            month_name=today.strftime("%B %Y"),
+            daily_work_hours=self.schedule.daily_target_hours,
         )
+
+    def _count_by_kind(self, *conditions) -> dict[str, int]:
+        return {
+            "normal_tasks": self._count(*conditions, Task.recurring_source_id.is_(None), Task.inter_team_workflow_id.is_(None)),
+            "recurring_tasks": self._count(*conditions, Task.recurring_source_id.is_not(None)),
+            "interteam_tasks": self._count(*conditions, Task.inter_team_workflow_id.is_not(None)),
+            "in_progress": self._count(*conditions, Task.status == TaskStatus.IN_PROGRESS),
+        }
+
+    @staticmethod
+    def _awaiting_review():
+        """Submitted work; an inter-team step waits until its whole workflow is submitted."""
+        ready = select(InterTeamWorkflow.id).where(InterTeamWorkflow.status == InterTeamStatus.SUBMITTED)
+        return Task.status.in_(_IN_REVIEW) & (
+            Task.inter_team_workflow_id.is_(None) | Task.inter_team_workflow_id.in_(ready))
 
     # ---- admin / manager report -----------------------------------------------------
     def _admin_conditions(
@@ -184,7 +201,7 @@ class TaskReportService:
         )
         total = self._count(*conds)
         completed = self._count(*conds, Task.status == TaskStatus.COMPLETED)
-        today = clock.utcnow().date()
+        today = self._today()
         overdue = self._count(*conds, Task.due_date.is_not(None), Task.due_date < today,
                               Task.status.not_in(_OPEN_OVERDUE_EXCLUDE))
 
@@ -272,6 +289,9 @@ class TaskReportService:
             summary=AdminReportSummary(
                 total_tasks=total, completed=completed, completion_rate=_rate(completed, total),
                 overdue=overdue, total_hours=self._hours(*conds), avg_rating=self._avg_rating(*conds),
+                **self._count_by_kind(*conds),
+                review_pending=self._count(*conds, self._awaiting_review()),
+                awaiting_department_approval=self._count(*conds, Task.department_request_status == "pending"),
                 **capacity.model_dump(),
             ),
             by_status=self._by_status(*conds),
@@ -298,56 +318,117 @@ class TaskReportService:
             ],
         )
 
-    # ---- employee report ------------------------------------------------------------
+    # ---- employee / team lead report -------------------------------------------------
+    def _lead_counts(self, employee: Employee) -> tuple[int, int]:
+        """A team lead's (submissions awaiting review, department requests awaiting approval)."""
+        workers = select(Employee.id).where(Employee.organization_id == self.org, or_(
+            Employee.reports_to_user_id == self.user.id,
+            Employee.department_id == employee.department_id if employee.department_id else false(),
+        ))
+        shares = select(TaskAssignment.task_id).where(
+            TaskAssignment.employee_id.in_(workers), TaskAssignment.employee_id != employee.id)
+        created = select(InterTeamWorkflow.id).where(InterTeamWorkflow.created_by_user_id == self.user.id)
+        review_pending = self._count(
+            Task.organization_id == self.org, self._awaiting_review(),
+            # Nobody reviews their own work, so it is not waiting on them.
+            Task.assigned_to_employee_id.is_distinct_from(employee.id),
+            or_(Task.assigned_to_employee_id.in_(workers), Task.id.in_(shares),
+                Task.reporter_user_id == self.user.id, Task.inter_team_workflow_id.in_(created)),
+        )
+        awaiting = self._count(
+            Task.organization_id == self.org, Task.department_request_status == "pending",
+            or_(Task.department_request_recipient_employee_id == employee.id,
+                Task.department_id == employee.department_id if employee.department_id else false()),
+        )
+        return review_pending, awaiting
+
+    def _requirement_requests(self, employee: Employee) -> dict[str, int]:
+        """Unanswered requirement requests this person sent or received; internal = both in their department."""
+        pending = self.db.scalars(select(TaskRequest).where(
+            TaskRequest.organization_id == self.org, TaskRequest.decision_status == TaskRequestStatus.PENDING,
+            or_(TaskRequest.recipient_employee_id == employee.id, TaskRequest.recipient_user_id == self.user.id,
+                TaskRequest.created_by_user_id == self.user.id),
+        )).all()
+        internal = 0
+        if pending and employee.department_id is not None:
+            colleagues = self.db.execute(select(Employee.id, Employee.user_id).where(
+                Employee.organization_id == self.org, Employee.department_id == employee.department_id)).all()
+            ids = {row.id for row in colleagues}
+            users = {row.user_id for row in colleagues if row.user_id}
+            internal = sum(
+                r.created_by_user_id in users and (r.recipient_employee_id in ids or r.recipient_user_id in users)
+                for r in pending
+            )
+        return {
+            "awaiting_requirement_requests": len(pending), "awaiting_internal_requests": internal,
+            "awaiting_external_requests": len(pending) - internal,
+        }
+
     def report_mine(self) -> MyReport:
+        """Personal totals (HRMS reports/mine): the person's own tasks plus their share of every shared task."""
         employee = self.user.employee
         if employee is None:
             raise BusinessRuleError("This account has no employee profile, so it has no task report")
         conds = [Task.organization_id == self.org, Task.assigned_to_employee_id == employee.id]
-        total = self._count(*conds)
-        completed = self._count(*conds, Task.status == TaskStatus.COMPLETED)
-        today = clock.utcnow().astimezone(self._rules().tz).date()
-        overdue = self._count(
-            *conds, Task.due_date.is_not(None), Task.due_date < today,
-            Task.status.not_in(_OPEN_OVERDUE_EXCLUDE),
-        )
+        share_conds = [TaskAssignment.organization_id == self.org, TaskAssignment.employee_id == employee.id]
+        tasks = self.db.scalars(select(Task).where(*conds)).all()
+        shares = self.db.execute(
+            select(TaskAssignment, Task).join(Task, Task.id == TaskAssignment.task_id).where(*share_conds)).all()
+        rows = [(task, None) for task in tasks] + [(task, share) for share, task in shares]
+        rows.sort(key=lambda row: (row[0].assigned_date or date.min, row[0].created_at), reverse=True)
 
-        quality_rows = self.db.execute(
-            select(Task.quality_of_task, func.count().label("count"))
-            .where(*conds, Task.quality_of_task.is_not(None))
-            .group_by(Task.quality_of_task)
-        ).all()
-        by_quality = [ReportQualityCount(quality=q, count=c) for q, c in quality_rows]
-        tasks = self.db.scalars(
-            select(Task)
-            .where(*conds)
-            .order_by(Task.assigned_date.desc().nullslast(), Task.created_at.desc())
-        ).all()
+        today = self._today()
+        statuses: Counter[TaskStatus] = Counter()
+        qualities: Counter[TaskQuality] = Counter()
+        ratings: list[int] = []
+        overdue = 0
+        hours = 0.0
+        items: list[MyReportTask] = []
+        for task, share in rows:
+            work = share or task  # status, time and review live on the share of a shared task
+            # Holding or cancelling a shared task applies to everyone on it.
+            status = task.status if task.status in (TaskStatus.CANCELLED, TaskStatus.ON_HOLD) else work.status
+            statuses[status] += 1
+            hours += float(work.total_time_taken or 0)
+            if work.quality_of_task is not None:
+                qualities[work.quality_of_task] += 1
+            if work.rating is not None:
+                ratings.append(work.rating)
+            if task.due_date is not None and task.due_date < today and status not in _OPEN_OVERDUE_EXCLUDE:
+                overdue += 1
+            items.append(MyReportTask(
+                id=task.id,
+                assignment_id=share.id if share else None,
+                task_code=task.task_code,
+                sub_task_code=task.sub_task_code,
+                task_name=task.task_name,
+                priority=task.priority,
+                status=status,
+                total_time_taken=float(work.total_time_taken or 0),
+                allotted_time=float(work.allotted_time) if work.allotted_time is not None else None,
+                assigned_date=task.assigned_date,
+                quality_of_task=work.quality_of_task,
+                rating=work.rating,
+            ))
 
+        total, completed = len(rows), statuses[TaskStatus.COMPLETED]
+        recurring = sum(task.recurring_source_id is not None for task, _ in rows)
+        interteam = sum(task.inter_team_workflow_id is not None for task, _ in rows)
+        review_pending, awaiting = self._lead_counts(employee) if self.user.role == UserRole.TEAM_LEAD else (0, 0)
         return MyReport(
             summary=MyReportSummary(
                 total_tasks=total, completed=completed, completion_rate=_rate(completed, total),
-                overdue=overdue, total_hours=self._hours(*conds), avg_rating=self._avg_rating(*conds),
-                **self._capacity(conds).model_dump(),
+                overdue=overdue, total_hours=round(hours, 2),
+                avg_rating=round(sum(ratings) / len(ratings), 2) if ratings else None,
+                normal_tasks=total - recurring - interteam, recurring_tasks=recurring, interteam_tasks=interteam,
+                in_progress=statuses[TaskStatus.IN_PROGRESS],
+                review_pending=review_pending, awaiting_department_approval=awaiting,
+                **self._requirement_requests(employee),
+                **self._capacity(conds, share_conds).model_dump(),
             ),
-            by_status=self._by_status(*conds),
-            by_quality=by_quality,
-            tasks=[
-                MyReportTask(
-                    id=task.id,
-                    task_code=task.task_code,
-                    sub_task_code=task.sub_task_code,
-                    task_name=task.task_name,
-                    priority=task.priority,
-                    status=task.status,
-                    total_time_taken=float(task.total_time_taken or 0),
-                    allotted_time=float(task.allotted_time) if task.allotted_time is not None else None,
-                    assigned_date=task.assigned_date,
-                    quality_of_task=task.quality_of_task,
-                    rating=task.rating,
-                )
-                for task in tasks
-            ],
+            by_status=[ReportStatusCount(status=s, count=c) for s, c in statuses.items()],
+            by_quality=[ReportQualityCount(quality=q, count=c) for q, c in qualities.items()],
+            tasks=items,
         )
 
     # ---- dashboard charts -----------------------------------------------------------
@@ -401,7 +482,6 @@ class TaskReportService:
         """Per-day assigned hours vs the org's daily capacity for the last ``days`` days, one employee."""
         employee = self._resolve_employee(employee_id)
         rules = self._rules()
-        hours_per_day = TASK_DAILY_PRODUCTION_HOURS
         today_local = clock.utcnow().astimezone(rules.tz).date()
         start_day = today_local - timedelta(days=days - 1)
 
@@ -421,7 +501,7 @@ class TaskReportService:
             AllocationPoint(
                 date=(d := start_day + timedelta(days=i)),
                 assigned_hours=round(by_day.get(d, 0.0), 1),
-                capacity_hours=hours_per_day if d.weekday() in TASK_WORKING_DAYS else 0.0,
+                capacity_hours=self.schedule.daily_target_hours if d.weekday() in self.schedule.working_days else 0.0,
             )
             for i in range(days)
         ]
@@ -460,54 +540,42 @@ class TaskReportService:
         chosen_ids = [employee.id for employee in chosen_employees]
         aggregate = employee_id is None and self.user.role != UserRole.EMPLOYEE
 
-        hours_per_day = TASK_DAILY_PRODUCTION_HOURS
+        hours_per_day = self.schedule.daily_target_hours
+        working_weekdays = self.schedule.working_days
         week_start = week_date - timedelta(days=week_date.weekday())
         week_end = week_start + timedelta(days=6)
         month_start = date(week_date.year, week_date.month, 1)
         month_end = date(week_date.year, week_date.month, calendar.monthrange(week_date.year, week_date.month)[1])
 
-        if chosen_ids:
-            tasks = list(self.db.scalars(
-                select(Task).where(
-                    Task.organization_id == self.org,
-                    Task.assigned_to_employee_id.in_(chosen_ids),
-                    or_(
-                        Task.due_date.between(week_start, week_end),
-                        Task.due_date.is_(None) & Task.assigned_date.between(week_start, week_end),
-                    ),
-                ).order_by(Task.due_date, Task.assigned_date, Task.created_at)
-            ))
-            month_tasks = list(self.db.scalars(
-                select(Task).where(
-                    Task.organization_id == self.org,
-                    Task.assigned_to_employee_id.in_(chosen_ids),
-                    or_(
-                        Task.due_date.between(month_start, month_end),
-                        Task.due_date.is_(None) & Task.assigned_date.between(month_start, month_end),
-                    ),
-                )
-            ))
-        else:
-            tasks, month_tasks = [], []
+        def allocations(start: date, end: date) -> list[tuple[uuid.UUID, date, WeeklyAllocationTask]]:
+            """(person, day, task) for whole tasks and for each person's share of a shared task."""
+            if not chosen_ids:
+                return []
+            window = (Task.organization_id == self.org, _due_between(start, end))
+            order = (Task.due_date, Task.assigned_date, Task.created_at)
+            rows = [(task, None) for task in self.db.scalars(
+                select(Task).where(*window, Task.assigned_to_employee_id.in_(chosen_ids)).order_by(*order))]
+            rows += [(task, share) for share, task in self.db.execute(
+                select(TaskAssignment, Task).join(Task, Task.id == TaskAssignment.task_id)
+                .where(*window, TaskAssignment.employee_id.in_(chosen_ids)).order_by(*order))]
+            result = []
+            for task, share in rows:
+                person_id = share.employee_id if share else task.assigned_to_employee_id
+                result.append((person_id, task.due_date or task.assigned_date, WeeklyAllocationTask(
+                    id=task.id, assignment_id=share.id if share else None,
+                    task_code=task.task_code, sub_task_code=task.sub_task_code, task_name=task.task_name,
+                    allotted_time=float((share or task).allotted_time or 0),
+                    assignee_name=_full_name(employee_by_id[person_id]),
+                    priority=task.priority, status=(share or task).status,
+                )))
+            return result
 
-        def allocation_date(task: Task) -> date | None:
-            return task.due_date or task.assigned_date
-
-        def to_task(task: Task) -> WeeklyAllocationTask:
-            employee = employee_by_id[task.assigned_to_employee_id]
-            return WeeklyAllocationTask(
-                id=task.id, task_code=task.task_code, sub_task_code=task.sub_task_code,
-                task_name=task.task_name, allotted_time=float(task.allotted_time or 0),
-                assignee_name=f"{employee.first_name} {employee.last_name or ''}".strip(),
-                priority=task.priority, status=task.status,
-            )
-
+        tasks = allocations(week_start, week_end)
+        month_tasks = allocations(month_start, month_end)
         weekly_dates = [week_start + timedelta(days=i) for i in range(7)]
-        tasks_by_employee_day: dict[tuple[uuid.UUID, date], list[Task]] = defaultdict(list)
-        for task in tasks:
-            task_day = allocation_date(task)
-            if task_day is not None:
-                tasks_by_employee_day[(task.assigned_to_employee_id, task_day)].append(task)
+        tasks_by_employee_day: dict[tuple[uuid.UUID, date], list[WeeklyAllocationTask]] = defaultdict(list)
+        for person_id, task_day, item in tasks:
+            tasks_by_employee_day[(person_id, task_day)].append(item)
 
         employee_days: list[WeeklyAllocationEmployeeDay] = []
         for employee in chosen_employees:
@@ -518,19 +586,19 @@ class TaskReportService:
                 employee_days.append(WeeklyAllocationEmployeeDay(
                     employee_id=employee.id, employee_name=full_name, department=department,
                     date=day, day_name=day.strftime("%a"), full_day_name=day.strftime("%A"),
-                    is_working_day=day.weekday() in TASK_WORKING_DAYS,
-                    assigned_hours=round(sum(float(task.allotted_time or 0) for task in day_tasks), 2),
-                    target_hours=hours_per_day if day.weekday() in TASK_WORKING_DAYS else 0.0,
-                    task_count=len(day_tasks), tasks=[to_task(task) for task in day_tasks],
+                    is_working_day=day.weekday() in working_weekdays,
+                    assigned_hours=round(sum(task.allotted_time for task in day_tasks), 2),
+                    target_hours=hours_per_day if day.weekday() in working_weekdays else 0.0,
+                    task_count=len(day_tasks), tasks=day_tasks,
                 ))
 
         employee_count = len(chosen_employees)
-        total_working_days = sum(day.weekday() in TASK_WORKING_DAYS for day in weekly_dates)
+        total_working_days = sum(day.weekday() in working_weekdays for day in weekly_dates)
         day_rows: list[WeeklyAllocationDay] = []
         for day in weekly_dates:
-            day_tasks = [task for task in tasks if allocation_date(task) == day]
-            assigned = round(sum(float(task.allotted_time or 0) for task in day_tasks), 2)
-            working = day.weekday() in TASK_WORKING_DAYS
+            day_tasks = [item for _, task_day, item in tasks if task_day == day]
+            assigned = round(sum(task.allotted_time for task in day_tasks), 2)
+            working = day.weekday() in working_weekdays
             target = hours_per_day if working else 0.0
             team_target = round(target * employee_count, 2)
             average = round(assigned / max(employee_count, 1), 2)
@@ -540,16 +608,13 @@ class TaskReportService:
                 assigned_hours=assigned, average_assigned_hours=average,
                 available_hours=round(max(0.0, team_target - assigned) if aggregate else max(0.0, target - assigned), 2),
                 overtime_hours=round(max(0.0, assigned - team_target) if aggregate else max(0.0, assigned - target), 2),
-                task_count=len(day_tasks), tasks=[to_task(task) for task in day_tasks],
+                task_count=len(day_tasks), tasks=day_tasks,
             ))
 
         weekly_assigned = round(sum(row.assigned_hours for row in day_rows), 2)
         weekly_capacity = round(hours_per_day * total_working_days * employee_count, 2)
-        month_working_days = sum(
-            date(week_date.year, week_date.month, day).weekday() in TASK_WORKING_DAYS
-            for day in range(1, month_end.day + 1)
-        )
-        month_assigned = round(sum(float(task.allotted_time or 0) for task in month_tasks), 2)
+        month_working_days = scheduled_workdays(week_date.year, week_date.month, working_weekdays)
+        month_assigned = round(sum(item.allotted_time for _, _, item in month_tasks), 2)
         month_capacity = round(hours_per_day * month_working_days * employee_count, 2)
         days_meeting_target = sum(
             row.is_working_day and (row.average_assigned_hours if aggregate else row.assigned_hours) >= hours_per_day
@@ -587,7 +652,8 @@ class TaskReportService:
             month_capacity_hours=month_capacity,
             month_capacity_percentage=round(month_assigned / month_capacity * 100, 1) if month_capacity else 0.0,
             month_remaining_hours=round(max(0.0, month_capacity - month_assigned), 2),
-            month_working_days=month_working_days, days=day_rows, employee_days=employee_days,
+            month_working_days=month_working_days,
+            daily_target_hours=hours_per_day, working_day_indices=working_weekdays, days=day_rows, employee_days=employee_days,
         )
 
     # ---- Projects/Boards overview (Task Management landing) -------------------------
@@ -792,20 +858,17 @@ class TaskReportService:
         ]
 
         schedule = WorkTimelineOfficeSchedule(
-            start_time="09:30",
-            end_time="18:30",
-            total_office_hours=9.0,
-            target_work_hours=8.0,
-            break_allowance_hours=1.0,
-            standard_breaks=[
-                WorkTimelineStandardBreak(name="Morning Refreshment", start="10:45", end="11:00", duration_minutes=15),
-                WorkTimelineStandardBreak(
-                    name="Lunch Break", start="13:30", end="14:00",
-                    alt_start="14:00", alt_end="14:30", duration_minutes=30,
-                ),
-                WorkTimelineStandardBreak(name="Evening Refreshment", start="16:45", end="17:00", duration_minutes=15),
-            ],
+            start_time=self.schedule.shift_start,
+            end_time=self.schedule.shift_end,
+            total_office_hours=self.schedule.shift_hours,
+            target_work_hours=self.schedule.daily_target_hours,
+            break_allowance_hours=self.schedule.break_allowance_hours,
+            break_allowance_minutes=self.schedule.break_allowance_minutes,
+            working_days=self.schedule.working_days,
+            standard_breaks=[WorkTimelineStandardBreak(**item.model_dump()) for item in self.schedule.breaks],
         )
+        target_minutes = self.schedule.daily_target_hours * 60
+        break_allowance = self.schedule.break_allowance_minutes
 
         is_single_employee = employee_id is not None or self.user.role == UserRole.EMPLOYEE
         effective_mode = "week" if mode == "week" else "day"
@@ -925,7 +988,7 @@ class TaskReportService:
             break_hours = round(break_secs / 3600.0, 2)
             another_reason_hours = round(other_secs / 3600.0, 2)
             total_logged_hours = round(work_hours + break_hours + another_reason_hours, 2)
-            untracked_hours = max(0.0, round(9.0 - total_logged_hours, 2))
+            untracked_hours = max(0.0, round(self.schedule.shift_hours - total_logged_hours, 2))
             break_minutes = int(round(break_secs / 60.0))
 
             return WorkTimelineDayData(
@@ -943,9 +1006,9 @@ class TaskReportService:
                 untracked_hours=untracked_hours,
                 untracked_minutes=int(round(untracked_hours * 60.0)),
                 total_logged_hours=total_logged_hours,
-                work_target_met=work_secs >= (8 * 3600),
-                break_exceeded=break_secs > 3600,
-                break_allowance_remaining_minutes=max(0, 60 - break_minutes),
+                work_target_met=work_secs >= target_minutes * 60,
+                break_exceeded=break_secs > break_allowance * 60,
+                break_allowance_remaining_minutes=max(0, break_allowance - break_minutes),
                 events=events,
             )
 
@@ -962,7 +1025,7 @@ class TaskReportService:
                     avg_break_h = round(sum(ed.break_hours for ed in emp_days) / team_count, 2)
                     avg_other_h = round(sum(ed.another_reason_hours for ed in emp_days) / team_count, 2)
                     total_logged = round(avg_work_h + avg_break_h + avg_other_h, 2)
-                    untracked_h = max(0.0, round(9.0 - total_logged, 2))
+                    untracked_h = max(0.0, round(self.schedule.shift_hours - total_logged, 2))
                     days_data.append(WorkTimelineDayData(
                         date=d,
                         day_name=d.strftime("%a, %d %b"),
@@ -978,9 +1041,9 @@ class TaskReportService:
                         untracked_hours=untracked_h,
                         untracked_minutes=int(round(untracked_h * 60)),
                         total_logged_hours=total_logged,
-                        work_target_met=avg_work_mins >= 480,
-                        break_exceeded=avg_break_mins > 60,
-                        break_allowance_remaining_minutes=max(0, 60 - avg_break_mins),
+                        work_target_met=avg_work_mins >= target_minutes,
+                        break_exceeded=avg_break_mins > break_allowance,
+                        break_allowance_remaining_minutes=max(0, break_allowance - avg_break_mins),
                         events=[],
                     ))
                 return WorkTimelineReport(

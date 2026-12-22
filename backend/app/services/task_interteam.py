@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.task import Task, TaskStatus
-from app.models.task_assignment import InterTeamStatus, InterTeamWorkflow
+from app.models.task_assignment import AdopsFlow, AdopsFlowStatus, InterTeamStatus, InterTeamWorkflow
 
 READY_STATES = {TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED, TaskStatus.COMPLETED}
 
@@ -105,7 +105,8 @@ def step_sent_to_rework(db: Session, task: Task) -> InterTeamWorkflow:
     return workflow
 
 
-def step_approved(db: Session, task: Task) -> InterTeamWorkflow:
+def step_approved(db: Session, task: Task) -> Task | None:
+    """Record an approved step. Returns the AdOps final task when this approval unlocks it."""
     workflow, steps = _locked(db, task.inter_team_workflow_id)
     if any(s.status != TaskStatus.COMPLETED for s in steps):
         workflow.status = InterTeamStatus.SUBMITTED
@@ -114,4 +115,32 @@ def step_approved(db: Session, task: Task) -> InterTeamWorkflow:
         for step in steps:
             step.inter_team_is_active = False
     db.flush()
-    return workflow
+    if workflow.status != InterTeamStatus.COMPLETED or workflow.adops_flow_id is None:
+        return None
+    return _advance_adops_flow(db, workflow)
+
+
+def _advance_adops_flow(db: Session, workflow: InterTeamWorkflow) -> Task | None:
+    """A finished project may unlock its flow's final task; a finished final task completes the flow."""
+    # The lock makes two projects approved at the same moment take turns, so the last one sees the other.
+    flow = db.scalar(select(AdopsFlow).where(AdopsFlow.id == workflow.adops_flow_id).with_for_update())
+    if workflow.is_adops_final:
+        flow.status = AdopsFlowStatus.COMPLETED
+        db.flush()
+        return None
+    unfinished = db.scalar(select(InterTeamWorkflow.id).where(
+        InterTeamWorkflow.adops_flow_id == flow.id,
+        InterTeamWorkflow.is_adops_final.is_(False),
+        InterTeamWorkflow.status != InterTeamStatus.COMPLETED,
+    ).limit(1))
+    if unfinished is not None:
+        return None
+    flow.status = AdopsFlowStatus.FINAL_READY
+    final_task = db.scalar(
+        select(Task).join(InterTeamWorkflow, InterTeamWorkflow.id == Task.inter_team_workflow_id)
+        .where(InterTeamWorkflow.adops_flow_id == flow.id, InterTeamWorkflow.is_adops_final.is_(True))
+    )
+    if final_task is not None:
+        final_task.inter_team_is_active = True
+    db.flush()
+    return final_task

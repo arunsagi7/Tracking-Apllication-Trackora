@@ -14,6 +14,9 @@ const ACTIONS: TaskActivityAction[] = [
   'CREATED', 'ASSIGNED', 'EDITED', 'STARTED', 'PAUSED', 'RESUMED', 'SUBMITTED', 'APPROVED',
   'REWORK_REQUESTED', 'HOLD', 'RELEASED_HOLD', 'CANCELLED', 'ATTACHMENT_ADDED',
   'ATTACHMENT_REMOVED', 'CORRECTION_REQUESTED', 'CORRECTION_DECIDED', 'COMMENT',
+  'REQUEST_SENT', 'REQUEST_RESPONDED', 'REQUEST_REWORK_REQUESTED', 'REQUEST_ACCEPTED', 'REQUEST_CLOSED',
+  'DEPARTMENT_REQUEST_APPROVED', 'DEPARTMENT_REQUEST_REJECTED',
+  'DEPARTMENT_REQUEST_SENT',
 ]
 
 function label(value: string) {
@@ -21,9 +24,9 @@ function label(value: string) {
 }
 
 function actionTone(action: TaskActivityAction) {
-  if (action === 'APPROVED') return 'bg-emerald-50 text-emerald-600'
-  if (action === 'REWORK_REQUESTED') return 'bg-[#FCE7F3] text-[#D9469B]'
-  if (action === 'CANCELLED') return 'bg-rose-50 text-rose-600'
+  if (action === 'APPROVED' || action === 'REQUEST_ACCEPTED' || action === 'DEPARTMENT_REQUEST_APPROVED') return 'bg-emerald-50 text-emerald-600'
+  if (action === 'REWORK_REQUESTED' || action === 'REQUEST_REWORK_REQUESTED') return 'bg-[#FCE7F3] text-[#D9469B]'
+  if (action === 'CANCELLED' || action === 'REQUEST_CLOSED' || action === 'DEPARTMENT_REQUEST_REJECTED') return 'bg-rose-50 text-rose-600'
   return 'bg-blue-50 text-blue-600'
 }
 
@@ -102,7 +105,7 @@ export default function AuditHistoryPage({ adminMode = false }: { adminMode?: bo
         {history.loading && !history.data ? <p className="p-8 text-center text-xs text-[#6B7280]">Loading audit history…</p>
           : history.error ? <p role="alert" className="p-8 text-center text-xs text-rose-600">{history.error}</p>
             : <div className="overflow-x-auto">
-              <table className="w-full min-w-[1040px] text-left text-xs">
+              <table className="w-full min-w-[1040px] text-left text-xs" style={{ zoom: 0.9 }}>
                 <thead className="border-b border-[#F1F5F9] bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wide text-[#64748B]"><tr>
                   <th className="px-3 py-2.5">When</th><th className="px-3 py-2.5">Task ID</th><th className="px-3 py-2.5">Sub Task ID</th><th className="px-3 py-2.5">Actor</th><th className="px-3 py-2.5">Action</th><th className="px-3 py-2.5">Status Change</th><th className="px-3 py-2.5">Details</th>
                 </tr></thead>

@@ -96,7 +96,7 @@ export function TaskWorkspace({ role, tasks, loading, error, onReload, onOpen, e
     setParams(next, { replace: true })
   }
 
-  const [filters, setFilters] = useState<TaskFilters>(() => ({ ...EMPTY_FILTERS, reporter: currentUser?.id ? 'MINE' : '' }))
+  const [filters, setFilters] = useState<TaskFilters>(() => ({ ...EMPTY_FILTERS }))
   const [groupBy, setGroupBy] = useState<GroupBy>('none')
   const [dueSort, setDueSort] = useState<'none' | 'asc' | 'desc'>('none')
   const [bulkOpen, setBulkOpen] = useState(false)
@@ -288,7 +288,7 @@ export function TaskWorkspace({ role, tasks, loading, error, onReload, onOpen, e
           onDelete={isManager ? setDeleting : undefined}
           quickAdd={isManager && tab === 'list' && quickAddOpen ? <QuickAddRow employees={employees} defaultAssigneeId={role === 'teamLead' ? currentUser?.employee_id ?? undefined : undefined} onCreated={() => { setQuickAddOpen(false); onReload() }} /> : null}
           listFooter={isManager && tab === 'list' ? <div className="flex items-center gap-4 border-t border-line px-4 py-3">
-            <Button variant="primary" onClick={() => onNewTask?.()}><Plus size={14} aria-hidden /> Create Task</Button>
+            <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" onClick={() => onNewTask?.()}><Plus size={14} aria-hidden /> Create Task</Button>
             <button type="button" className="text-sm font-medium text-blue-700 hover:underline" onClick={() => setQuickAddOpen((open) => !open)}>{quickAddOpen ? 'Cancel Quick Inline' : '+ Quick Inline'}</button>
           </div> : null}
           emptyHint={filtersActive ? 'No tasks match these filters.' : undefined}
@@ -564,7 +564,7 @@ function QuickAddRow({ employees, defaultAssigneeId, onCreated }: { employees: E
             {(['HIGH', 'MEDIUM', 'LOW'] as TaskPriority[]).map((p) => <option key={p} value={p}>{TASK_PRIORITY_LABELS[p]}</option>)}
           </select>
           <input aria-label="New task due date" type="date" className={SELECT} value={due} onChange={(e) => setDue(e.target.value)} />
-          <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
+          <Button type="submit" variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy || !name.trim()}>
             <Plus size={14} aria-hidden /> {busy ? 'Adding…' : 'Add'}
           </Button>
           {error && <span className="text-xs text-rose-600">{error}</span>}

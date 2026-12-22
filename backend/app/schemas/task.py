@@ -73,9 +73,11 @@ class RecurringTaskResponse(ORMModel):
     project_name: str
     task_details: str
     assigned_to_employee_id: uuid.UUID | None
+    assignee_name: str | None = None
     department_id: uuid.UUID | None = None
     reporter_user_id: uuid.UUID | None = None
     created_by_user_id: uuid.UUID | None = None
+    created_by_name: str | None = None
     priority: TaskPriority
     allotted_time: float | None
     start_date: date
@@ -97,6 +99,15 @@ class TaskDepartmentOption(InputModel):
     id: uuid.UUID
     name: str
     employee_count: int = 0
+
+
+class TaskRequestRecipient(InputModel):
+    """A person a task request can be sent to: an active employee (any role) or an admin."""
+    kind: Literal["employee", "admin"]
+    id: uuid.UUID
+    name: str
+    department_id: uuid.UUID | None = None
+    department_name: str = ""
 
 
 class TaskReporterOption(InputModel):
@@ -253,6 +264,11 @@ class TaskResponse(ORMModel):
     inter_team_current_step: int | None = None
     inter_team_status: str | None = None
     inter_team_is_active: bool = False
+    # AdOps Team Flow: the ADOPS-n code, and whether this is the final task that waits for every project.
+    adops_code: str | None = None
+    adops_status: str | None = None
+    adops_project_order: int | None = None
+    is_adops_final: bool = False
 
 
 class InterTeamStepInput(InputModel):
@@ -281,6 +297,27 @@ class InterTeamCreateResponse(BaseModel):
     project_name: str
     total_steps: int
     steps: list["TaskResponse"]
+
+
+class AdopsProjectInput(InputModel):
+    project_name: Annotated[str, Field(min_length=1, max_length=255)]
+    series: Annotated[list[InterTeamStepInput], Field(min_length=1, max_length=20)]
+
+
+class AdopsFlowCreate(InputModel):
+    department_id: uuid.UUID
+    workspace_scope: WorkspaceScope = "mine"
+    projects: Annotated[list[AdopsProjectInput], Field(min_length=1, max_length=20)]
+    final_task: InterTeamStepInput
+
+
+class AdopsFlowCreateResponse(BaseModel):
+    adops_flow_id: uuid.UUID
+    adops_code: str
+    status: str
+    total_subtasks: int
+    projects: list[InterTeamCreateResponse]
+    final_task: TaskResponse
 
 
 class TaskPauseInput(InputModel):
@@ -426,8 +463,10 @@ class TaskRequestCreate(InputModel):
 
 
 class TaskRequestDecision(InputModel):
-    decision: Literal["ACCEPT", "REJECT"]
+    """HRMS: the requester accepts the submitted response, sends it back for rework, or closes the request."""
+    decision: Literal["ACCEPT", "REWORK", "REJECT"]
     rejection_reason: Annotated[str, Field(max_length=2000)] = ""
+    rework_content: Annotated[str, Field(max_length=10000)] = ""
 
 
 class TaskRequestResponseInput(InputModel):
@@ -497,6 +536,8 @@ class TaskRequestResponseModel(ORMModel):
     responded_at: datetime | None
     attachments: list[TaskRequestAttachmentResponse] = Field(default_factory=list)
     rounds: list[TaskRequestRoundResponse] = Field(default_factory=list)
+    rework_count: int = 0
+    awaiting_response: bool = True
     created_at: datetime
     updated_at: datetime
 
@@ -533,9 +574,21 @@ class CapacityMetrics(InputModel):
     monthly_working_days: int
     monthly_capacity_percentage: float
     month_name: str
+    daily_work_hours: float
 
 
-class AdminReportSummary(CapacityMetrics):
+class TaskCountMetrics(InputModel):
+    """The dashboard cards every role shows."""
+
+    normal_tasks: int
+    recurring_tasks: int
+    interteam_tasks: int
+    in_progress: int
+    review_pending: int
+    awaiting_department_approval: int
+
+
+class AdminReportSummary(TaskCountMetrics, CapacityMetrics):
     total_tasks: int
     completed: int
     completion_rate: float
@@ -575,17 +628,22 @@ class AdminReport(InputModel):
     tasks: list[AdminReportTask] = Field(default_factory=list)
 
 
-class MyReportSummary(CapacityMetrics):
+class MyReportSummary(TaskCountMetrics, CapacityMetrics):
     total_tasks: int
     completed: int
     completion_rate: float
     overdue: int
     total_hours: float
     avg_rating: float | None
+    # Requirement requests still waiting for an answer, sent or received by this person.
+    awaiting_requirement_requests: int
+    awaiting_internal_requests: int
+    awaiting_external_requests: int
 
 
 class MyReportTask(InputModel):
     id: uuid.UUID
+    assignment_id: uuid.UUID | None = None
     task_code: str
     sub_task_code: str | None
     task_name: str
@@ -623,6 +681,7 @@ class AllocationPoint(InputModel):
 
 class WeeklyAllocationTask(InputModel):
     id: uuid.UUID
+    assignment_id: uuid.UUID | None = None
     task_code: str
     sub_task_code: str | None
     task_name: str
@@ -682,6 +741,8 @@ class WeeklyAllocationReport(InputModel):
     month_capacity_percentage: float
     month_remaining_hours: float
     month_working_days: int
+    daily_target_hours: float
+    working_day_indices: list[int]
     days: list[WeeklyAllocationDay]
     employee_days: list[WeeklyAllocationEmployeeDay]
 
@@ -810,8 +871,6 @@ class WorkTimelineStandardBreak(InputModel):
     name: str
     start: str
     end: str
-    alt_start: str | None = None
-    alt_end: str | None = None
     duration_minutes: int
 
 
@@ -821,6 +880,8 @@ class WorkTimelineOfficeSchedule(InputModel):
     total_office_hours: float
     target_work_hours: float
     break_allowance_hours: float
+    break_allowance_minutes: int
+    working_days: list[int]
     standard_breaks: list[WorkTimelineStandardBreak]
 
 
@@ -833,3 +894,147 @@ class WorkTimelineReport(InputModel):
     days: list[WorkTimelineDayData] = Field(default_factory=list)
     data: WorkTimelineDayData | None = None
     current_day: WorkTimelineDayData | None = None
+
+
+# ---- company work schedule (HRMS Work Schedule settings) ------------------------------------------
+
+class WorkScheduleBreakInput(InputModel):
+    name: Annotated[str, Field(max_length=100)]
+    start: str
+    end: str
+
+
+class WorkScheduleBreak(BaseModel):
+    name: str
+    start: str
+    end: str
+    duration_minutes: int
+
+
+class WorkScheduleUpdate(InputModel):
+    """Checked in ``app/services/task_work_schedule.py`` so every rule returns its own HRMS message."""
+
+    daily_target_hours: float
+    shift_start: str
+    shift_end: str
+    working_days: Annotated[list[int], Field(max_length=31)]
+    breaks: Annotated[list[WorkScheduleBreakInput], Field(max_length=20)] = []
+
+
+class WorkScheduleResponse(BaseModel):
+    daily_target_hours: float
+    shift_start: str
+    shift_end: str
+    shift_hours: float
+    working_days: list[int]
+    breaks: list[WorkScheduleBreak]
+    break_allowance_minutes: int
+    break_allowance_hours: float
+    net_scheduled_minutes: int
+
+
+# ---- KPI: monthly and annual performance (HRMS Performance Report) ---------------------------------
+
+class PerformanceEmployee(BaseModel):
+    id: uuid.UUID
+    name: str
+    role: UserRole | None
+    department: str
+    employee_code: str
+
+
+class PerformanceMonth(BaseModel):
+    month_num: int
+    month_name: str
+    full_month_name: str
+    target_hours: float
+    working_days: int
+    assigned_hours: float
+    completed_hours: float
+    working_hours: float
+    effective_hours: float
+    avg_rating: float | None
+    rework_count: int
+    on_time_pct: float | None
+    target_met_status: str
+    target_met_code: Literal["fully_met", "partially_met", "below_average", "not_met"]
+    completed_tasks_count: int
+    assigned_tasks_count: int
+
+
+class PerformanceCurrentMonth(BaseModel):
+    month_label: str
+    as_of_date: date
+    working_days_elapsed: int
+    target_hours_to_date: float
+    assigned_tasks_count: int
+    completed_tasks_count: int
+    incomplete_tasks_count: int
+    assigned_hours: float
+    completed_hours: float
+    working_hours: float
+    avg_rating: float | None
+    rework_count: int
+
+
+class PerformanceSummary(BaseModel):
+    daily_target_hours: float
+    working_day_indices: list[int]
+    shift_start: str
+    shift_end: str
+    target_hours_per_month: float
+    total_closed_months: int
+    total_target_hours: float
+    total_assigned_hours: float
+    total_completed_hours: float
+    fully_met_count: int
+    partially_met_count: int
+    below_avg_count: int
+    not_met_count: int
+    met_target_months: int
+    consistency_text: str
+    consistency_percentage: float
+    overall_avg_rating: float | None
+    overall_on_time_pct: float | None
+    total_reworks: int
+
+
+class PerformancePieSlice(BaseModel):
+    name: str
+    value: float
+    color: str
+
+
+class AnnualPerformance(BaseModel):
+    evaluated_year: int
+    evaluated_months_count: int
+    evaluated_period_label: str
+    presented_target_hours: float
+    total_completed_hours: float
+    capacity_percentage: float
+    capacity_score: float
+    overall_avg_rating: float | None
+    quality_percentage: float
+    quality_score: float
+    final_score: float
+    score_gap: float
+    band_name: str
+    band_code: str
+    band_color: str
+    assessment_summary: str
+    total_reworks: int
+    overall_on_time_pct: float | None
+    score_pie_data: list[PerformancePieSlice]
+    target_met_pie_data: list[PerformancePieSlice]
+
+
+class PerformanceReport(BaseModel):
+    year: int
+    available_years: list[int]
+    is_admin: bool
+    target_employee: PerformanceEmployee
+    employees: list[PerformanceEmployee] = Field(default_factory=list)
+    closed_months: list[PerformanceMonth]
+    current_month: PerformanceCurrentMonth
+    summary: PerformanceSummary
+    annual_performance: AnnualPerformance

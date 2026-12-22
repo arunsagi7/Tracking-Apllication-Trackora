@@ -41,6 +41,7 @@ from app.services.task_collaboration_service import TaskCollaborationService
 from app.services.room_service import RoomService
 from app.services.chat_service import ChatService
 from app.services.presence_service import PresenceService
+from app.services.task_performance_service import TaskPerformanceService
 from app.services.task_report_service import TaskReportService
 from app.services.notification_service import NotificationService
 from app.services.organization_service import OrganizationService
@@ -182,6 +183,10 @@ def get_task_report_service(db: DbDep, user: CurrentUserDep) -> TaskReportServic
     return TaskReportService(db, user)
 
 
+def get_task_performance_service(db: DbDep, user: CurrentUserDep) -> TaskPerformanceService:
+    return TaskPerformanceService(db, user)
+
+
 def get_notification_service(db: DbDep, user: CurrentUserDep) -> NotificationService:
     return NotificationService(db, user)
 
@@ -228,6 +233,7 @@ LeaveRequestServiceDep = Annotated[LeaveRequestService, Depends(get_leave_reques
 TaskServiceDep = Annotated[TaskWorkspaceService, Depends(get_task_service)]
 TaskCollaborationServiceDep = Annotated[TaskCollaborationService, Depends(get_task_collaboration_service)]
 TaskReportServiceDep = Annotated[TaskReportService, Depends(get_task_report_service)]
+TaskPerformanceServiceDep = Annotated[TaskPerformanceService, Depends(get_task_performance_service)]
 NotificationServiceDep = Annotated[NotificationService, Depends(get_notification_service)]
 RoomServiceDep = Annotated[RoomService, Depends(get_room_service)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]

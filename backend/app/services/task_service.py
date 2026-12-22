@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import Row, false, func, or_, select
+from sqlalchemy import Row, and_, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -16,7 +16,7 @@ from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.task import RecurringTaskDefinition, Task, TaskStatus
-from app.models.task_assignment import InterTeamStatus, InterTeamWorkflow, TaskAssignment, derive_task_status
+from app.models.task_assignment import AdopsFlow, InterTeamStatus, InterTeamWorkflow, TaskAssignment, derive_task_status
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
 from app.models.task_activity import TaskActivityAction, TaskActivityLog
@@ -159,7 +159,7 @@ class TaskService:
             raise ForbiddenError(f"Check in before {action}.")
 
     def _is_creator(self, task_or_rule) -> bool:
-        return task_or_rule.created_by_user_id == self.user.id or self.user.role == UserRole.SUPER_ADMIN
+        return task_or_rule.created_by_user_id == self.user.id
 
     def _department(self, department_id: uuid.UUID | None) -> Department | None:
         if department_id is None:
@@ -408,8 +408,8 @@ class TaskService:
             if department is None or department.organization_id != self.organization_id:
                 raise NotFoundError("Department not found")
 
-        # HRMS get_all_reporters: every active admin (MANAGER is admin-level here), every active team lead in
-        # the organization, and the "Reporting To" people of the department's employees.
+        # Reporter choices are organization admins, this department's leads, and each employee's
+        # configured Reporting To person (which can be a lead from another department).
         users = self.db.scalars(select(User).where(
             User.organization_id == self.organization_id,
             User.is_active.is_(True),
@@ -419,27 +419,6 @@ class TaskService:
             user_id=user.id, name=user.full_name or user.email, role=user.role,
         ) for user in users]
 
-        lead_rows = self.db.execute(
-            select(User, Employee, Department.name)
-            .join(Employee, Employee.user_id == User.id)
-            .outerjoin(Department, Department.id == Employee.department_id)
-            .where(
-                User.organization_id == self.organization_id,
-                User.is_active.is_(True),
-                User.role == UserRole.TEAM_LEAD,
-                Employee.organization_id == self.organization_id,
-                Employee.employment_status == EmploymentStatus.ACTIVE,
-            )
-        ).all()
-        options.extend(TaskReporterOption(
-            user_id=user.id,
-            name=f"{employee.first_name} {employee.last_name or ''}".strip() or user.full_name or user.email,
-            role=user.role,
-            department_name=department_name,
-            team_lead_order=employee.team_lead_order,
-        ) for user, employee, department_name in lead_rows)
-
-        listed = {option.user_id for option in options}
         reporting_to = select(Employee.reports_to_user_id).where(
             Employee.organization_id == self.organization_id,
             Employee.employment_status == EmploymentStatus.ACTIVE,
@@ -451,6 +430,31 @@ class TaskService:
         own = self.user.employee if self.user.employee else None
         if own is not None and own.reports_to_user_id:
             reporting_ids.add(own.reports_to_user_id)
+
+        lead_scope = [
+            User.organization_id == self.organization_id,
+            User.is_active.is_(True),
+            User.role == UserRole.TEAM_LEAD,
+            Employee.organization_id == self.organization_id,
+            Employee.employment_status == EmploymentStatus.ACTIVE,
+        ]
+        if department_id is not None:
+            lead_scope.append(or_(Employee.department_id == department_id, User.id.in_(reporting_ids)))
+        lead_rows = self.db.execute(
+            select(User, Employee, Department.name)
+            .join(Employee, Employee.user_id == User.id)
+            .outerjoin(Department, Department.id == Employee.department_id)
+            .where(*lead_scope)
+        ).all()
+        options.extend(TaskReporterOption(
+            user_id=user.id,
+            name=f"{employee.first_name} {employee.last_name or ''}".strip() or user.full_name or user.email,
+            role=user.role,
+            department_name=department_name,
+            team_lead_order=employee.team_lead_order,
+        ) for user, employee, department_name in lead_rows)
+
+        listed = {option.user_id for option in options}
         reporting_ids -= listed
         if reporting_ids:
             for user, employee, department_name in self.db.execute(
@@ -483,7 +487,14 @@ class TaskService:
     def _user_display(user: User | None) -> str | None:
         if user is None:
             return None
-        return user.full_name or user.email
+        if user.full_name:
+            return user.full_name
+        employee = user.employee
+        if employee:
+            employee_name = f"{employee.first_name} {employee.last_name or ''}".strip()
+            if employee_name:
+                return employee_name
+        return user.email
 
     def _attachment_responses(
         self, atts: Sequence[TaskAttachment], users_by_id: dict[uuid.UUID, User]
@@ -594,6 +605,10 @@ class TaskService:
         workflows = {
             w.id: w for w in self.db.scalars(select(InterTeamWorkflow).where(InterTeamWorkflow.id.in_(list(workflow_ids))))
         } if workflow_ids else {}
+        flow_ids = {w.adops_flow_id for w in workflows.values() if w.adops_flow_id}
+        flows = {
+            flow.id: flow for flow in self.db.scalars(select(AdopsFlow).where(AdopsFlow.id.in_(list(flow_ids))))
+        } if flow_ids else {}
         recipient_ids = {r.department_request_recipient_employee_id for r in responses if r.department_request_recipient_employee_id}
         recipients = {
             e.id: self._full_name(e.first_name, e.last_name)
@@ -603,6 +618,7 @@ class TaskService:
         for r in responses:
             role, creator_department = creators.get(r.created_by_user_id, (None, None))
             workflow = workflows.get(r.inter_team_workflow_id) if r.inter_team_workflow_id else None
+            flow = flows.get(workflow.adops_flow_id) if workflow else None
             shared = assignees.get(r.id, [])
             enriched.append(r.model_copy(update={
                 "assignees": shared,
@@ -620,6 +636,10 @@ class TaskService:
                 "inter_team_total_steps": workflow.total_steps if workflow else None,
                 "inter_team_current_step": workflow.current_step if workflow else None,
                 "inter_team_status": workflow.status if workflow else None,
+                "adops_code": flow.flow_code if flow else None,
+                "adops_status": flow.status if flow else None,
+                "adops_project_order": workflow.adops_project_order if flow else None,
+                "is_adops_final": bool(workflow and workflow.is_adops_final),
             }))
         return enriched
 
@@ -876,7 +896,7 @@ class TaskService:
                 validated.append((person, Decimal(str(item.allotted_time))))
             if department is None:
                 department = self._department(validated[0][0].department_id)
-        elif not is_admin and not is_tl:
+        elif not is_admin and (not is_tl or scope == "mine"):
             # A personal workspace task always belongs to its creator, whatever the client sent.
             employee = me
         elif data.assigned_to_employee_id:
@@ -938,6 +958,8 @@ class TaskService:
         )
         self._log(task, TaskActivityAction.CREATED, to_status=task.status, note=note)
         if needs_approval:
+            self._log(task, TaskActivityAction.DEPARTMENT_REQUEST_SENT,
+                      note=f"Department approval requested from {department.name}")
             self._route_department_request(task)
         elif validated:
             for person, hours in validated:
@@ -1021,7 +1043,11 @@ class TaskService:
                     later.department_request_decided_by_user_id = self.user.id
                     later.department_request_decided_at = now
         self.db.flush()
-        self._log(task, TaskActivityAction.EDITED, note=f"Department request {task.department_request_status}")
+        self._log(
+            task,
+            TaskActivityAction.DEPARTMENT_REQUEST_APPROVED if approve else TaskActivityAction.DEPARTMENT_REQUEST_REJECTED,
+            note=f"Department request {task.department_request_status} by {self.user.full_name or self.user.email}",
+        )
         outcome = "approved" if approve else "rejected"
         self._notify(task.created_by_user_id, f"Department task request {outcome}",
                      f"{self.user.full_name or self.user.email} {outcome} your request for '{task.task_name}'.",
@@ -1046,7 +1072,12 @@ class TaskService:
     def create_recurring(self, data: RecurringTaskCreate) -> RecurringTaskResponse:
         if not self._is_admin():
             self._require_checked_in("creating a recurring task")
-        employee = self._resolve_assignee(data.assigned_to_employee_id) if data.assigned_to_employee_id else None
+        personal_workspace = self.user.role == UserRole.EMPLOYEE or (
+            self.user.role == UserRole.TEAM_LEAD and data.workspace_scope == "mine"
+        )
+        employee = self._my_employee() if personal_workspace else (
+            self._resolve_assignee(data.assigned_to_employee_id) if data.assigned_to_employee_id else None
+        )
         if employee is None and self.user.role == UserRole.EMPLOYEE:
             employee = self._my_employee()
         weekdays = sorted(set(data.weekdays))
@@ -1079,12 +1110,16 @@ class TaskService:
         self.db.refresh(rule)
         return self._recurring_response(rule)
 
-    @staticmethod
-    def _recurring_response(rule: RecurringTaskDefinition) -> RecurringTaskResponse:
+    def _recurring_response(self, rule: RecurringTaskDefinition) -> RecurringTaskResponse:
+        employee = self.db.get(Employee, rule.assigned_to_employee_id) if rule.assigned_to_employee_id else None
+        assignee = self.db.get(User, employee.user_id) if employee else None
+        creator = self.db.get(User, rule.created_by_user_id) if rule.created_by_user_id else None
+        assignee_name = self._user_display(assignee) if assignee else None
         return RecurringTaskResponse(
             id=rule.id, task_name=rule.task_name, project_name=rule.project_name, task_details=rule.task_details,
-            assigned_to_employee_id=rule.assigned_to_employee_id, department_id=rule.department_id,
-            reporter_user_id=rule.reporter_user_id, created_by_user_id=rule.created_by_user_id, priority=rule.priority,
+            assigned_to_employee_id=rule.assigned_to_employee_id, assignee_name=assignee_name, department_id=rule.department_id,
+            reporter_user_id=rule.reporter_user_id, created_by_user_id=rule.created_by_user_id,
+            created_by_name=self._user_display(creator), priority=rule.priority,
             allotted_time=float(rule.allotted_time) if rule.allotted_time is not None else None,
             start_date=rule.start_date, end_date=rule.end_date, weekdays=rule.weekdays or [],
             excluded_dates=rule.excluded_dates or [], is_active=rule.is_active, created_at=rule.created_at,
@@ -1105,10 +1140,17 @@ class TaskService:
                     raise ForbiddenError("Team Lead access is required.")
                 reports = select(Employee.id).where(Employee.reports_to_user_id == self.user.id,
                                                     Employee.employment_status == EmploymentStatus.ACTIVE)
-                stmt = stmt.where(or_(
-                    RecurringTaskDefinition.assigned_to_employee_id == employee.id,
-                    RecurringTaskDefinition.assigned_to_employee_id.in_(reports),
-                    RecurringTaskDefinition.created_by_user_id == self.user.id,
+                # The team schedule is the reports' workload plus schedules authored by
+                # this TL. Keep the TL's own assigned schedules on their personal page.
+                stmt = stmt.where(and_(
+                    or_(
+                        RecurringTaskDefinition.assigned_to_employee_id.in_(reports),
+                        RecurringTaskDefinition.created_by_user_id == self.user.id,
+                    ),
+                    or_(
+                        RecurringTaskDefinition.assigned_to_employee_id.is_(None),
+                        RecurringTaskDefinition.assigned_to_employee_id != employee.id,
+                    ),
                 ))
             elif scope in DEPARTMENT_SCOPES:
                 if not self._is_tl() or department_id is None:
@@ -1346,10 +1388,11 @@ class TaskService:
                 task.assigned_date = task.assigned_date or clock.utcnow().date()
             department = self.db.get(Department, task.department_id) if task.department_id else None
             task.department = department.name if department else ""
-            task.sub_task_code = (
-                self.repo.next_sub_task_code(self.organization_id, f"{'R' if task.recurring_source_id else 'N'}{get_department_prefix(department.name)}")
-                if department else None
-            )
+            if task.inter_team_workflow_id is None:  # an inter-team step keeps its own IT-n number
+                task.sub_task_code = (
+                    self.repo.next_sub_task_code(self.organization_id, f"{'R' if task.recurring_source_id else 'N'}{get_department_prefix(department.name)}")
+                    if department else None
+                )
 
         if "department_id" in fields and task.assigned_to_employee_id is None:
             department = self._department(data.department_id)
@@ -1384,6 +1427,9 @@ class TaskService:
                 task.department_request_decided_at = None
                 if task.assigned_to_employee_id:
                     self.db.flush()
+                    department = self.db.get(Department, task.department_id) if task.department_id else None
+                    self._log(task, TaskActivityAction.DEPARTMENT_REQUEST_SENT,
+                              note=f"Department approval requested from {department.name if department else 'receiving department'}")
                     self._route_department_request(task)
             elif task.assigned_to_employee_id:
                 assignee = self.db.get(Employee, task.assigned_to_employee_id)
@@ -1461,6 +1507,7 @@ class TaskService:
             created_by_department_scope = own_department
             rows, total = self.repo.list(
                 self.organization_id, department_id=department_id, created_by_department_scope=created_by_department_scope,
+                reporter_user_id=self.user.id,
                 statuses=statuses, recurring=recurring,
                 unassigned_only=unassigned_only, offset=offset, limit=limit,
             )
@@ -1481,6 +1528,7 @@ class TaskService:
         recurring: bool | None = None,
         all_projects: bool = False,
         unassigned_only: bool = False,
+        bucket: str = "all",
     ) -> tuple[list[TaskResponse], int]:
         """One project's tasks for the board. Role-scoped like the task list: ADMIN/SUPER_ADMIN
         see any department; a MANAGER only their own (any other department -> empty)."""
@@ -1489,6 +1537,7 @@ class TaskService:
         team_lead_scope = self._team_lead_board_scope(department_id)
         if self.user.role == UserRole.TEAM_LEAD and team_lead_scope is None:
             return [], 0
+        is_assignment_bucket = bucket in ("review", "completed")
         rows, total = self.repo.list_project(
             self.organization_id,
             department_id=department_id,
@@ -1500,10 +1549,28 @@ class TaskService:
             all_projects=all_projects,
             unassigned_only=unassigned_only,
             statuses=statuses,
-            offset=offset,
-            limit=limit,
+            offset=0 if is_assignment_bucket else offset,
+            limit=2000 if is_assignment_bucket else limit,
         )
-        return self._responses_from_rows(rows), total
+        responses = self._responses_from_rows(rows)
+        if not is_assignment_bucket:
+            return responses, total
+
+        expanded: list[TaskResponse] = []
+        for task in responses:
+            if not task.assignees:
+                expanded.append(task)
+                continue
+            if bucket == "completed":
+                expanded.extend(self.assignment_row(task, assignee) for assignee in task.assignees
+                                if assignee.status == TaskStatus.COMPLETED)
+                continue
+            # HRMS exposes each submitted answer for review only once every assignee has
+            # submitted or completed their own share.
+            if all(assignee.status in _READY for assignee in task.assignees):
+                expanded.extend(self.assignment_row(task, assignee) for assignee in task.assignees
+                                if assignee.status in _REVIEWABLE)
+        return expanded[offset:offset + limit], len(expanded)
 
     def list_department(
         self,
@@ -1607,7 +1674,7 @@ class TaskService:
             task.assigned_to_employee_id == employee.id or self._assignment_for(task, employee.id) is not None
         ):
             return
-        if task.created_by_user_id == self.user.id:
+        if self.user.id in (task.created_by_user_id, task.reporter_user_id):
             return
         if task.inter_team_workflow_id is not None:
             workflow = self.db.get(InterTeamWorkflow, task.inter_team_workflow_id)
@@ -1664,13 +1731,15 @@ class TaskService:
             TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED,
         ):
             raise BusinessRuleError("This task must be in progress or paused to submit it.")
+        if assignment is not None and current in _REVIEWABLE:
+            raise ConflictError("Your part of this task is already submitted and waiting for review.")
         link = (data.task_sheet_link or "").strip()
         remarks = (data.employee_remarks or "").strip()
         if link:
             parsed = urlparse(link)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise BusinessRuleError("Enter a valid link starting with http:// or https://")
-        if not link and not remarks and not self.attachments.exists_for_task(self.organization_id, task.id):
+        if not link and not remarks and not self.attachments.has_submission_files(self.organization_id, task.id):
             raise BusinessRuleError("Add a work link, remarks, or an attachment before submitting")
         now = clock.utcnow()
         self.timer.close_open_sessions_for_task(self.organization_id, task.id, now, employee_id=employee.id)
@@ -1709,7 +1778,9 @@ class TaskService:
                 self._notify(worker.user_id if worker else None, "Inter-Team Series Ready",
                              f"Series {next_step.inter_team_sequence} of {workflow.workflow_code} ({workflow.project_name}) is ready: {next_step.task_name}.",
                              NotificationEventType.TASK_ASSIGNED, f"/me/tasks?mode=interteam&tab=list&task={next_step.id}")
-        if ready:
+        reviewers = [reviewer_id] if reviewer_id else self.db.scalars(select(User.id).where(
+            User.organization_id == self.organization_id, User.is_active.is_(True), User.role.in_(ADMIN_ROLES))).all()
+        for reviewer_id in reviewers if ready else ():
             self._notify(reviewer_id, "Task submitted for review", f"'{task.task_name}' was submitted for review.",
                          NotificationEventType.TASK_SUBMITTED, f"{self._tasks_url(reviewer_id)}?tab=review&task={task.id}")
         self.db.commit()
@@ -1898,14 +1969,26 @@ class TaskService:
             task.reviewed_by_user_id = self.user.id
             worker = self.db.get(Employee, task.assigned_to_employee_id) if task.assigned_to_employee_id else None
         if task.inter_team_workflow_id is not None:
-            interteam.step_approved(self.db, task)
+            final_task = interteam.step_approved(self.db, task)
+            if final_task is not None:
+                self._notify_adops_final_ready(final_task)
         self._log(task, TaskActivityAction.APPROVED, from_status=previous, to_status=TaskStatus.COMPLETED,
                   note=f"Quality {data.quality_of_task}" + (f", {data.rating}/5" if data.rating else ""))
-        self._notify(worker.user_id if worker else None, "Task approved", f"Your task '{task.task_name}' was approved.",
+        rated = f" with rating {data.rating}/5" if data.rating else ""
+        self._notify(worker.user_id if worker else None, "Task Reviewed and Completed",
+                     f"Your task '{task.task_name}' was approved by {self.user.full_name or self.user.email}{rated}.",
                      NotificationEventType.TASK_APPROVED, f"/me/tasks?tab=completed&task={task.id}")
         self.db.commit()
         self.db.refresh(task)
         return self._review_response(task, assignment)
+
+    def _notify_adops_final_ready(self, final_task: Task) -> None:
+        workflow = self.db.get(InterTeamWorkflow, final_task.inter_team_workflow_id)
+        flow = self.db.get(AdopsFlow, workflow.adops_flow_id)
+        self._notify(self._assignee_user_id(final_task), "Adops Final Task Ready",
+                     f"All projects in {flow.flow_code} are approved. "
+                     f"Your final task is ready: {final_task.task_name}.",
+                     NotificationEventType.TASK_ASSIGNED, f"/me/tasks?mode=interteam&tab=list&task={final_task.id}")
 
     def request_rework(self, task_id: uuid.UUID, data: TaskRework) -> TaskResponse:
         task = self._get_or_404(task_id)

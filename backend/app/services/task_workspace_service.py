@@ -16,17 +16,24 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core import clock
-from app.core.exceptions import BusinessRuleError, ForbiddenError
+from app.core.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
+from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.notification import NotificationEventType
 from app.models.task import RecurringTaskDefinition, Task, TaskStatus
 from app.models.task_activity import TaskActivityAction
-from app.models.task_assignment import InterTeamStatus, InterTeamWorkflow, TaskAssignment
+from app.models.task_assignment import (
+    AdopsFlow, AdopsFlowStatus, InterTeamCounter, InterTeamStatus, InterTeamWorkflow, TaskAssignment,
+)
+from app.models.user import User
 from app.repositories.task_repository import cross_department_clause
-from app.schemas.task import InterTeamCreate, InterTeamCreateResponse, TaskResponse
+from app.schemas.task import (
+    AdopsFlowCreate, AdopsFlowCreateResponse, InterTeamCreate, InterTeamCreateResponse, InterTeamStepInput, TaskResponse,
+)
 from app.services.task_service import DEPARTMENT_SCOPES, TaskService
 
 _IN_REVIEW = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
@@ -120,7 +127,12 @@ class TaskWorkspaceService(TaskService):
                     | team_shares | own_unassigned | (Task.reporter_user_id == self.user.id)
                 )
             else:
-                conditions.append(Task.assigned_to_employee_id == me.id)
+                # Keep unassigned tasks created by the current user in their own workspace.
+                # Removing a self-assignment should move a task to Backlog, not make it disappear.
+                conditions.append(
+                    (Task.assigned_to_employee_id == me.id)
+                    | ((Task.created_by_user_id == self.user.id) & Task.assigned_to_employee_id.is_(None))
+                )
                 assignment_rows_for = me
             if scope not in ("department_requests", "department_mine") and bucket != "external":
                 # A cross-department task joins a workload only once approved; rejected ones only show
@@ -191,7 +203,7 @@ class TaskWorkspaceService(TaskService):
 
     def review_queue(self) -> list[TaskResponse]:
         """Everything waiting on this reviewer (HRMS review_tasks): admins see all submitted work; a team lead
-        sees their direct reports' work and the inter-team workflows they created."""
+        sees their direct reports' work and the inter-team steps they created or report on."""
         if self._is_admin():
             rows = self.list_workspace(scope="mine", bucket="review", mode="all")
         elif self._is_tl():
@@ -204,7 +216,8 @@ class TaskWorkspaceService(TaskService):
             Task.status.in_(_IN_REVIEW),
         )
         if not self._is_admin():
-            steps = steps.where(InterTeamWorkflow.created_by_user_id == self.user.id)
+            steps = steps.where((InterTeamWorkflow.created_by_user_id == self.user.id)
+                                | (Task.reporter_user_id == self.user.id))
         step_rows, _ = self.repo.list_where(self.organization_id, [Task.id.in_(steps)], limit=2000)
         ordered = sorted(self._responses_from_rows(step_rows),
                          key=lambda r: (str(r.inter_team_workflow_id), r.inter_team_sequence or 0))
@@ -245,109 +258,196 @@ class TaskWorkspaceService(TaskService):
     # ---- inter-team -------------------------------------------------------------------------
     def create_interteam(self, data: InterTeamCreate) -> InterTeamCreateResponse:
         """Create an ordered workflow (1-20 series) whose steps are tasks. Only admins, managers and team
-        leads may create one; a team lead assigns their team from a team workspace, or anyone in the chosen
+        leads may create one; a team lead assigns their own department from a team workspace, or the chosen
         department from a department workspace."""
-        is_admin = self._is_admin()
-        if not is_admin and not self._is_tl():
-            raise ForbiddenError("Only admins or team leads can create inter-team workflows.")
+        self._require_interteam_creator()
         department = self._department(data.department_id)
-        me = None if is_admin else self._my_employee()
-        normalized = []
-        for index, item in enumerate(data.series, 1):
-            assignee = self._active_employee(item.assigned_to_employee_id)
-            if not is_admin:
-                if data.workspace_scope in ("team", "mine"):
-                    own_team = assignee.id == me.id or assignee.reports_to_user_id == self.user.id
-                    if not own_team or me.department_id != department.id:
-                        raise ForbiddenError("Team Leads can assign team workflows only to themselves or their department members.")
-                elif data.workspace_scope in DEPARTMENT_SCOPES:
-                    if assignee.department_id != department.id:
-                        raise ForbiddenError(f"Select an assignee from {department.name} for series {index}.")
-                else:
-                    raise ForbiddenError("Team Leads can create inter-team workflows from a team or department workspace.")
-            allotted = (Decimal(item.allotted_hours) * 60 + Decimal(item.allotted_minutes)) / Decimal(60)
-            if allotted <= 0:
-                raise BusinessRuleError(f"Allotted time must be greater than zero for series {index}.")
-            if item.start_date and item.due_date and item.due_date < item.start_date:
-                raise BusinessRuleError(f"Due date cannot be before start date for series {index}.")
-            reporter = self._resolve_reporter(item.reporter_user_id)
-            normalized.append((item, assignee, allotted.quantize(Decimal("0.01")), reporter))
+        workflow = self._build_workflow(data.project_name, data.series, department, data.workspace_scope)
+        self.db.commit()
+        return self._workflow_response(workflow)
+
+    def create_adops_flow(self, data: AdopsFlowCreate) -> AdopsFlowCreateResponse:
+        """HRMS AdOps Team Flow: 1-20 projects that run side by side, then one final task that stays locked
+        until every project is approved. Everything is created together or not at all."""
+        self._require_interteam_creator()
+        department = self._department(data.department_id)
+        final = data.final_task
+        final_assignee, final_allotted, final_reporter = self._check_step(
+            final, department, data.workspace_scope, "the final task")
+        with self.db.begin_nested():
+            flow = AdopsFlow(
+                organization_id=self.organization_id, flow_code=self._next_code(AdopsFlow, AdopsFlow.flow_code, "ADOPS"),
+                department_id=department.id, department=department.name, created_by_user_id=self.user.id,
+                status=AdopsFlowStatus.IN_PROGRESS,
+            )
+            self.db.add(flow)
+            self.db.flush()
+            workflows = []
+            for index, project in enumerate(data.projects, 1):
+                try:
+                    workflows.append(self._build_workflow(project.project_name, project.series, department,
+                                                          data.workspace_scope, flow=flow, order=index))
+                except (BusinessRuleError, ForbiddenError, NotFoundError) as exc:
+                    raise type(exc)(f"Project {index}: {exc.message}") from exc
+            final_workflow = InterTeamWorkflow(
+                organization_id=self.organization_id,
+                workflow_code=self._next_code(InterTeamWorkflow, InterTeamWorkflow.workflow_code, "ITASK"),
+                project_name="Final task", department_id=department.id, department=department.name,
+                created_by_user_id=self.user.id, total_steps=1, current_step=1, status=InterTeamStatus.IN_PROGRESS,
+                adops_flow_id=flow.id, adops_project_order=len(workflows) + 1, is_adops_final=True,
+            )
+            self.db.add(final_workflow)
+            self.db.flush()
+            final_task = self._add_step(
+                final_workflow, final, final_assignee, final_allotted, final_reporter, sequence=1,
+                number=self._next_step_numbers(1), project_name=flow.flow_code, department=department,
+                active=False, pending=False, note=f"Final task of {flow.flow_code}",
+            )
+        self.db.commit()
+        return AdopsFlowCreateResponse(
+            adops_flow_id=flow.id, adops_code=flow.flow_code, status=flow.status,
+            total_subtasks=sum(w.total_steps for w in workflows) + 1,
+            projects=[self._workflow_response(w) for w in workflows],
+            final_task=self._response_from_task(final_task),
+        )
+
+    def _require_interteam_creator(self) -> None:
+        if not self._is_admin() and not self._is_tl():
+            raise ForbiddenError("Only admins or team leads can create inter-team workflows.")
+
+    def _check_step(
+        self, item: InterTeamStepInput, department: Department, scope: str, label: str,
+    ) -> tuple[Employee, Decimal, User]:
+        """The assignee, allotted hours and reporter of one step, after the HRMS checks."""
+        assignee = self._active_employee(item.assigned_to_employee_id)
+        if not self._is_admin():
+            me = self._my_employee()
+            if scope in ("team", "mine"):
+                own_team = assignee.id == me.id or (
+                    me.department_id is not None and assignee.department_id == me.department_id)
+                if not own_team or me.department_id != department.id:
+                    raise ForbiddenError("Team Leads can assign team workflows only to members of their department.")
+            elif scope in DEPARTMENT_SCOPES:
+                if assignee.department_id != department.id:
+                    raise ForbiddenError(f"Select an assignee from {department.name} for {label}.")
+            else:
+                raise ForbiddenError("Team Leads can create inter-team workflows from a team or department workspace.")
+        allotted = (Decimal(item.allotted_hours) * 60 + Decimal(item.allotted_minutes)) / Decimal(60)
+        if allotted <= 0:
+            raise BusinessRuleError(f"Allotted time must be greater than zero for {label}.")
+        if item.start_date and item.due_date and item.due_date < item.start_date:
+            raise BusinessRuleError(f"Due date cannot be before start date for {label}.")
+        return assignee, allotted.quantize(Decimal("0.01")), self._resolve_reporter(item.reporter_user_id) or self.user
+
+    def _build_workflow(
+        self, project_name: str, series: Sequence[InterTeamStepInput], department: Department, scope: str,
+        *, flow: AdopsFlow | None = None, order: int | None = None,
+    ) -> InterTeamWorkflow:
+        """Add one workflow and its steps to the current transaction (the caller commits)."""
+        checked = [(item, *self._check_step(item, department, scope, f"series {index}"))
+                   for index, item in enumerate(series, 1)]
+        own_department = None if self._is_admin() else self._my_employee().department_id
 
         def needs_approval(assignee: Employee) -> bool:
-            return not is_admin and assignee.department_id != me.department_id
+            return not self._is_admin() and assignee.department_id != own_department
 
         workflow = InterTeamWorkflow(
             organization_id=self.organization_id,
-            workflow_code=self._next_workflow_code(),
-            project_name=data.project_name,
+            workflow_code=self._next_code(InterTeamWorkflow, InterTeamWorkflow.workflow_code, "ITASK"),
+            project_name=project_name,
             department_id=department.id,
             department=department.name,
             created_by_user_id=self.user.id,
-            total_steps=len(normalized),
+            total_steps=len(checked),
             current_step=1,
-            status=InterTeamStatus.WAITING_APPROVAL if needs_approval(normalized[0][1]) else InterTeamStatus.IN_PROGRESS,
+            status=InterTeamStatus.WAITING_APPROVAL if needs_approval(checked[0][1]) else InterTeamStatus.IN_PROGRESS,
+            adops_flow_id=flow.id if flow else None,
+            adops_project_order=order,
         )
         self.db.add(workflow)
         self.db.flush()
-        today = clock.utcnow().date()
+        first_number = self._next_step_numbers(len(checked))
         steps: list[Task] = []
-        for sequence, (item, assignee, allotted, reporter) in enumerate(normalized, 1):
-            step_department = self._department(assignee.department_id) or department
+        for sequence, (item, assignee, allotted, reporter) in enumerate(checked, 1):
             pending = needs_approval(assignee)
-            step = Task(
-                organization_id=self.organization_id,
-                task_code=f"{workflow.workflow_code}-S{sequence}",
-                sub_task_code=f"IT-{sequence}",
-                inter_team_workflow_id=workflow.id,
-                inter_team_sequence=sequence,
-                inter_team_is_active=sequence == 1 and not pending,
-                department_id=step_department.id,
-                department=step_department.name,
-                project_name=data.project_name,
-                task_name=item.task_name,
-                task_details=item.task_details,
-                assigned_to_employee_id=assignee.id,
-                assigned_by_user_id=self.user.id,
-                reporter_user_id=reporter.id if reporter else self.user.id,
-                created_by_user_id=self.user.id,
-                priority=item.priority,
-                start_date=item.start_date,
-                assigned_date=today,
-                due_date=item.due_date,
-                due_time=item.due_time,
-                allotted_time=allotted,
-                status=TaskStatus.NOT_STARTED,
-                department_request_status="pending" if pending else "not_requested",
-            )
-            self.repo.add(step)
-            steps.append(step)
-            self._log(step, TaskActivityAction.CREATED, to_status=step.status,
-                      note=f"Series {sequence} of {workflow.workflow_code}")
+            steps.append(self._add_step(
+                workflow, item, assignee, allotted, reporter, sequence=sequence, number=first_number + sequence - 1,
+                project_name=project_name, department=self._department(assignee.department_id) or department,
+                active=sequence == 1 and not pending, pending=pending,
+                note=f"Series {sequence} of {workflow.workflow_code}",
+            ))
         for step in steps:
             if step.department_request_status == "pending":
                 self._route_department_request(step)
         first = steps[0]
         if first.inter_team_is_active:
-            worker = self.db.get(Employee, first.assigned_to_employee_id)
-            self._notify(worker.user_id if worker else None, "Inter-Team Task Assigned",
+            self._notify(self._assignee_user_id(first), "Inter-Team Task Assigned",
                          f"Series 1 of {workflow.workflow_code} ({workflow.project_name}) is ready: {first.task_name}.",
                          NotificationEventType.TASK_ASSIGNED, f"/me/tasks?mode=interteam&tab=list&task={first.id}")
-        self.db.commit()
+        return workflow
+
+    def _add_step(
+        self, workflow: InterTeamWorkflow, item: InterTeamStepInput, assignee: Employee, allotted: Decimal,
+        reporter: User, *, sequence: int, number: int, project_name: str, department: Department,
+        active: bool, pending: bool, note: str,
+    ) -> Task:
+        step = Task(
+            organization_id=self.organization_id,
+            task_code=f"{workflow.workflow_code}-S{sequence}",
+            sub_task_code=f"IT-{number}",
+            inter_team_workflow_id=workflow.id,
+            inter_team_sequence=sequence,
+            inter_team_is_active=active,
+            department_id=department.id,
+            department=department.name,
+            project_name=project_name,
+            task_name=item.task_name,
+            task_details=item.task_details,
+            assigned_to_employee_id=assignee.id,
+            assigned_by_user_id=self.user.id,
+            reporter_user_id=reporter.id,
+            created_by_user_id=self.user.id,
+            priority=item.priority,
+            start_date=item.start_date,
+            assigned_date=clock.utcnow().date(),
+            due_date=item.due_date,
+            due_time=item.due_time,
+            allotted_time=allotted,
+            status=TaskStatus.NOT_STARTED,
+            department_request_status="pending" if pending else "not_requested",
+        )
+        self.repo.add(step)
+        self._log(step, TaskActivityAction.CREATED, to_status=step.status, note=note)
+        return step
+
+    def _workflow_response(self, workflow: InterTeamWorkflow) -> InterTeamCreateResponse:
         rows, _ = self.repo.list_where(self.organization_id, [Task.inter_team_workflow_id == workflow.id])
-        responses = sorted(self._responses_from_rows(rows), key=lambda r: r.inter_team_sequence or 0)
+        steps = sorted(self._responses_from_rows(rows), key=lambda r: r.inter_team_sequence or 0)
         return InterTeamCreateResponse(
             inter_team_workflow_id=workflow.id, inter_team_code=workflow.workflow_code,
-            project_name=workflow.project_name, total_steps=workflow.total_steps, steps=responses,
+            project_name=workflow.project_name, total_steps=workflow.total_steps, steps=steps,
         )
 
-    def _next_workflow_code(self) -> str:
+    def _lock_codes(self, name: str) -> None:
         # Serialise numbering per organization for the length of this transaction.
         self.db.execute(select(func.pg_advisory_xact_lock(
-            func.hashtext("inter_team_workflows"), func.hashtext(str(self.organization_id)))))
-        codes = self.db.scalars(select(InterTeamWorkflow.workflow_code).where(
-            InterTeamWorkflow.organization_id == self.organization_id)).all()
+            func.hashtext(name), func.hashtext(str(self.organization_id)))))
+
+    def _next_code(self, model: type[InterTeamWorkflow] | type[AdopsFlow], column, prefix: str) -> str:
+        self._lock_codes(model.__tablename__)
+        codes = self.db.scalars(select(column).where(model.organization_id == self.organization_id)).all()
         highest = max((int(code.split("-", 1)[1]) for code in codes if code.split("-", 1)[-1].isdigit()), default=0)
-        return f"ITASK-{highest + 1}"
+        return f"{prefix}-{highest + 1}"
+
+    def _next_step_numbers(self, count: int) -> int:
+        """Reserve ``count`` consecutive IT-n numbers and return the first. They are never reused."""
+        last = self.db.scalar(
+            insert(InterTeamCounter).values(organization_id=self.organization_id, last_number=count)
+            .on_conflict_do_update(index_elements=[InterTeamCounter.organization_id],
+                                   set_={"last_number": InterTeamCounter.last_number + count})
+            .returning(InterTeamCounter.last_number)
+        )
+        return last - count + 1
 
     def _list_interteam(
         self, *, scope: str, bucket: str, department_id: uuid.UUID | None, project_name: str, request_status: str,
@@ -356,7 +456,12 @@ class TaskWorkspaceService(TaskService):
         is_admin = self._is_admin()
         stmt = select(InterTeamWorkflow).where(InterTeamWorkflow.organization_id == self.organization_id)
         if project_name:
-            stmt = stmt.where(InterTeamWorkflow.project_name == project_name)
+            # A project's view also shows the final task its AdOps flow leads to.
+            flows = select(InterTeamWorkflow.adops_flow_id).where(
+                InterTeamWorkflow.organization_id == self.organization_id,
+                InterTeamWorkflow.project_name == project_name, InterTeamWorkflow.adops_flow_id.is_not(None))
+            stmt = stmt.where((InterTeamWorkflow.project_name == project_name) | (
+                InterTeamWorkflow.is_adops_final.is_(True) & InterTeamWorkflow.adops_flow_id.in_(flows)))
         if is_admin and department_id is not None and scope != "department_requests":
             stmt = stmt.where(InterTeamWorkflow.department_id == department_id)
         workflows = list(self.db.scalars(stmt))
@@ -367,6 +472,9 @@ class TaskWorkspaceService(TaskService):
             Task.inter_team_workflow_id.in_(list(steps_by_workflow))).order_by(Task.inter_team_sequence)):
             steps_by_workflow[step.inter_team_workflow_id].append(step)
 
+        # An AdOps final task follows its own rules (below): people see it while it still waits for the projects.
+        finals = [w for w in workflows if w.is_adops_final]
+        workflows = [w for w in workflows if not w.is_adops_final]
         me = None if is_admin else self._my_employee()
         team_ids: set[uuid.UUID] = set()
         creator_departments: dict[uuid.UUID, uuid.UUID | str | None] = {}
@@ -408,10 +516,13 @@ class TaskWorkspaceService(TaskService):
                         s.department_request_status == wanted for s in steps_by_workflow[w.id])]
             elif scope == "team":
                 self._require_tl()
-                team_ids = set(self.db.scalars(select(Employee.id).where(
-                    Employee.reports_to_user_id == self.user.id,
-                    Employee.employment_status == EmploymentStatus.ACTIVE)))
-                team_ids.add(me.id)
+                # HRMS: an inter-team "team" is everyone active in the lead's own department.
+                team_ids = {me.id}
+                if me.department_id is not None:
+                    team_ids |= set(self.db.scalars(select(Employee.id).where(
+                        Employee.organization_id == self.organization_id,
+                        Employee.department_id == me.department_id,
+                        Employee.employment_status == EmploymentStatus.ACTIVE)))
                 workflows = [w for w in workflows if any(s.assigned_to_employee_id in team_ids for s in steps_by_workflow[w.id])]
             else:
                 active_only = bucket not in ("submitted", "completed")
@@ -461,7 +572,25 @@ class TaskWorkspaceService(TaskService):
                     return step.inter_team_is_active
             return True
 
+        def keep_final(workflow: InterTeamWorkflow, task: Task) -> bool:
+            mine = workflow.created_by_user_id == self.user.id
+            if scope == "department_requests" or bucket == "rejected_requests":
+                return False
+            if not is_admin:
+                visible = {
+                    "team": mine or task.assigned_to_employee_id in team_ids,
+                    "department_mine": mine and workflow.department_id == department_id,
+                }.get(scope, task.assigned_to_employee_id == me.id)
+                if not visible or (bucket == "review" and not mine and task.reporter_user_id != self.user.id):
+                    return False
+            if bucket in ("review", "submitted"):
+                return task.status in _IN_REVIEW
+            if bucket in ("completed", "approved_requests"):
+                return task.status == TaskStatus.COMPLETED
+            return task.status not in (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
+
         step_ids = [s.id for w in workflows for s in steps_by_workflow[w.id] if keep(s)]
+        step_ids += [t.id for w in finals for t in steps_by_workflow[w.id] if keep_final(w, t)]
         if not step_ids:
             return []
         rows, _ = self.repo.list_where(self.organization_id, [Task.id.in_(step_ids)], limit=2000)

@@ -37,10 +37,12 @@ class TaskAttachmentRepository:
             )
         )
 
-    def exists_for_task(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> bool:
+    def has_submission_files(self, organization_id: uuid.UUID, task_id: uuid.UUID) -> bool:
+        """Files added when the task was created are instructions, not submitted work."""
         return self.db.scalar(
             select(TaskAttachment.id)
-            .where(TaskAttachment.organization_id == organization_id, TaskAttachment.task_id == task_id)
+            .where(TaskAttachment.organization_id == organization_id, TaskAttachment.task_id == task_id,
+                   TaskAttachment.is_creation_attachment.is_(False))
             .limit(1)
         ) is not None
 

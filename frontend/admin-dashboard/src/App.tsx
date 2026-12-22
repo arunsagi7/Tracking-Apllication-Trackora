@@ -49,6 +49,8 @@ const TasksDashboardPage = lazy(() => import('@/pages/TaskManagement/TasksDashbo
 const TasksDepartmentsPage = lazy(() => import('@/pages/TaskManagement/TasksDepartmentsPage'))
 const TasksTeamAccessPage = lazy(() => import('@/pages/TaskManagement/TasksTeamAccessPage'))
 const TaskRequestsPage = lazy(() => import('@/pages/TaskManagement/TaskRequestsPage'))
+const KpiPage = lazy(() => import('@/pages/TaskManagement/KpiPage'))
+const WorkSchedulePage = lazy(() => import('@/pages/TaskManagement/WorkSchedulePage'))
 const TaskReportsPage = lazy(() => import('@/pages/TaskManagement/TaskReportsPage'))
 const ProjectsPage = lazy(() => import('@/pages/TaskManagement/ProjectsPage'))
 const ProjectBoardPage = lazy(() => import('@/pages/TaskManagement/ProjectBoardPage'))
@@ -100,6 +102,7 @@ export default function App() {
               <Route path="/me/apps" element={<MyAppsPage />} />
               <Route path="/me/history" element={<MyHistoryPage />} />
               <Route path="/me/reports" element={<MyReportsPage />} />
+              <Route path="/me/kpi" element={<KpiPage />} />
               <Route path="/me/audit-history" element={<AuditHistoryPage />} />
               <Route path="/me/profile" element={<MyProfilePage />} />
               <Route path="/me/rooms" element={<VirtualOfficeLayout />}>
@@ -133,6 +136,8 @@ export default function App() {
             <Route path="my" element={<MyTasksPage />} />
             <Route path="departments" element={<TasksDepartmentsPage />} />
             <Route path="reports" element={<TaskReportsPage />} />
+            <Route path="kpi" element={<KpiPage />} />
+            <Route path="work-schedule" element={<WorkSchedulePage />} />
             <Route path="audit-history" element={<AuditHistoryPage adminMode />} />
             <Route path="team-access" element={<TasksTeamAccessPage />} />
             <Route path="list" element={<TasksPage />} />

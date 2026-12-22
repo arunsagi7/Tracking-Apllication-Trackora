@@ -322,6 +322,8 @@ interface Props {
   defaults?: { project_name?: string; assigned_to_employee_id?: string; department_id?: string | null }
   extraEmployees?: EmployeeRecord[]
   recurring?: boolean
+  /** Personal employee dashboard: only offer the signed-in employee as an assignee. */
+  selfAssignOnly?: boolean
   /** Which workspace the task is created from (HRMS rules differ for team and department boards). */
   workspaceScope?: WorkspaceScope
   onClose: () => void
@@ -346,7 +348,7 @@ function deadlineFromDuration(startDate: string, hours: string, minutes: string)
   }
 }
 
-export function TaskFormModal({ task, defaults, extraEmployees = [], recurring = false, workspaceScope, onClose, onSaved }: Props) {
+export function TaskFormModal({ task, defaults, extraEmployees = [], recurring = false, selfAssignOnly = false, workspaceScope, onClose, onSaved }: Props) {
   const editing = Boolean(task)
   const currentUser = useAuthStore((s) => s.user)
   const defaultSelfAssignee = ['EMPLOYEE', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
@@ -368,8 +370,8 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   )
   const [form, setForm] = useState(() => ({
     task_name: task?.task_name ?? '',
-    assigned_to_employee_id: task?.assigned_to_employee_id ?? defaults?.assigned_to_employee_id ?? defaultSelfAssignee,
-    reporter_user_id: task?.reporter_user_id ?? currentUser?.id ?? '',
+    assigned_to_employee_id: task?.assigned_to_employee_id ?? (selfAssignOnly ? '' : defaults?.assigned_to_employee_id ?? defaultSelfAssignee),
+    reporter_user_id: task?.reporter_user_id ?? '',
     department_id: task?.department_id ?? defaults?.department_id ?? currentUser?.department_id ?? '',
     project_name: task?.project_name ?? defaults?.project_name ?? '',
     task_details: task?.task_details ?? '',
@@ -385,12 +387,12 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // HRMS "Assign to multiple people": admins, managers and team leads, new normal tasks only.
-  const canMultiAssign = !editing && !recurring && ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
+  const canMultiAssign = !selfAssignOnly && !editing && !recurring && ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
   const [multiAssign, setMultiAssign] = useState(false)
   const [multiIds, setMultiIds] = useState<string[]>([])
   const [multiHours, setMultiHours] = useState<Record<string, string>>({})
   const multiTotalHours = multiIds.reduce((sum, id) => sum + (Number(multiHours[id]) || 0), 0)
-  const canLoadReporterOptions = ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD'].includes(currentUser?.role ?? '')
+  const canLoadReporterOptions = ['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TEAM_LEAD', 'EMPLOYEE'].includes(currentUser?.role ?? '')
   const reporters = useRemote(
     `task-reporter-options-${form.department_id || 'none'}`,
     () => taskService.reporterOptions({ department_id: form.department_id || undefined }),
@@ -405,7 +407,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   const options = mergedEmployees.filter((e) =>
     e.employment_status !== 'INACTIVE' &&
     (!form.department_id || e.department_id === form.department_id) &&
-    (currentUser?.role !== 'EMPLOYEE' || e.id === currentUser.employee_id),
+    ((!selfAssignOnly && currentUser?.role !== 'EMPLOYEE') || e.id === currentUser?.employee_id),
   )
   const selectedAssignee = options.find((e) => e.id === form.assigned_to_employee_id)
   const currentEmployee = options.find((e) => e.user_id === currentUser?.id)
@@ -416,9 +418,9 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
     ?? currentEmployee?.department?.name
     ?? 'Assigned employee department'
 
-  // When the department's reporter list arrives, drop a reporter who is not on it (new tasks only).
+  // Keep an unselected reporter blank; never silently assign the task creator as reporter.
   if (!editing && reporters.data && !reporters.data.some((r) => r.user_id === form.reporter_user_id)) {
-    const fallback = reporters.data.find((r) => r.user_id === currentUser?.id)?.user_id ?? ''
+    const fallback = ''
     if (form.reporter_user_id !== fallback) set({ reporter_user_id: fallback })
   }
 
@@ -507,7 +509,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
 
     const payload: TaskCreateInput = {
       task_name: taskName,
-      assigned_to_employee_id: form.assigned_to_employee_id || null,
+      assigned_to_employee_id: (selfAssignOnly ? currentUser?.employee_id : form.assigned_to_employee_id) || null,
       reporter_user_id: form.reporter_user_id || null,
       department_id: form.department_id || null,
       project_name: form.project_name.trim(),
@@ -683,7 +685,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
         {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={busy} className="bg-[#D14E9A] hover:bg-[#bd3f88]">
+          <Button type="submit" variant="primary" disabled={busy} className="!bg-[#D14E9A] hover:!bg-[#B83681]">
             <Sparkles size={15} aria-hidden /> {busy ? 'Saving...' : editing ? 'Save changes' : recurring ? 'Schedule Recurring Task' : 'Create Task'}
           </Button>
         </div>

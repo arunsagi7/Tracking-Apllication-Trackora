@@ -1,4 +1,4 @@
-import { Building2, ChartColumn, ClipboardList, History, Inbox, LayoutDashboard, Maximize, Minimize } from 'lucide-react'
+import { Building2, ChartColumn, ClipboardList, Gauge, History, Inbox, LayoutDashboard, Maximize, Minimize } from 'lucide-react'
 import { NavLink, useLocation, useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
@@ -9,6 +9,7 @@ const links = [
   { label: 'Task Requests', path: '/me/task-requests', icon: Inbox },
   { label: 'Departments', path: '/me/departments', icon: Building2, teamLeadOnly: true },
   { label: 'Reports', path: '/me/reports', icon: ChartColumn },
+  { label: 'KPI', path: '/me/kpi', icon: Gauge },
   { label: 'Audit History', path: '/me/audit-history', icon: History },
 ]
 
@@ -26,11 +27,13 @@ export function EmployeeTaskNavigation({ isFullView = false, onToggleFullView }:
     : pathname.startsWith('/me/departments') ? 'Departments'
       : pathname === '/me/task-requests' ? 'Task Requests'
       : pathname === '/me/reports' ? 'Reports'
+      : pathname === '/me/kpi' ? 'KPI'
         : pathname === '/me/audit-history' ? 'Audit History'
           : `${params.get('scope') === 'team' ? 'Team ' : ''}${params.get('mode') === 'recurring' ? 'Recurring Tasks' : params.get('mode') === 'interteam' ? 'Inter-Team Tasks' : 'Normal Tasks'}`
   const subtitle = title === 'Dashboard' ? 'Tasks overview, capacity and allocation'
     : title === 'Task Requests' ? 'Requests, responses and follow-ups'
       : title === 'Reports' ? 'Task progress, workload and review results'
+      : title === 'KPI' ? 'Your monthly targets, quality and performance score'
       : title === 'Audit History' ? 'Task activity and status changes'
         : title === 'Departments' ? 'Department tasks, assignments and requests'
           : params.get('scope') === 'team' ? 'Your team\'s tasks, reviews and progress' : 'Your task workspace and progress'
