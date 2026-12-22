@@ -375,10 +375,6 @@ class TaskService:
     def _resolve_reporter(self, reporter_id: uuid.UUID | None) -> User | None:
         if reporter_id is None:
             return None
-        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
-            own = self.user.employee
-            if own is None or reporter_id != own.reports_to_user_id:
-                raise NotFoundError("Reporter not found")
         reporter = self.db.get(User, reporter_id)
         if reporter is None or reporter.organization_id != self.organization_id or not reporter.is_active:
             raise NotFoundError("Reporter not found")
@@ -399,25 +395,14 @@ class TaskService:
         return [TaskDepartmentOption(id=row[0], name=row[1], employee_count=row[2] or 0) for row in rows]
 
     def reporter_options(self, department_id: uuid.UUID | None = None) -> list[TaskReporterOption]:
-        """Employee and consultant accounts can choose only their configured reporting person."""
-        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
-            employee = self.user.employee
-            reporter = self.db.get(User, employee.reports_to_user_id) if employee and employee.reports_to_user_id else None
-            if reporter is None or reporter.organization_id != self.organization_id or not reporter.is_active:
-                return []
-            return [TaskReporterOption(
-                user_id=reporter.id,
-                name=reporter.full_name or reporter.email,
-                role=reporter.role,
-                is_reporting_to=True,
-            )]
-
-        # Other staff can choose admins, team leads, and department reporting-to people.
+        """Admins, team leads, and configured Reporting To people available as task reporters."""
         if self.user.role == UserRole.TEAM_LEAD:
             department_id = department_id or (self.user.employee.department_id if self.user.employee else None)
             department = self.db.get(Department, department_id) if department_id else None
             if department_id and (department is None or department.organization_id != self.organization_id):
                 raise NotFoundError("Department not found")
+        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+            department_id = self.user.employee.department_id if self.user.employee else None
         elif department_id is not None:
             department = self.db.get(Department, department_id)
             if department is None or department.organization_id != self.organization_id:
