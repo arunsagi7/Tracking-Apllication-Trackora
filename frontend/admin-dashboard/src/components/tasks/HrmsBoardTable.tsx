@@ -671,7 +671,7 @@ export function HrmsBoardTable({
     setSubmitUploading(true)
     setActionError(null)
     try {
-      const createdAttachments = []
+      const createdAttachments: TaskAttachment[] = []
       for (const file of files) {
         const content_base64 = await fileToBase64(file)
         createdAttachments.push(await taskService.addAttachment(submitTarget.id, {
