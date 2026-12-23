@@ -45,6 +45,7 @@ from app.services.task_performance_service import TaskPerformanceService
 from app.services.task_report_service import TaskReportService
 from app.services.notification_service import NotificationService
 from app.services.organization_service import OrganizationService
+from app.services.organization_structure_service import OrganizationStructureService
 from app.services.screen_share_service import ScreenShareService
 
 DbDep = Annotated[Session, Depends(get_db)]
@@ -147,6 +148,10 @@ def get_organization_service(db: DbDep) -> OrganizationService:
     return OrganizationService(db)
 
 
+def get_organization_structure_service(db: DbDep, user: CurrentUserDep) -> OrganizationStructureService:
+    return OrganizationStructureService(db, user.organization_id)
+
+
 def get_department_service(db: DbDep, user: CurrentUserDep) -> DepartmentService:
     return DepartmentService(db, user.organization_id)
 
@@ -227,6 +232,7 @@ def get_pagination(
 PaginationDep = Annotated[PaginationParams, Depends(get_pagination)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 OrganizationServiceDep = Annotated[OrganizationService, Depends(get_organization_service)]
+OrganizationStructureServiceDep = Annotated[OrganizationStructureService, Depends(get_organization_structure_service)]
 DepartmentServiceDep = Annotated[DepartmentService, Depends(get_department_service)]
 EmployeeServiceDep = Annotated[EmployeeService, Depends(get_employee_service)]
 LeaveRequestServiceDep = Annotated[LeaveRequestService, Depends(get_leave_request_service)]

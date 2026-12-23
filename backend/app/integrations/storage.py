@@ -8,7 +8,9 @@ The browser and the desktop app never talk to the storage and never see its cred
 import base64
 import logging
 import os
+import secrets
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
@@ -27,10 +29,42 @@ class StorageError(AppError):
 
 
 def _cipher() -> AESGCM:
-    key = get_settings().SCREENSHOT_ENCRYPTION_KEY
-    if key is None:
-        raise StorageError("Screenshot storage is not configured on this server")
-    return AESGCM(base64.b64decode(key.get_secret_value()))
+    settings = get_settings()
+    key = settings.SCREENSHOT_ENCRYPTION_KEY
+    if key is not None:
+        return AESGCM(base64.b64decode(key.get_secret_value()))
+    if settings.ENVIRONMENT not in ("development", "testing") or settings.storage_configured:
+        raise StorageError("Encrypted object storage is not configured on this server")
+
+    # Local development fallback. The key lives beside the encrypted files so it persists across reloads.
+    root = settings.LOCAL_OBJECT_STORAGE_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    key_path = root / ".encryption.key"
+    try:
+        key_bytes = key_path.read_bytes()
+    except FileNotFoundError:
+        key_bytes = secrets.token_bytes(32)
+        try:
+            with key_path.open("xb") as key_file:
+                key_file.write(key_bytes)
+        except FileExistsError:  # another local worker created the key concurrently
+            key_bytes = key_path.read_bytes()
+    if len(key_bytes) != 32:
+        raise StorageError("Local object storage key is invalid; restore its 32-byte key or remove local development objects")
+    return AESGCM(key_bytes)
+
+
+def _local_object_path(object_key: str) -> Path:
+    root = get_settings().LOCAL_OBJECT_STORAGE_DIR.resolve()
+    target = (root / object_key).resolve()
+    if target == root or root not in target.parents:
+        raise StorageError("Invalid local object key")
+    return target
+
+
+def _use_local_storage() -> bool:
+    settings = get_settings()
+    return settings.ENVIRONMENT in ("development", "testing") and not settings.storage_configured
 
 
 def encrypt(data: bytes, object_key: str) -> bytes:
@@ -77,10 +111,21 @@ def _call(action: str, **kwargs: Any) -> Any:
 
 
 def put(object_key: str, data: bytes) -> None:
+    if _use_local_storage():
+        target = _local_object_path(object_key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(encrypt(data, object_key))
+        return
     _call("put_object", Key=object_key, Body=encrypt(data, object_key), ContentType="application/octet-stream")
 
 
 def get(object_key: str) -> bytes:
+    if _use_local_storage():
+        try:
+            blob = _local_object_path(object_key).read_bytes()
+        except FileNotFoundError as exc:
+            raise StorageError("The stored employee document was not found") from exc
+        return decrypt(blob, object_key)
     from botocore.exceptions import BotoCoreError
 
     try:
@@ -92,4 +137,7 @@ def get(object_key: str) -> bytes:
 
 def delete(object_key: str) -> None:
     """Deleting something that is already gone is not an error (S3 behaviour)."""
+    if _use_local_storage():
+        _local_object_path(object_key).unlink(missing_ok=True)
+        return
     _call("delete_object", Key=object_key)

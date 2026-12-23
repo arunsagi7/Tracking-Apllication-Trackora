@@ -237,14 +237,14 @@ export function WeeklyTaskAllocationChart() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D14E9A]/10 text-[#D14E9A]"><CalendarDays size={16} /></span>
             <h2 className="text-sm font-bold text-[#1F2937]">
-              {isDaily ? 'Daily Task Allocation Chart' : 'Weekly Task Allocation Chart'}
+              {isDaily ? 'Daily Tracked Time Chart' : 'Weekly Tracked Time Chart'}
             </h2>
             <span className="rounded-md bg-cyan-50 px-2 py-1 text-[10px] font-semibold text-cyan-700">
               {isDaily ? `${dailyTarget}h/day · ${scheduleLabel}` : `${workingDays.length} Workdays · ${dailyTarget}h/day · ${scheduleLabel}`}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-[#6B7280]">
-            Assigned task hours by due date compared with {dailyTarget}h daily production capacity · Viewing: <strong>{report?.actor_name ?? 'Team'}</strong>
+            Actual task timer hours by work date compared with {dailyTarget}h daily capacity · Viewing: <strong>{report?.actor_name ?? 'Team'}</strong>
             {report?.is_aggregate ? ` (${report.active_employee_count} active team members)` : ''}
           </p>
         </div>
@@ -304,7 +304,7 @@ export function WeeklyTaskAllocationChart() {
           <>
             <Metric
               icon={<Clock3 size={14} />}
-              label={report?.is_aggregate ? 'Day Assigned (Avg / Person)' : 'Day Assigned Hours'}
+              label={report?.is_aggregate ? 'Day Tracked (Avg / Person)' : 'Day Tracked Hours'}
               value={report ? `${hours(dayDisplayAssigned)} / ${hours(dayTarget)}` : '—'}
               detail={selectedDayInfo?.is_working_day === false
                 ? `${selectedDayInfo.full_day_name} · Day off`
@@ -315,7 +315,7 @@ export function WeeklyTaskAllocationChart() {
             />
             <Metric
               icon={<CalendarDays size={14} />}
-              label={`Month Assigned · ${report?.month_name ?? ''}`}
+              label={`Month Tracked · ${report?.month_name ?? ''}`}
               value={report ? `${hours(monthAssigned)} / ${hours(monthCapacity)}` : '—'}
               detail={report?.is_aggregate
                 ? `Team total: ${hours(report.month_assigned_hours)} · ${report.month_capacity_percentage}% capacity`
@@ -333,7 +333,7 @@ export function WeeklyTaskAllocationChart() {
               icon={<TriangleAlert size={14} />}
               label="Over-Capacity"
               value={state.loading && !report ? '—' : overCapacityCount}
-              detail={`Assigned hours exceed ${dailyTarget}h/day`}
+              detail={`Tracked hours exceed ${dailyTarget}h/day`}
               tone="amber"
             />
             <Metric
@@ -348,14 +348,14 @@ export function WeeklyTaskAllocationChart() {
           <>
             <Metric
               icon={<Clock3 size={14} />}
-              label={report?.is_aggregate ? 'Week Assigned (Avg / Person)' : 'Week Assigned Hours'}
+              label={report?.is_aggregate ? 'Week Tracked (Avg / Person)' : 'Week Tracked Hours'}
               value={report ? `${hours(weeklyAssigned)} / ${hours(weeklyCapacity)}` : '—'}
               detail={report?.is_aggregate ? `Team total: ${hours(report.total_week_assigned_hours)}` : report?.week_label ?? 'Loading week'}
               tone="pink"
             />
             <Metric
               icon={<CalendarDays size={14} />}
-              label={`Month Assigned · ${report?.month_name ?? ''}`}
+              label={`Month Tracked · ${report?.month_name ?? ''}`}
               value={report ? `${hours(monthAssigned)} / ${hours(monthCapacity)}` : '—'}
               detail={report?.is_aggregate
                 ? `Team total: ${hours(report.month_assigned_hours)} · ${report.month_capacity_percentage}% capacity`
@@ -373,7 +373,7 @@ export function WeeklyTaskAllocationChart() {
               icon={<TriangleAlert size={14} />}
               label="Over-Capacity Days"
               value={state.loading && !report ? '—' : overCapacityCount}
-              detail={`Assigned hours exceed ${dailyTarget}h daily capacity`}
+              detail={`Tracked hours exceed ${dailyTarget}h daily capacity`}
               tone="amber"
             />
             <Metric
@@ -396,12 +396,12 @@ export function WeeklyTaskAllocationChart() {
           </h3>
           <p className="text-[10px] text-[#6B7280]">
             {isDaily
-              ? `Daily assigned task hours per employee out of ${dailyTarget}h production capacity`
-              : `Daily assigned hours vs ${dailyTarget}h capacity · ${scheduleLabel}`}
+              ? `Actual timer hours per employee out of ${dailyTarget}h daily capacity`
+              : `Actual tracked hours vs ${dailyTarget}h capacity · ${scheduleLabel}`}
           </p>
         </div>
         <div className="flex items-center gap-3 text-[10px] text-[#6B7280]">
-          <span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-[#D14E9A]" /> Assigned hours</span>
+          <span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-[#D14E9A]" /> Tracked hours</span>
           <span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-[#EF4444]" /> Over capacity</span>
           <span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-[#A1A1AA]" /> Day off</span>
           <span className="flex items-center gap-1"><i className="h-0.5 w-4 bg-[#0284C7]" /> Daily target ({dailyTarget}h)</span>
@@ -413,7 +413,7 @@ export function WeeklyTaskAllocationChart() {
         </div>
       ) : chartRows.length === 0 ? (
         <div className="flex h-56 items-center justify-center rounded-xl border border-dashed border-[#EAECEF] text-xs text-[#6B7280]">
-          No employees or task allocations found for this scope.
+          No tracked task time found for this scope and date range.
         </div>
       ) : (
         <div className="w-full" style={{ height: Math.max(190, chartRows.length * 36) }}>
@@ -448,18 +448,18 @@ export function WeeklyTaskAllocationChart() {
                         row.tasks.slice(0, 8).map((task) => (
                           <p key={task.assignment_id ?? task.id} className="border-t border-slate-100 py-1 text-[#4B5563]">
                             {task.sub_task_code || task.task_code}: {task.task_name}
-                            <span className="float-right font-semibold">{task.allotted_time}h</span>
+                            <span className="float-right font-semibold">{task.tracked_hours}h</span>
                           </p>
                         ))
                       ) : (
-                        <span className="text-[#94A3B8]">No tasks scheduled</span>
+                        <span className="text-[#94A3B8]">No tracked task time</span>
                       )}
                     </div>
                   )
                 }}
               />
               {showDailyRefLine && <ReferenceLine x={dailyTarget} stroke="#0284C7" strokeDasharray="4 4" />}
-              <Bar dataKey="assigned" name="Assigned Hours" radius={[0, 6, 6, 0]} maxBarSize={22} isAnimationActive={false}>
+              <Bar dataKey="assigned" name="Tracked Hours" radius={[0, 6, 6, 0]} maxBarSize={22} isAnimationActive={false}>
                 {chartRows.map((row) => (
                   <Cell key={row.chartKey} fill={row.color} />
                 ))}

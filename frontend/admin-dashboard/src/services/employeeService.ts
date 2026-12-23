@@ -12,8 +12,11 @@ import type {
   EmployeeCreateInput,
   EmployeeListParams,
   EmployeeRecord,
+  EmployeeAdminProfile,
   EmployeeUpdateInput,
   Page,
+  OrganizationStructureCategory,
+  OrganizationStructureOption,
 } from '@/types/employee'
 
 /** Drops empty filters so they are not sent as `?search=`. */
@@ -22,6 +25,27 @@ function clean<T extends object>(params: T): Partial<T> {
 }
 
 export const employeeService = {
+  async adminProfile(id: string): Promise<EmployeeAdminProfile> {
+    const { data } = await apiClient.get<EmployeeAdminProfile>(`/employees/${id}/profile`)
+    return data
+  },
+  async uploadDocument(id: string, kind: 'AADHAR' | 'PAN', file: File): Promise<void> {
+    const contentBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onerror = () => reject(new Error('Could not read the selected document.'))
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+      reader.readAsDataURL(file)
+    })
+    await apiClient.post(`/employees/${id}/documents/${kind}`, {
+      filename: file.name,
+      content_type: file.type,
+      content_base64: contentBase64,
+    })
+  },
+  async downloadDocument(id: string, documentId: string): Promise<Blob> {
+    const { data } = await apiClient.get<Blob>(`/employees/${id}/documents/${documentId}/download`, { responseType: 'blob' })
+    return data
+  },
   async list(params: EmployeeListParams): Promise<Page<EmployeeRecord>> {
     const { data } = await apiClient.get<Page<EmployeeRecord>>('/employees/', { params: clean(params) })
     return data
@@ -114,6 +138,24 @@ export const departmentService = {
       if (page >= data.pages) break
     }
     return all
+  },
+}
+
+export const organizationStructureService = {
+  async list(category: OrganizationStructureCategory): Promise<OrganizationStructureOption[]> {
+    const { data } = await apiClient.get<OrganizationStructureOption[]>(`/organization-structure/${category}`)
+    return data
+  },
+  async create(category: OrganizationStructureCategory, input: { name: string; description?: string | null }): Promise<OrganizationStructureOption> {
+    const { data } = await apiClient.post<OrganizationStructureOption>(`/organization-structure/${category}`, input)
+    return data
+  },
+  async update(category: OrganizationStructureCategory, id: string, input: { name?: string; description?: string | null }): Promise<OrganizationStructureOption> {
+    const { data } = await apiClient.put<OrganizationStructureOption>(`/organization-structure/${category}/${id}`, input)
+    return data
+  },
+  async remove(category: OrganizationStructureCategory, id: string): Promise<void> {
+    await apiClient.delete(`/organization-structure/${category}/${id}`)
   },
 }
 

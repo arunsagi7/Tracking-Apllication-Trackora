@@ -686,6 +686,7 @@ class WeeklyAllocationTask(InputModel):
     sub_task_code: str | None
     task_name: str
     allotted_time: float
+    tracked_hours: float = 0.0
     assignee_name: str
     priority: TaskPriority
     status: TaskStatus

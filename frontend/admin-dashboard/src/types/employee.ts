@@ -45,6 +45,100 @@ export interface EmployeeRecord {
   department: Department | null
 }
 
+/** Extended HR profile fields are returned only by the admin-only profile endpoint. */
+export interface EmployeeProfileData {
+  business_unit?: string | null
+  organization_role?: string | null
+  personal_email?: string | null
+  business_function?: string | null
+  level?: string | null
+  ctc?: string | number | null
+  bt_tenure?: string | null
+  aadhar_name?: string | null
+  aadhar_number?: string | null
+  pan_name?: string | null
+  pan_number?: string | null
+  engagement?: 'CONTRACT' | 'FULL_TIME' | 'PART_TIME' | null
+  laptop_details?: string | null
+  work_location?: string | null
+  probation_period_days?: number | null
+  probation_end_date?: string | null
+  confirmation_date?: string | null
+  confirmation_status?: string | null
+  training_period_days?: number | null
+  actual_date_of_birth?: string | null
+  certified_date_of_birth?: string | null
+  gender?: string | null
+  blood_group?: string | null
+  emergency_contact?: string | null
+  emergency_contact_relationship?: string | null
+  marital_status?: string | null
+  present_address?: string | null
+  permanent_address?: string | null
+  education_ug?: string | null
+  education_pg?: string | null
+  experience_history?: EmployeeExperienceEntry[]
+  education_history?: EmployeeEducationEntry[]
+  fathers_name?: string | null
+  spouse_name?: string | null
+  fathers_occupation?: string | null
+  spouse_occupation?: string | null
+  nationality?: string | null
+  religion?: string | null
+  community?: string | null
+  driving_license_number?: string | null
+  passport_number?: string | null
+  pf_eligible?: boolean | null
+  pf_number?: string | null
+  uan_number?: string | null
+  esi_number?: string | null
+  bank_account_name?: string | null
+  bank_account_number?: string | null
+  bank_ifsc?: string | null
+  total_experience_years?: string | number | null
+  relevant_experience_years?: string | number | null
+  designation_at_joining?: string | null
+  referred_by?: string | null
+  food_preference?: 'VEG' | 'NON_VEG' | null
+  date_of_exit?: string | null
+}
+
+export interface EmployeeExperienceEntry {
+  title: string
+  employment_type?: 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'TEMPORARY' | 'INTERNSHIP' | 'OTHER' | null
+  company_name: string
+  location?: string | null
+  start_date?: string | null
+  end_date?: string | null
+  currently_working: boolean
+  description?: string | null
+}
+
+export interface EmployeeEducationEntry {
+  school: string
+  degree?: string | null
+  field_of_study?: string | null
+  start_date?: string | null
+  end_date?: string | null
+  grade?: string | null
+  activities?: string | null
+}
+
+export interface EmployeeDocumentRecord {
+  id: string
+  document_type: 'AADHAR' | 'PAN'
+  filename: string
+  content_type: string
+  size_bytes: number
+  created_at: string
+}
+
+export interface EmployeeAdminProfile {
+  employee_id: string
+  profile_data: EmployeeProfileData
+  documents: EmployeeDocumentRecord[]
+}
+
 export interface Page<T> {
   items: T[]
   total: number
@@ -68,6 +162,7 @@ export interface EmployeeCreateInput {
   employment_status: EmploymentStatus
   role: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
+  profile_data?: EmployeeProfileData
 }
 
 /** PUT /employees/{id} - only the fields that are sent are changed. */
@@ -87,6 +182,7 @@ export type EmployeeUpdateInput = Partial<
   >
 > & {
   role?: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
+  profile_data?: EmployeeProfileData
 }
 
 export interface AdminMember {
@@ -152,6 +248,15 @@ export interface EmployeeListParams {
 }
 
 export interface DepartmentInput {
+  name: string
+  description: string | null
+}
+
+export type OrganizationStructureCategory = 'ROLE' | 'BUSINESS_UNIT' | 'FUNCTION'
+
+export interface OrganizationStructureOption {
+  id: string
+  category: OrganizationStructureCategory
   name: string
   description: string | null
 }

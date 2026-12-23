@@ -25,7 +25,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Organizations', path: '/platform/organizations', icon: Building2, roles: ['SUPER_ADMIN'] },
   { label: 'Live Monitoring', path: '/live-monitoring', icon: Radio },
   { label: 'Employees', path: '/employees', icon: Users },
-  { label: 'Departments', path: '/departments', icon: Building2, roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] },
+  { label: 'Category', path: '/departments', icon: Building2, roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] },
   { label: 'Screenshots', path: '/screenshots', icon: Image },
   { label: 'Screen Recordings', path: '/recordings', icon: Video },
   { label: 'Attendance', path: '/attendance', icon: CalendarCheck },
