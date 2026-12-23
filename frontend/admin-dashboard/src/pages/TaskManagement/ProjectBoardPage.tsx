@@ -19,6 +19,7 @@ import {
 import { TaskDetailModal } from '@/components/tasks/TaskDetailModal'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { InterTeamCreateModal } from '@/components/tasks/InterTeamCreateModal'
+import { TaskToast } from '@/components/tasks/TaskToast'
 import { RecurringScheduleTab } from '@/components/tasks/RecurringScheduleTab'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { TrelloView } from '@/components/tasks/TaskViews'
@@ -117,6 +118,7 @@ export default function ProjectBoardPage() {
   const [creating, setCreating] = useState(false)
   const [creatingTaskProject, setCreatingTaskProject] = useState('')
   const [interTeamCreatedMessage, setInterTeamCreatedMessage] = useState<string | null>(null)
+  const [taskToast, setTaskToast] = useState<string | null>(null)
 
   const setWorkspaceTab = (next: Tab) => {
     setTab(next)
@@ -380,9 +382,10 @@ export default function ProjectBoardPage() {
         <TaskDetailModal taskId={detailId} onClose={() => setDetailId(null)} onChanged={refresh}
           onEdit={(t) => { setDetailId(null); setEditing(t) }} />
       )}
-      {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh() }} />}
-      {creating && <TaskFormModal defaults={{ project_name: creatingTaskProject || projectName, department_id: departmentId }} recurring={departmentMode && mode === 'recurring'} workspaceScope={departmentMode ? (currentUser?.role === 'TEAM_LEAD' ? 'department_mine' : 'department') : undefined} onClose={() => { setCreating(false); setCreatingTaskProject('') }} onSaved={() => { setCreating(false); setCreatingTaskProject(''); refresh() }} />}
-      {interTeamCreatedMessage !== null && <InterTeamCreateModal departmentId={departmentId} scope={currentUser?.role === 'TEAM_LEAD' ? 'department_mine' : 'department'} peopleDepartmentId={currentUser?.role === 'TEAM_LEAD' ? departmentId : undefined} onClose={() => setInterTeamCreatedMessage(null)} onCreated={(message) => { setInterTeamCreatedMessage(null); refresh(); window.alert(message) }} />}
+      {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); setTaskToast('Task updated successfully') }} />}
+      {creating && <TaskFormModal defaults={{ project_name: creatingTaskProject || projectName, department_id: departmentId }} recurring={departmentMode && mode === 'recurring'} workspaceScope={departmentMode ? (currentUser?.role === 'TEAM_LEAD' ? 'department_mine' : 'department') : undefined} onClose={() => { setCreating(false); setCreatingTaskProject('') }} onSaved={() => { setCreating(false); setCreatingTaskProject(''); refresh(); setTaskToast(mode === 'recurring' ? 'Recurring task created successfully' : 'Task created successfully') }} />}
+      {interTeamCreatedMessage !== null && <InterTeamCreateModal departmentId={departmentId} scope={currentUser?.role === 'TEAM_LEAD' ? 'department_mine' : 'department'} peopleDepartmentId={currentUser?.role === 'TEAM_LEAD' ? departmentId : undefined} onClose={() => setInterTeamCreatedMessage(null)} onCreated={(message) => { setInterTeamCreatedMessage(null); refresh(); setTaskToast(message) }} />}
+      <TaskToast message={taskToast} onClose={() => setTaskToast(null)} />
     </div>
     </div>
   )

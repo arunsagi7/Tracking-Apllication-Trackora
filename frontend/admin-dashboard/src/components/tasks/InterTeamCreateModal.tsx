@@ -1,4 +1,4 @@
-import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useRemote } from '@/hooks/useRemote'
@@ -122,18 +122,35 @@ function SelectInput({ id, value, placeholder, options, onChange }: {
 
 function CountInput({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   const id = useId()
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+
   return (
     <span className="flex items-center gap-2.5">
       <label htmlFor={id} className="text-[11.5px] font-bold uppercase text-[#1e293b]">{label}</label>
       <span className="w-20">
         <input
           id={id}
-          type="number"
+          type="text"
+          inputMode="numeric"
           min={1}
           max={MAX_COUNT}
-          value={value}
+          value={draft}
           onFocus={(e) => e.target.select()}
-          onChange={(e) => onChange(Math.max(1, Math.min(MAX_COUNT, Math.trunc(Number(e.target.value)) || 1)))}
+          onChange={(e) => {
+            const next = e.target.value
+            if (!/^\d*$/.test(next)) return
+            setDraft(next)
+            if (next) {
+              const count = Number(next)
+              if (count > 0) onChange(Math.min(MAX_COUNT, count))
+            }
+          }}
+          onBlur={() => {
+            const count = Math.max(1, Math.min(MAX_COUNT, Math.trunc(Number(draft)) || 1))
+            setDraft(String(count))
+            if (count !== value) onChange(count)
+          }}
           className={inputCls}
         />
       </span>

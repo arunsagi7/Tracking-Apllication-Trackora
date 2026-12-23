@@ -15,6 +15,7 @@ import {
   FileText,
   LogOut,
   MoreVertical,
+  Paperclip,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -31,6 +32,7 @@ import {
 import { Button } from '@/components/common/Button'
 import { ExpandableText } from '@/components/common/ExpandableText'
 import { Modal } from '@/components/common/Modal'
+import { TaskToast } from '@/components/tasks/TaskToast'
 import { DateCalendarInput } from '@/components/taskManagement/AllocationControls'
 import { formatDisplayDate } from '@/utils/allocationDates'
 import { avatarColorFor, avatarInitials } from '@/utils/taskAvatar'
@@ -287,6 +289,7 @@ export function HrmsBoardTable({
   const pageSize = 30
   const [mutatingId, setMutatingId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [taskToast, setTaskToast] = useState<string | null>(null)
 
   const [approveTarget, setApproveTarget] = useState<Task | null>(null)
   const [approveQuality, setApproveQuality] = useState<TaskQuality | ''>('')
@@ -543,6 +546,7 @@ export function HrmsBoardTable({
     try {
       await taskService.update(taskId, payload)
       onChanged()
+      setTaskToast('Task updated successfully')
     } catch (err) {
       setActionError(toUserMessage(err))
     } finally {
@@ -690,6 +694,23 @@ export function HrmsBoardTable({
     }
   }
 
+  const removeSubmitAttachment = async (attachment: TaskAttachment) => {
+    if (!submitTarget) return
+    setSubmitUploading(true)
+    setActionError(null)
+    try {
+      await taskService.deleteAttachment(submitTarget.id, attachment.id)
+      setSubmitTarget((cur) => cur
+        ? { ...cur, attachments: (cur.attachments ?? []).filter((item) => item.id !== attachment.id) }
+        : cur)
+      onChanged()
+    } catch (err) {
+      setActionError(toUserMessage(err))
+    } finally {
+      setSubmitUploading(false)
+    }
+  }
+
   const confirmSubmitTask = async () => {
     if (!submitTarget) return
     setSubmitSaving(true)
@@ -784,6 +805,7 @@ export function HrmsBoardTable({
 
   return (
     <div ref={tableRef} className="space-y-3">
+      <TaskToast message={taskToast} onClose={() => setTaskToast(null)} />
       {actionError && (
         <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
           <span>{actionError}</span>
@@ -893,12 +915,22 @@ export function HrmsBoardTable({
                       </td>
                     </tr>
                   )}
-                  {section.rows.map((task) => {
+                  {section.rows.map((task, rowIndex) => {
                     const assignmentRows = task.assignment_id
                       ? section.rows.filter((row) => row.id === task.id && row.assignment_id)
                       : []
                     const isFirstAssignmentRow = !task.assignment_id || assignmentRows[0] === task
                     const sharedRowSpan = Math.max(1, assignmentRows.length)
+                    const isInterTeamStep = Boolean(task.inter_team_workflow_id && task.inter_team_code)
+                    const isFirstWorkflowRow = isInterTeamStep && (
+                      rowIndex === 0 || section.rows[rowIndex - 1]?.inter_team_workflow_id !== task.inter_team_workflow_id
+                    )
+                    let workflowRowSpan = 1
+                    if (isFirstWorkflowRow) {
+                      while (section.rows[rowIndex + workflowRowSpan]?.inter_team_workflow_id === task.inter_team_workflow_id) {
+                        workflowRowSpan += 1
+                      }
+                    }
                     const isClosed = task.status === 'COMPLETED' || task.status === 'CANCELLED'
                     const statusStyle = STATUS_STYLE[task.status] ?? STATUS_STYLE.NOT_STARTED
                     const prioStyle = PRIORITY_UI[task.priority] ?? PRIORITY_UI.MEDIUM
@@ -930,7 +962,12 @@ export function HrmsBoardTable({
                     return (
                       <tr key={task.assignment_id ?? task.id} className="transition-colors hover:bg-[#f8fafc]">
                         {/* Task ID */}
-                        {isFirstAssignmentRow && <td rowSpan={sharedRowSpan} className="whitespace-nowrap px-2 py-2 align-middle">
+                        {isInterTeamStep ? isFirstWorkflowRow && <td rowSpan={workflowRowSpan} className="whitespace-nowrap px-2 py-2 align-middle">
+                          <span className="inline-block whitespace-nowrap rounded bg-[#f1f2f4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#44546f]">
+                            {task.inter_team_code}
+                          </span>
+                          {task.adops_code && <span className="mt-0.5 block text-[10.5px] font-semibold text-[#b42318]">{task.adops_code}</span>}
+                        </td> : isFirstAssignmentRow && <td rowSpan={sharedRowSpan} className="whitespace-nowrap px-2 py-2 align-middle">
                           <span className="inline-block whitespace-nowrap rounded bg-[#f1f2f4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#44546f]">
                             {task.task_code}
                           </span>
@@ -2428,8 +2465,19 @@ export function HrmsBoardTable({
                   {(submitTarget.attachments ?? []).length > 0 && (
                     <ul className="mt-2 space-y-1 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs text-[#44546f]">
                       {(submitTarget.attachments ?? []).map((att) => (
-                        <li key={att.id} className="truncate">
-                          {att.filename}
+                        <li key={att.id} className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 hover:bg-[#f8edf4]">
+                          <Paperclip size={13} className="shrink-0 text-[#94a3b8]" aria-hidden />
+                          <span className="min-w-0 flex-1 truncate" title={att.filename}>{att.filename}</span>
+                          <button
+                            type="button"
+                            title={`Remove ${att.filename}`}
+                            aria-label={`Remove ${att.filename}`}
+                            disabled={submitUploading || submitSaving}
+                            onClick={() => void removeSubmitAttachment(att)}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#8590a2] hover:bg-white hover:text-rose-600 disabled:opacity-50"
+                          >
+                            <Trash2 size={14} aria-hidden />
+                          </button>
                         </li>
                       ))}
                     </ul>

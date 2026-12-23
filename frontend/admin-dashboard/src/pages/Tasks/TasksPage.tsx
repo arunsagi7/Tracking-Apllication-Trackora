@@ -5,6 +5,7 @@ import { Button } from '@/components/common/Button'
 import { PageHeader } from '@/components/common/PageHeader'
 import { TaskDetailModal } from '@/components/tasks/TaskDetailModal'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
+import { TaskToast } from '@/components/tasks/TaskToast'
 import { TaskReportPanel } from '@/components/tasks/TaskReportPanel'
 import { TaskWorkspace } from '@/components/tasks/TaskWorkspace'
 import { useRemote } from '@/hooks/useRemote'
@@ -41,6 +42,7 @@ export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) 
   const [editing, setEditing] = useState<Task | null>(null)
   // A shared link (?task=<id>) opens that task straight away.
   const [detailId, setDetailId] = useState<string | null>(() => params.get('task'))
+  const [taskToast, setTaskToast] = useState<string | null>(null)
 
   const refresh = () => list.reload()
   const stopSchedule = async (id: string) => { await taskService.stopRecurring(id); recurringRules.reload(); list.reload() }
@@ -127,9 +129,9 @@ export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) 
       )}
 
       {creating && (
-        <TaskFormModal defaults={creating} recurring={mode === 'recurring'} onClose={() => setCreating(null)} onSaved={() => { setCreating(null); refresh() }} />
+        <TaskFormModal defaults={creating} recurring={mode === 'recurring'} onClose={() => setCreating(null)} onSaved={() => { setCreating(null); refresh(); setTaskToast(mode === 'recurring' ? 'Recurring task created successfully' : 'Task created successfully') }} />
       )}
-      {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh() }} />}
+      {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); setTaskToast('Task updated successfully') }} />}
       {detailId && (
         <TaskDetailModal
           taskId={detailId}
@@ -138,6 +140,7 @@ export default function TasksPage({ teamMode = false }: { teamMode?: boolean }) 
           onEdit={(t) => { setDetailId(null); setEditing(t) }}
         />
       )}
+      <TaskToast message={taskToast} onClose={() => setTaskToast(null)} />
     </>
   )
 }

@@ -9,6 +9,7 @@ import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
 import { PageHeader } from '@/components/common/PageHeader'
 import { TaskDetailModal } from '@/components/tasks/TaskDetailModal'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
+import { TaskToast } from '@/components/tasks/TaskToast'
 import { Modal } from '@/components/common/Modal'
 import { departmentService } from '@/services/employeeService'
 import { useRemote } from '@/hooks/useRemote'
@@ -143,6 +144,7 @@ export default function ProjectsPage() {
   const data = overview.data
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
+  const [taskToast, setTaskToast] = useState<string | null>(null)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [createProjectOpen, setCreateProjectOpen] = useState(false)
   const [projectName, setProjectName] = useState('')
@@ -231,7 +233,8 @@ export default function ProjectsPage() {
         <TaskDetailModal taskId={detailId} onClose={() => setDetailId(null)} onChanged={refresh}
           onEdit={(t) => { setDetailId(null); setEditing(t) }} />
       )}
-      {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh() }} />}
+      {editing && <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); setTaskToast('Task updated successfully') }} />}
+      <TaskToast message={taskToast} onClose={() => setTaskToast(null)} />
     </>
   )
 }
