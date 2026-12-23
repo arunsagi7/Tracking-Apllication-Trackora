@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Button } from '@/components/common/Button'
+import { ExpandableText } from '@/components/common/ExpandableText'
 import { Card } from '@/components/common/Card'
 import { EmptyState } from '@/components/common/EmptyState'
 import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
@@ -439,10 +440,10 @@ function TaskTable({
                     <td className="px-4 py-3 text-ink-muted">{t.department_request_decided_by_user_id || '—'}</td>
                     <td className="px-4 py-3 text-ink-muted">{t.department_request_decided_at?.slice(0, 16).replace('T', ' ') || '—'}</td>
                     <td className="max-w-xs truncate px-4 py-3 text-xs text-ink-muted">{t.task_sheet_link ? <a href={t.task_sheet_link} target="_blank" rel="noreferrer" className="text-[#B83681] underline">Open submission</a> : '—'}</td>
-                    <td className="max-w-xs truncate px-4 py-3 text-xs text-ink-muted">{t.employee_remarks || '—'}</td>
+                    <td className="max-w-xs px-4 py-3 text-xs text-ink-muted"><ExpandableText text={t.employee_remarks} /></td>
                     <td className="px-4 py-3 text-ink-muted">{t.quality_of_task || '—'}</td>
                     <td className="px-4 py-3 text-ink-muted">{t.rating ?? '—'}</td>
-                    <td className="max-w-xs truncate px-4 py-3 text-xs text-ink-muted">{t.admin_remarks || '—'}</td>
+                    <td className="max-w-xs px-4 py-3 text-xs text-ink-muted"><ExpandableText text={t.admin_remarks} /></td>
                     <td className="px-4 py-3 text-ink-muted">{t.reviewed_date?.slice(0, 16).replace('T', ' ') || '—'}</td>
                     <td className="px-4 py-3 text-ink-muted">{t.reviewed_by_user_id || '—'}</td>
                     <td className="px-4 py-3 text-ink-muted">{t.rework_count}</td>
@@ -460,7 +461,7 @@ function TaskTable({
                           {t.task_sheet_link && /^https?:\/\//i.test(t.task_sheet_link)
                             ? <a href={t.task_sheet_link} target="_blank" rel="noopener noreferrer" className="block truncate text-brand-700 hover:underline">{t.task_sheet_link}</a>
                             : t.task_sheet_link && <span className="block truncate">{t.task_sheet_link}</span>}
-                          {t.employee_remarks && <span className="block truncate">{t.employee_remarks}</span>}
+                          {t.employee_remarks && <ExpandableText text={t.employee_remarks} />}
                           {!t.task_sheet_link && !t.employee_remarks && '—'}
                         </td>
                       </>

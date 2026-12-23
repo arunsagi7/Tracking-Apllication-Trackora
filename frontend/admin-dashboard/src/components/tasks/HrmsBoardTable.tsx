@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
+import { ExpandableText } from '@/components/common/ExpandableText'
 import { Modal } from '@/components/common/Modal'
 import { DateCalendarInput } from '@/components/taskManagement/AllocationControls'
 import { formatDisplayDate } from '@/utils/allocationDates'
@@ -663,18 +664,21 @@ export function HrmsBoardTable({
   }
 
   const handleSubmitFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file || !submitTarget) return
+    const files = Array.from(e.target.files ?? [])
+    if (files.length === 0 || !submitTarget) return
     setSubmitUploading(true)
     setActionError(null)
     try {
-      const content_base64 = await fileToBase64(file)
-      const created = await taskService.addAttachment(submitTarget.id, {
-        filename: file.name,
-        content_type: file.type,
-        content_base64,
-      })
-      setSubmitTarget((cur) => (cur ? { ...cur, attachments: [...(cur.attachments ?? []), created] } : cur))
+      const createdAttachments = []
+      for (const file of files) {
+        const content_base64 = await fileToBase64(file)
+        createdAttachments.push(await taskService.addAttachment(submitTarget.id, {
+          filename: file.name,
+          content_type: file.type,
+          content_base64,
+        }))
+      }
+      setSubmitTarget((cur) => (cur ? { ...cur, attachments: [...(cur.attachments ?? []), ...createdAttachments] } : cur))
       onChanged()
     } catch (err) {
       setActionError(toUserMessage(err))
@@ -935,10 +939,7 @@ export function HrmsBoardTable({
                         {isFirstAssignmentRow && <td rowSpan={sharedRowSpan} className="w-[240px] min-w-[240px] max-w-[240px] px-2 py-2 align-middle">
                           <div className="flex items-center gap-1.5">
                             {isRequestView ? (
-                              <span
-                                className="flex min-w-0 cursor-default items-center gap-1.5 text-left font-medium text-[#172b4d]"
-                                title="Use the request actions to approve, reject, or reassign this task"
-                              >
+                              <span className="flex min-w-0 cursor-default items-center gap-1.5 text-left font-medium text-[#172b4d]">
                                 <Zap size={13} className="shrink-0 text-[#ea580c]" aria-hidden />
                                 <span className="truncate">{task.task_name}</span>
                               </span>
@@ -947,7 +948,6 @@ export function HrmsBoardTable({
                               type="button"
                               onClick={() => onOpenTask(task.id)}
                               className="flex min-w-0 items-center gap-1.5 text-left font-medium text-[#172b4d] hover:text-[#0c66e4]"
-                              title={task.task_name}
                             >
                               <Zap size={13} className="shrink-0 text-[#ea580c]" aria-hidden />
                               <span className="truncate">{task.task_name}</span>
@@ -968,7 +968,6 @@ export function HrmsBoardTable({
                               type="button"
                               disabled={!canReassign || isMutating || isSharedTask}
                               aria-label={isSharedTask ? `Assignees of ${taskCodeLabel(task)}: ${task.assignee_name}` : `Change assignee for ${taskCodeLabel(task)}`}
-                              title={isSharedTask ? task.assignee_name : undefined}
                               onClick={(e) => toggleCellMenu(task.id, 'assignee', e.currentTarget)}
                               className={`group inline-flex max-w-[170px] items-center gap-1.5 rounded-md border px-1.5 py-1 text-left transition ${
                                 isAssigneeMenuOpen
@@ -991,7 +990,7 @@ export function HrmsBoardTable({
                                       </span>
                                     ))}
                                   </span>
-                                  <span className="min-w-0 truncate text-[13px] font-medium text-[#172b4d]" title={task.assignees!.map((person) => person.name).join(', ')}>
+                                  <span className="min-w-0 truncate text-[13px] font-medium text-[#172b4d]">
                                     {task.assignees!.map((person) => shortEmployeeName(person.name)).join(', ')}
                                   </span>
                                 </>
@@ -1255,7 +1254,7 @@ export function HrmsBoardTable({
 
                         {/* Created By (shown here for non-completed tabs) */}
                         {view !== 'completed' && (
-                          <td className="max-w-[72px] truncate whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]" title={task.created_by_name || task.reporter_name || ''}>
+                          <td className="max-w-[72px] truncate whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
                             {task.created_by_name || task.reporter_name || '—'}
                           </td>
                         )}
@@ -1326,8 +1325,8 @@ export function HrmsBoardTable({
                                 <span className="text-xs text-[#94a3b8]">—</span>
                               )}
                             </td>
-                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
-                              {task.employee_remarks || <span className="text-[#94a3b8]">—</span>}
+                            <td className="max-w-[160px] px-2 py-2 text-[12px] text-[#475569]">
+                              <ExpandableText text={task.employee_remarks} className="break-words" />
                             </td>
                             <td className="px-2 py-2">
                               {proofAtts.length === 0 ? (
@@ -1418,8 +1417,8 @@ export function HrmsBoardTable({
                                 </div>
                               )}
                             </td>
-                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
-                              {task.employee_remarks || <span className="text-[#94a3b8]">—</span>}
+                            <td className="max-w-[160px] px-2 py-2 text-[12px] text-[#475569]">
+                              <ExpandableText text={task.employee_remarks} className="break-words" />
                             </td>
                           </>
                         )}
@@ -1497,11 +1496,11 @@ export function HrmsBoardTable({
                                 </div>
                               )}
                             </td>
-                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
-                              {task.employee_remarks || <span className="text-[#94a3b8]">—</span>}
+                            <td className="max-w-[160px] px-2 py-2 text-[12px] text-[#475569]">
+                              <ExpandableText text={task.employee_remarks} className="break-words" />
                             </td>
-                            <td className="max-w-[100px] whitespace-pre-wrap break-words px-2 py-2 text-[12px] text-[#475569]">
-                              {task.admin_remarks || <span className="text-[#94a3b8]">—</span>}
+                            <td className="max-w-[160px] px-2 py-2 text-[12px] text-[#475569]">
+                              <ExpandableText text={task.admin_remarks} className="break-words" />
                             </td>
                             <td className="px-2 py-2 text-center text-[12px] text-[#475569]">
                               {task.rework_count ?? 0}
@@ -2385,6 +2384,7 @@ export function HrmsBoardTable({
                   <input
                     ref={submitFileRef}
                     type="file"
+                    multiple
                     className="hidden"
                     onChange={(e) => void handleSubmitFileUpload(e)}
                   />

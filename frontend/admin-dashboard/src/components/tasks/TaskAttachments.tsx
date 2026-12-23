@@ -13,13 +13,15 @@ export function TaskAttachments({ taskId, canUpload = true }: { taskId: string; 
   const [msg, setMsg] = useState<string | null>(null)
 
   const onPick = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const files = Array.from(e.target.files ?? [])
+    if (files.length === 0) return
     setMsg(null)
     setBusy(true)
     try {
-      const content_base64 = await fileToBase64(file)
-      await taskService.addAttachment(taskId, { filename: file.name, content_type: file.type, content_base64 })
+      for (const file of files) {
+        const content_base64 = await fileToBase64(file)
+        await taskService.addAttachment(taskId, { filename: file.name, content_type: file.type, content_base64 })
+      }
       reload()
     } catch (err) {
       setMsg(toUserMessage(err))
@@ -51,7 +53,7 @@ export function TaskAttachments({ taskId, canUpload = true }: { taskId: string; 
         </p>
         {canUpload && (
           <>
-            <input ref={fileRef} type="file" className="hidden" onChange={(e) => void onPick(e)} />
+            <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => void onPick(e)} />
             <button
               type="button"
               disabled={busy}

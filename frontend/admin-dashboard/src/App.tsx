@@ -69,6 +69,7 @@ export default function App() {
 
   return (
     <Suspense fallback={<p className="p-6 text-sm text-ink-muted">Loading…</p>}>
+      <>
       <Routes>
         <Route path="/sso" element={<SsoPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -162,6 +163,7 @@ export default function App() {
           </Route>
         </Route>
       </Routes>
+      </>
     </Suspense>
   )
 }

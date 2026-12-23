@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Sequence
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core import clock
@@ -100,7 +100,12 @@ class TaskWorkspaceService(TaskService):
                 self._require_tl()
                 if department_id is None:
                     raise BusinessRuleError("Department is required.")
-                conditions.append(Task.department_id == department_id)
+                # A lead's own work is already shown in their personal Tasks workspace.
+                # Keep department boards focused on tasks created by other leads/teams.
+                conditions += [
+                    Task.department_id == department_id,
+                    or_(Task.created_by_user_id.is_(None), Task.created_by_user_id != self.user.id),
+                ]
             elif scope == "department_mine":
                 self._require_tl()
                 if department_id is None:
