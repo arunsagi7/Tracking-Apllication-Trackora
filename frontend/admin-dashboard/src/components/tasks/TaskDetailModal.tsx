@@ -262,17 +262,19 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
   }
 
   const uploadAttachment = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file || !task) return
+    const files = Array.from(e.target.files ?? [])
+    if (files.length === 0 || !task) return
     setUploadingAtt(true)
     setActionError(null)
     try {
-      const content_base64 = await fileToBase64(file)
-      await taskService.addAttachment(task.id, {
-        filename: file.name,
-        content_type: file.type || 'application/octet-stream',
-        content_base64,
-      })
+      for (const file of files) {
+        const content_base64 = await fileToBase64(file)
+        await taskService.addAttachment(task.id, {
+          filename: file.name,
+          content_type: file.type || 'application/octet-stream',
+          content_base64,
+        })
+      }
       attachmentsRemote.reload()
       showUpdatedToast('Attachment uploaded')
     } catch (err) {
@@ -850,6 +852,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
                       <input
                         ref={fileInputRef}
                         type="file"
+                        multiple
                         className="hidden"
                         onChange={(e) => void uploadAttachment(e)}
                       />

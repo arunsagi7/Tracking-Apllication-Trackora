@@ -592,7 +592,6 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
                 Assign to multiple people
               </label>
             )}
-            {employees.error && <p className="mt-1 text-xs text-rose-600">{employees.error}</p>}
           </div>
           <div>
             <label className={LABEL} htmlFor="t-priority"><span className="mr-1 text-rose-500">*</span>Priority</label>

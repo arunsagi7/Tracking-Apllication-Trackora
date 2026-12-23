@@ -36,7 +36,16 @@ def team_lead_board_clause(organization_id: uuid.UUID, department_id: uuid.UUID,
     its work; another department shows only the work they report on or created there."""
     clause = department_work_clause(organization_id, department_id)
     if own_department:
-        return clause
+        # A lead's own tasks live in their personal Tasks workspace. Their department board
+        # lists work created by other people in the department, including other team leads.
+        lead_employee_id = select(Employee.id).where(Employee.user_id == lead_user_id).scalar_subquery()
+        shared_with_lead = select(TaskAssignment.id).where(
+            TaskAssignment.task_id == Task.id,
+            TaskAssignment.employee_id == lead_employee_id,
+        ).exists()
+        return clause & (Task.created_by_user_id.is_(None) | (Task.created_by_user_id != lead_user_id)) \
+            & (Task.assigned_to_employee_id.is_(None) | (Task.assigned_to_employee_id != lead_employee_id)) \
+            & ~shared_with_lead
     return clause & or_(Task.reporter_user_id == lead_user_id, Task.created_by_user_id == lead_user_id)
 
 
