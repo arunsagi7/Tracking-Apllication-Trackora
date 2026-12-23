@@ -43,6 +43,7 @@ export function DepartmentRequestsBoard({
   const [assignee, setAssignee] = useState('ALL')
   const [filterReporter, setFilterReporter] = useState('ALL')
   const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
+  const [filterStartDate, setFilterStartDate] = useState('')
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
   const [groupBy, setGroupBy] = useState<HrmsGroupBy>('none')
 
@@ -98,13 +99,14 @@ export function DepartmentRequestsBoard({
           (filterReporter === 'MINE' ? t.reporter_user_id === currentUser?.id : t.reporter_user_id === filterReporter)) &&
         (filterStatus === 'ALL' || t.status === filterStatus) &&
         (filterPriority === 'ALL' || t.priority === filterPriority) &&
+        (!filterStartDate || t.start_date?.slice(0, 10) === filterStartDate) &&
         (q === '' ||
           t.task_name.toLowerCase().includes(q) ||
           taskCodeLabel(t).toLowerCase().includes(q) ||
           t.assignee_name.toLowerCase().includes(q) ||
           (t.reporter_name ?? '').toLowerCase().includes(q)),
     )
-  }, [items, query, assignee, filterReporter, filterStatus, filterPriority, currentUser?.id])
+  }, [items, query, assignee, filterReporter, filterStatus, filterPriority, filterStartDate, currentUser?.id])
 
   const switchMode = (next: RequestMode) => {
     const nextParams = new URLSearchParams(params)
@@ -185,6 +187,8 @@ export function DepartmentRequestsBoard({
           onFilterPriorityChange={setFilterPriority}
           filterStatus={filterStatus}
           onFilterStatusChange={setFilterStatus}
+          startDateFilter={filterStartDate}
+          onStartDateFilterChange={setFilterStartDate}
           groupBy={groupBy}
           onGroupByChange={setGroupBy}
           refreshing={list.loading}

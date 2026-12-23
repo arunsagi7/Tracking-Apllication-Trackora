@@ -111,6 +111,7 @@ export default function ProjectBoardPage() {
   const [filterReporter, setFilterReporter] = useState<string>('ALL')
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
   const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
+  const [filterStartDate, setFilterStartDate] = useState('')
   const [groupBy, setGroupBy] = useState<HrmsGroupBy>('none')
   const [monthCursor, setMonthCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -199,6 +200,7 @@ export default function ProjectBoardPage() {
       (filterReporter === 'ALL' || (filterReporter === 'MINE' ? t.reporter_user_id === currentUser?.id : t.reporter_user_id === filterReporter)) &&
       (filterStatus === 'ALL' || t.status === filterStatus) &&
       (filterPriority === 'ALL' || t.priority === filterPriority) &&
+      (!filterStartDate || t.start_date?.slice(0, 10) === filterStartDate) &&
       (q === '' ||
         t.task_name.toLowerCase().includes(q) ||
         taskCodeLabel(t).toLowerCase().includes(q) ||
@@ -206,7 +208,7 @@ export default function ProjectBoardPage() {
         t.assignee_name.toLowerCase().includes(q) ||
         (t.reporter_name ?? '').toLowerCase().includes(q)),
     )
-  }, [tabBaseItems, query, assignee, filterReporter, currentUser?.id, filterStatus, filterPriority])
+  }, [tabBaseItems, query, assignee, filterReporter, currentUser?.id, filterStatus, filterPriority, filterStartDate])
 
   const refresh = () => { list.reload(); if (!interTeamMode) summary.reload() }
   const interTeamSummary = useMemo(() => buildSummaryFromTasks(filtered), [filtered])
@@ -256,6 +258,8 @@ export default function ProjectBoardPage() {
         onFilterPriorityChange={setFilterPriority}
         filterStatus={filterStatus}
         onFilterStatusChange={setFilterStatus}
+        startDateFilter={filterStartDate}
+        onStartDateFilterChange={setFilterStartDate}
         groupBy={groupBy}
         onGroupByChange={setGroupBy}
         showCreateButton={tab === 'list' && (!interTeamMode || (currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT'))}

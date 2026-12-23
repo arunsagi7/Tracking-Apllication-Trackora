@@ -240,6 +240,14 @@ export function TaskWorkspace({ role, tasks, loading, error, onReload, onOpen, e
               <option value="project">Group by project</option>
             </select>
           )}
+          {isTable && (
+            <label className={cn('inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-sm', filters.startDate ? 'border-[#D14E9A] bg-[#fff5fa] text-[#D14E9A]' : 'border-line bg-white text-ink-muted')}>
+              <CalendarDays size={15} aria-hidden />
+              <span className="whitespace-nowrap text-xs font-medium">Start date</span>
+              <input type="date" aria-label="Filter tasks by start date" value={filters.startDate} onChange={(e) => setFilter({ startDate: e.target.value })} className="min-w-0 bg-transparent text-xs text-ink outline-none" />
+              {filters.startDate && <button type="button" aria-label="Clear start date filter" onClick={() => setFilter({ startDate: '' })} className="rounded p-0.5 hover:bg-white"><span aria-hidden>×</span></button>}
+            </label>
+          )}
           {filtersActive && (
             <button type="button" className="text-sm text-brand-700 hover:underline" onClick={() => setFilters(EMPTY_FILTERS)}>Clear filters</button>
           )}
