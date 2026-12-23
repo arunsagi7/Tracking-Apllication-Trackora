@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, Coffee, PauseCircle, PlayCircle, Rocket } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { taskService } from '@/services/taskService'
+import { resumeTaskWithAttendance } from '@/services/taskAttendanceSync'
 import { toUserMessage } from '@/utils/apiError'
 import type { ActiveSession } from '@/types/task'
 
@@ -91,7 +92,7 @@ export function ActiveTaskBanner({ session, taskLink, showIdle, onChanged }: {
       setResuming(true)
       setError(null)
       try {
-        await taskService.resume(pause.task_id)
+        await resumeTaskWithAttendance(pause.task_id)
         onChanged()
       } catch (err) {
         setError(toUserMessage(err))

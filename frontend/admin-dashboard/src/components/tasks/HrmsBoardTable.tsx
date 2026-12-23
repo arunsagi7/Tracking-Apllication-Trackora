@@ -13,6 +13,7 @@ import {
   Equal,
   Eye,
   FileText,
+  LogOut,
   MoreVertical,
   PauseCircle,
   PlayCircle,
@@ -34,6 +35,7 @@ import { DateCalendarInput } from '@/components/taskManagement/AllocationControl
 import { formatDisplayDate } from '@/utils/allocationDates'
 import { avatarColorFor, avatarInitials } from '@/utils/taskAvatar'
 import { taskService } from '@/services/taskService'
+import { clockOutFromTask, pauseTaskForAttendanceBreak, resumeTaskWithAttendance } from '@/services/taskAttendanceSync'
 import { toUserMessage } from '@/utils/apiError'
 import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel } from '@/utils/task'
 import type { EmployeeRecord } from '@/types/employee'
@@ -711,7 +713,7 @@ export function HrmsBoardTable({
     setPauseSaving(true)
     setActionError(null)
     try {
-      await taskService.pause(pauseTarget.id, {
+      await pauseTaskForAttendanceBreak(pauseTarget.id, {
         pause_type: 'BREAK',
         break_option: option,
         reason: minutes === 15 ? 'Refreshment Break' : 'Lunch Break',
@@ -719,6 +721,23 @@ export function HrmsBoardTable({
       const targetId = pauseTarget.id
       setBreakTimers((cur) => ({ ...cur, [targetId]: Date.now() + minutes * 60 * 1000 }))
       setNowMs(Date.now())
+      setPauseTarget(null)
+      setPauseOption('')
+      setPauseReason('')
+      onChanged()
+    } catch (err) {
+      setActionError(toUserMessage(err))
+    } finally {
+      setPauseSaving(false)
+    }
+  }
+
+  const confirmClockOut = async () => {
+    if (!pauseTarget) return
+    setPauseSaving(true)
+    setActionError(null)
+    try {
+      await clockOutFromTask(pauseTarget.id)
       setPauseTarget(null)
       setPauseOption('')
       setPauseReason('')
@@ -1626,7 +1645,7 @@ export function HrmsBoardTable({
                                         delete next[task.id]
                                         return next
                                       })
-                                      void runTimerAction(task.id, () => taskService.resume(task.id))
+                                      void runTimerAction(task.id, () => resumeTaskWithAttendance(task.id))
                                     }}
                                     className="inline-flex items-center gap-1.5 rounded-[7px] bg-[#7c3aed] px-3 py-1.5 text-[12px] font-semibold text-white shadow-sm transition-colors hover:bg-[#6d28d9] disabled:cursor-not-allowed disabled:opacity-55"
                                   >
@@ -2232,6 +2251,15 @@ export function HrmsBoardTable({
                       <span className="mt-1 text-[11.5px] font-medium text-white/90">Lunch Break</span>
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    disabled={pauseSaving}
+                    onClick={() => void confirmClockOut()}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#1677ff] px-4 py-2 text-[13px] font-semibold text-white shadow-sm hover:bg-[#0958d9] disabled:opacity-60"
+                  >
+                    <LogOut size={15} aria-hidden />
+                    {pauseSaving ? 'Logging out…' : 'Log Out'}
+                  </button>
                 </div>
               ) : (
                 <div className="space-y-4">
