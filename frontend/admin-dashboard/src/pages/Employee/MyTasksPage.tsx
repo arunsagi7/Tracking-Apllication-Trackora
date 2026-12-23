@@ -123,6 +123,7 @@ export default function MyTasksPage() {
   const canBeReporter = Boolean(user)
   const [filterReporter, setFilterReporter] = useState('ALL') // everything assigned to me, whoever asked for it
   const [filterPriority, setFilterPriority] = useState<TaskPriority | 'ALL'>('ALL')
+  const [filterStartDate, setFilterStartDate] = useState('')
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'ALL'>('ALL')
   const [groupBy, setGroupBy] = useState<HrmsGroupBy>('none')
   const [monthCursor, setMonthCursor] = useState(() => {
@@ -284,6 +285,7 @@ export default function MyTasksPage() {
             : t.reporter_user_id === filterReporter)) &&
         (filterPriority === 'ALL' || t.priority === filterPriority) &&
         (filterStatus === 'ALL' || t.status === filterStatus) &&
+        (!filterStartDate || t.start_date?.slice(0, 10) === filterStartDate) &&
         (q === '' ||
           t.task_name.toLowerCase().includes(q) ||
           taskCodeLabel(t).toLowerCase().includes(q) ||
@@ -291,7 +293,7 @@ export default function MyTasksPage() {
           t.assignee_name.toLowerCase().includes(q) ||
           (t.reporter_name ?? '').toLowerCase().includes(q)),
     )
-  }, [tabBaseItems, query, filterReporter, user?.id, filterPriority, filterStatus])
+  }, [tabBaseItems, query, filterReporter, user?.id, filterPriority, filterStatus, filterStartDate])
 
   const summaryData = useMemo(() => buildSummaryFromTasks(filtered), [filtered])
 
@@ -453,6 +455,8 @@ export default function MyTasksPage() {
           onFilterPriorityChange={setFilterPriority}
           filterStatus={filterStatus}
           onFilterStatusChange={setFilterStatus}
+          startDateFilter={filterStartDate}
+          onStartDateFilterChange={setFilterStartDate}
           groupBy={groupBy}
           onGroupByChange={setGroupBy}
           showCreateButton={activeTab === 'list' && canCreateTask && mode !== 'interteam' && checkedIn}

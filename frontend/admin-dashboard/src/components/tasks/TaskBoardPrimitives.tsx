@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Filter,
@@ -462,6 +463,8 @@ export function BoardToolbar({
   myDisplayName = 'Admin',
   hasCurrentUser = false,
   showReporterFilter = true,
+  startDateFilter = '',
+  onStartDateFilterChange,
 }: {
   query: string
   onQueryChange: (value: string) => void
@@ -486,6 +489,8 @@ export function BoardToolbar({
   myDisplayName?: string
   hasCurrentUser?: boolean
   showReporterFilter?: boolean
+  startDateFilter?: string
+  onStartDateFilterChange?: (value: string) => void
 }) {
   const [filterOpen, setFilterOpen] = useState(false)
   const [groupOpen, setGroupOpen] = useState(false)
@@ -522,7 +527,7 @@ export function BoardToolbar({
     return found ? `Reported by ${found.name}${found.isMe ? ' (me)' : ''}` : 'Filtered'
   }, [filterReporter, reporters, myDisplayName])
 
-  const hasActiveFilters = filterReporter !== 'ALL' || filterPriority !== 'ALL' || filterStatus !== 'ALL'
+  const hasActiveFilters = filterReporter !== 'ALL' || filterPriority !== 'ALL' || filterStatus !== 'ALL' || Boolean(startDateFilter)
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -653,6 +658,7 @@ export function BoardToolbar({
                   onFilterPriorityChange('ALL')
                   onFilterStatusChange('ALL')
                   onAssigneeChange('ALL')
+                  onStartDateFilterChange?.('')
                 }}
                 className="text-xs font-medium text-[#0c66e4] hover:underline"
               >
@@ -705,6 +711,28 @@ export function BoardToolbar({
             </div>
           )}
         </div>
+
+        {onStartDateFilterChange && (
+          <label className={cn(
+            'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 transition-colors',
+            startDateFilter ? 'border-[#D14E9A] bg-[#fff5fa] text-[#D14E9A]' : 'border-[#dfe1e6] bg-white text-[#626f86]',
+          )}>
+            <CalendarDays size={14} aria-hidden />
+            <span className="whitespace-nowrap text-[12px] font-medium">Start date</span>
+            <input
+              type="date"
+              aria-label="Filter tasks by start date"
+              value={startDateFilter}
+              onChange={(event) => onStartDateFilterChange(event.target.value)}
+              className="min-w-0 bg-transparent text-[12px] text-[#172b4d] outline-none"
+            />
+            {startDateFilter && (
+              <button type="button" aria-label="Clear start date filter" onClick={() => onStartDateFilterChange('')} className="rounded p-0.5 hover:bg-white">
+                <X size={12} aria-hidden />
+              </button>
+            )}
+          </label>
+        )}
       </div>
 
       <div className="flex items-center gap-2">

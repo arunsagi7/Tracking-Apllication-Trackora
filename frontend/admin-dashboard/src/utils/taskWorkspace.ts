@@ -76,9 +76,10 @@ export interface TaskFilters {
   reporter: string
   priority: TaskPriority | ''
   status: TaskStatus | ''
+  startDate: string
 }
 
-export const EMPTY_FILTERS: TaskFilters = { search: '', assignee: '', project: '', reporter: '', priority: '', status: '' }
+export const EMPTY_FILTERS: TaskFilters = { search: '', assignee: '', project: '', reporter: '', priority: '', status: '', startDate: '' }
 
 export function matchesFilters(t: Task, f: TaskFilters, currentUserId?: string): boolean {
   if (f.assignee && t.assigned_to_employee_id !== f.assignee) return false
@@ -87,6 +88,7 @@ export function matchesFilters(t: Task, f: TaskFilters, currentUserId?: string):
   if (f.reporter && f.reporter !== 'MINE' && t.reporter_user_id !== f.reporter) return false
   if (f.priority && t.priority !== f.priority) return false
   if (f.status && t.status !== f.status) return false
+  if (f.startDate && t.start_date?.slice(0, 10) !== f.startDate) return false
   const q = f.search.trim().toLowerCase()
   if (!q) return true
   return [
