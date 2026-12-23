@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Coffee, PauseCircle, PlayCircle, Rocket } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { taskService } from '@/services/taskService'
 import { resumeTaskWithAttendance } from '@/services/taskAttendanceSync'
 import { toUserMessage } from '@/utils/apiError'
 import type { ActiveSession } from '@/types/task'
