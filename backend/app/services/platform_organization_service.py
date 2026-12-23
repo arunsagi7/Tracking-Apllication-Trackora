@@ -15,6 +15,7 @@ from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, SessionStatus, UserRole
 from app.models.organization import Organization
+from app.models.organization_structure_option import OrganizationStructureOption
 from app.models.user import User
 from app.schemas.platform_organization import (
     AccountHistoryEntry,
@@ -374,6 +375,16 @@ class PlatformOrganizationService:
             )
             self.db.add(org)
             self.db.flush()
+
+            for category, names in {
+                "ROLE": ["Employee", "Consultant", "Team Lead", "Manager"],
+                "BUSINESS_UNIT": ["Superbae", "Billiontag"],
+                "FUNCTION": ["Revenue", "Production"],
+            }.items():
+                self.db.add_all([
+                    OrganizationStructureOption(organization_id=org.id, category=category, name=name)
+                    for name in names
+                ])
 
             # 2. Create Initial Admin User
             user = User(

@@ -534,7 +534,7 @@ class TaskReportService:
     def weekly_allocation(
         self, *, week_date: date, employee_id: uuid.UUID | None = None
     ) -> WeeklyAllocationReport:
-        """Weekly due-date allocation, scoped to the signed-in manager's team."""
+        """Actual timer hours by local work date, scoped to the signed-in manager's team."""
         scoped_employees, chosen_employees = self._scoped_employees(employee_id)
         employee_by_id = {employee.id: employee for employee in scoped_employees}
         chosen_ids = [employee.id for employee in chosen_employees]
@@ -547,57 +547,86 @@ class TaskReportService:
         month_start = date(week_date.year, week_date.month, 1)
         month_end = date(week_date.year, week_date.month, calendar.monthrange(week_date.year, week_date.month)[1])
 
-        def allocations(start: date, end: date) -> list[tuple[uuid.UUID, date, WeeklyAllocationTask]]:
-            """(person, day, task) for whole tasks and for each person's share of a shared task."""
-            if not chosen_ids:
-                return []
-            window = (Task.organization_id == self.org, _due_between(start, end))
-            order = (Task.due_date, Task.assigned_date, Task.created_at)
-            rows = [(task, None) for task in self.db.scalars(
-                select(Task).where(*window, Task.assigned_to_employee_id.in_(chosen_ids)).order_by(*order))]
-            rows += [(task, share) for share, task in self.db.execute(
-                select(TaskAssignment, Task).join(Task, Task.id == TaskAssignment.task_id)
-                .where(*window, TaskAssignment.employee_id.in_(chosen_ids)).order_by(*order))]
-            result = []
-            for task, share in rows:
-                person_id = share.employee_id if share else task.assigned_to_employee_id
-                result.append((person_id, task.due_date or task.assigned_date, WeeklyAllocationTask(
-                    id=task.id, assignment_id=share.id if share else None,
-                    task_code=task.task_code, sub_task_code=task.sub_task_code, task_name=task.task_name,
-                    allotted_time=float((share or task).allotted_time or 0),
-                    assignee_name=_full_name(employee_by_id[person_id]),
-                    priority=task.priority, status=(share or task).status,
-                )))
-            return result
+        # Timer sessions are split at organization-local midnight. This means work done
+        # yesterday stays on yesterday even when the task is due today.
+        tz = self._rules().tz
+        range_start = min(week_start, month_start)
+        range_end = max(week_end, month_end)
+        range_start_utc = datetime.combine(range_start, time.min, tzinfo=tz).astimezone(UTC)
+        range_end_utc = datetime.combine(range_end + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
+        tracked_seconds: dict[tuple[uuid.UUID, date, uuid.UUID], int] = defaultdict(int)
+        task_by_id: dict[uuid.UUID, Task] = {}
+        if chosen_ids:
+            now = clock.utcnow()
+            sessions = self.db.execute(
+                select(TimerSession, Task)
+                .join(Task, Task.id == TimerSession.task_id)
+                .where(
+                    TimerSession.organization_id == self.org,
+                    TimerSession.employee_id.in_(chosen_ids),
+                    Task.organization_id == self.org,
+                    TimerSession.start_time < range_end_utc,
+                    or_(TimerSession.end_time.is_(None), TimerSession.end_time > range_start_utc),
+                )
+            ).all()
+            for session, task in sessions:
+                task_by_id[task.id] = task
+                start_at = session.start_time
+                end_at = session.end_time or now
+                if start_at.tzinfo is None:
+                    start_at = start_at.replace(tzinfo=UTC)
+                if end_at.tzinfo is None:
+                    end_at = end_at.replace(tzinfo=UTC)
+                start_at = max(start_at.astimezone(UTC), range_start_utc)
+                end_at = min(end_at.astimezone(UTC), range_end_utc)
+                cursor = start_at
+                while cursor < end_at:
+                    local_cursor = cursor.astimezone(tz)
+                    local_day = local_cursor.date()
+                    next_midnight = datetime.combine(local_day + timedelta(days=1), time.min, tzinfo=tz)
+                    boundary = min(end_at, next_midnight.astimezone(UTC))
+                    seconds = max(0, int((boundary - cursor).total_seconds()))
+                    tracked_seconds[(session.employee_id, local_day, task.id)] += seconds
+                    cursor = boundary
 
-        tasks = allocations(week_start, week_end)
-        month_tasks = allocations(month_start, month_end)
+        def tasks_for_day(person_ids: list[uuid.UUID], day: date) -> list[WeeklyAllocationTask]:
+            result = []
+            for (person_id, task_day, task_id), seconds in tracked_seconds.items():
+                if task_day != day or person_id not in person_ids or seconds <= 0:
+                    continue
+                task = task_by_id[task_id]
+                result.append(WeeklyAllocationTask(
+                    id=task.id, task_code=task.task_code, sub_task_code=task.sub_task_code,
+                    task_name=task.task_name, allotted_time=float(task.allotted_time or 0),
+                    tracked_hours=round(seconds / 3600, 2),
+                    assignee_name=_full_name(employee_by_id[person_id]),
+                    priority=task.priority, status=task.status,
+                ))
+            return sorted(result, key=lambda item: (item.assignee_name.lower(), item.task_code))
+
         weekly_dates = [week_start + timedelta(days=i) for i in range(7)]
-        tasks_by_employee_day: dict[tuple[uuid.UUID, date], list[WeeklyAllocationTask]] = defaultdict(list)
-        for person_id, task_day, item in tasks:
-            tasks_by_employee_day[(person_id, task_day)].append(item)
 
         employee_days: list[WeeklyAllocationEmployeeDay] = []
         for employee in chosen_employees:
             full_name = f"{employee.first_name} {employee.last_name or ''}".strip()
             department = employee.department.name if employee.department else ""
             for day in weekly_dates:
-                day_tasks = tasks_by_employee_day.get((employee.id, day), [])
+                person_tasks = tasks_for_day([employee.id], day)
                 employee_days.append(WeeklyAllocationEmployeeDay(
                     employee_id=employee.id, employee_name=full_name, department=department,
                     date=day, day_name=day.strftime("%a"), full_day_name=day.strftime("%A"),
                     is_working_day=day.weekday() in working_weekdays,
-                    assigned_hours=round(sum(task.allotted_time for task in day_tasks), 2),
+                    assigned_hours=round(sum(task.tracked_hours for task in person_tasks), 2),
                     target_hours=hours_per_day if day.weekday() in working_weekdays else 0.0,
-                    task_count=len(day_tasks), tasks=day_tasks,
+                    task_count=len(person_tasks), tasks=person_tasks,
                 ))
 
         employee_count = len(chosen_employees)
         total_working_days = sum(day.weekday() in working_weekdays for day in weekly_dates)
         day_rows: list[WeeklyAllocationDay] = []
         for day in weekly_dates:
-            day_tasks = [item for _, task_day, item in tasks if task_day == day]
-            assigned = round(sum(task.allotted_time for task in day_tasks), 2)
+            day_tasks = tasks_for_day(chosen_ids, day)
+            assigned = round(sum(task.tracked_hours for task in day_tasks), 2)
             working = day.weekday() in working_weekdays
             target = hours_per_day if working else 0.0
             team_target = round(target * employee_count, 2)
@@ -614,7 +643,10 @@ class TaskReportService:
         weekly_assigned = round(sum(row.assigned_hours for row in day_rows), 2)
         weekly_capacity = round(hours_per_day * total_working_days * employee_count, 2)
         month_working_days = scheduled_workdays(week_date.year, week_date.month, working_weekdays)
-        month_assigned = round(sum(item.allotted_time for _, _, item in month_tasks), 2)
+        month_assigned = round(sum(
+            seconds / 3600 for (person_id, task_day, _), seconds in tracked_seconds.items()
+            if month_start <= task_day <= month_end and person_id in chosen_ids
+        ), 2)
         month_capacity = round(hours_per_day * month_working_days * employee_count, 2)
         days_meeting_target = sum(
             row.is_working_day and (row.average_assigned_hours if aggregate else row.assigned_hours) >= hours_per_day

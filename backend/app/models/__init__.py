@@ -5,8 +5,10 @@ from app.models.analytics import AnalyticsSettings, ApplicationCategory, Applica
 from app.models.attendance import Attendance, BreakSession, OrganizationAttendanceSettings, WorkSession
 from app.models.department import Department
 from app.models.employee import Employee
+from app.models.employee_document import EmployeeDocument
 from app.models.enums import ActivityState, AttendanceStatus, EmploymentStatus, SessionStatus, UserRole
 from app.models.organization import Organization
+from app.models.organization_structure_option import OrganizationStructureOption
 from app.models.room import (
     GuestAccessGrant, GuestRoomAccessRequest, Room, RoomAllowedMember,
     RoomJoinRequest, RoomKnockRequest, RoomLock, RoomType,
@@ -37,5 +39,5 @@ __all__ = [
     "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
     "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest", "Screenshot", "ScreenshotAccessEvent",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
-    "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "RecurringTaskDefinition", "TaskPriority", "TaskQuality", "TaskStatus", "TaskProject", "TaskProjectMode", "TaskRequest", "TaskRequestAttachment", "TaskRequestAttachmentKind", "TaskRequestRound", "TaskRequestStatus", "TaskAssignment", "InterTeamWorkflow", "InterTeamStatus", "AdopsFlow", "AdopsFlowStatus", "InterTeamCounter", "TaskWorkSchedule", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SsoHandoffCode", "GuestAccessGrant", "GuestRoomAccessRequest", "Room", "RoomAllowedMember", "RoomJoinRequest", "RoomKnockRequest", "RoomLock", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
+    "EmployeeDocument", "OrganizationStructureOption", "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "RecurringTaskDefinition", "TaskPriority", "TaskQuality", "TaskStatus", "TaskProject", "TaskProjectMode", "TaskRequest", "TaskRequestAttachment", "TaskRequestAttachmentKind", "TaskRequestRound", "TaskRequestStatus", "TaskAssignment", "InterTeamWorkflow", "InterTeamStatus", "AdopsFlow", "AdopsFlowStatus", "InterTeamCounter", "TaskWorkSchedule", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SsoHandoffCode", "GuestAccessGrant", "GuestRoomAccessRequest", "Room", "RoomAllowedMember", "RoomJoinRequest", "RoomKnockRequest", "RoomLock", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
 ]

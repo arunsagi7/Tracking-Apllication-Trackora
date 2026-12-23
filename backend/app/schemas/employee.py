@@ -1,5 +1,6 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
@@ -16,6 +17,105 @@ EmployeeCode = Annotated[
 ]
 Name = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 Designation = Annotated[str, StringConstraints(min_length=1, max_length=120)]
+
+
+class EmployeeExperienceEntry(InputModel):
+    title: str = Field(min_length=1, max_length=150)
+    employment_type: Literal["FULL_TIME", "PART_TIME", "CONTRACT", "TEMPORARY", "INTERNSHIP", "OTHER"] | None = None
+    company_name: str = Field(min_length=1, max_length=150)
+    location: str | None = Field(default=None, max_length=150)
+    start_date: date | None = None
+    end_date: date | None = None
+    currently_working: bool = False
+    description: str | None = Field(default=None, max_length=2000)
+
+
+class EmployeeEducationEntry(InputModel):
+    school: str = Field(min_length=1, max_length=150)
+    degree: str | None = Field(default=None, max_length=150)
+    field_of_study: str | None = Field(default=None, max_length=150)
+    start_date: date | None = None
+    end_date: date | None = None
+    grade: str | None = Field(default=None, max_length=80)
+    activities: str | None = Field(default=None, max_length=1000)
+
+
+class EmployeeProfileData(InputModel):
+    """HR profile fields kept separate from the core login and directory identity."""
+
+    business_unit: str | None = Field(default=None, max_length=120)
+    organization_role: str | None = Field(default=None, max_length=120)
+    personal_email: EmailStr | None = None
+    business_function: str | None = Field(default=None, max_length=120)
+    level: str | None = Field(default=None, max_length=80)
+    ctc: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    bt_tenure: str | None = Field(default=None, max_length=80)
+    aadhar_name: str | None = Field(default=None, max_length=150)
+    aadhar_number: str | None = Field(default=None, max_length=32)
+    pan_name: str | None = Field(default=None, max_length=150)
+    pan_number: str | None = Field(default=None, max_length=20)
+    engagement: Literal["CONTRACT", "FULL_TIME", "PART_TIME"] | None = None
+    laptop_details: str | None = Field(default=None, max_length=500)
+    work_location: str | None = Field(default=None, max_length=150)
+    probation_period_days: int | None = Field(default=None, ge=0, le=3650)
+    probation_end_date: date | None = None
+    confirmation_date: date | None = None
+    confirmation_status: Literal["PENDING", "CONFIRMED", "NOT_REQUIRED"] | None = None
+    training_period_days: int | None = Field(default=None, ge=0, le=3650)
+    actual_date_of_birth: date | None = None
+    certified_date_of_birth: date | None = None
+    gender: Literal["FEMALE", "MALE", "NON_BINARY", "OTHER", "PREFER_NOT_TO_SAY"] | None = None
+    blood_group: Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] | None = None
+    emergency_contact: str | None = Field(default=None, max_length=32)
+    emergency_contact_relationship: str | None = Field(default=None, max_length=80)
+    marital_status: Literal["SINGLE", "MARRIED", "DIVORCED", "WIDOWED", "OTHER"] | None = None
+    present_address: str | None = Field(default=None, max_length=1000)
+    permanent_address: str | None = Field(default=None, max_length=1000)
+    education_ug: str | None = Field(default=None, max_length=250)
+    education_pg: str | None = Field(default=None, max_length=250)
+    experience_history: list[EmployeeExperienceEntry] = Field(default_factory=list, max_length=50)
+    education_history: list[EmployeeEducationEntry] = Field(default_factory=list, max_length=50)
+    fathers_name: str | None = Field(default=None, max_length=150)
+    spouse_name: str | None = Field(default=None, max_length=150)
+    fathers_occupation: str | None = Field(default=None, max_length=150)
+    spouse_occupation: str | None = Field(default=None, max_length=150)
+    nationality: str | None = Field(default=None, max_length=80)
+    religion: str | None = Field(default=None, max_length=80)
+    community: str | None = Field(default=None, max_length=80)
+    driving_license_number: str | None = Field(default=None, max_length=40)
+    passport_number: str | None = Field(default=None, max_length=32)
+    pf_eligible: bool | None = None
+    pf_number: str | None = Field(default=None, max_length=32)
+    uan_number: str | None = Field(default=None, max_length=32)
+    esi_number: str | None = Field(default=None, max_length=32)
+    bank_account_name: str | None = Field(default=None, max_length=150)
+    bank_account_number: str | None = Field(default=None, max_length=40)
+    bank_ifsc: str | None = Field(default=None, max_length=20)
+    total_experience_years: Decimal | None = Field(default=None, ge=0, max_digits=5, decimal_places=2)
+    relevant_experience_years: Decimal | None = Field(default=None, ge=0, max_digits=5, decimal_places=2)
+    designation_at_joining: str | None = Field(default=None, max_length=120)
+    referred_by: str | None = Field(default=None, max_length=150)
+    food_preference: Literal["VEG", "NON_VEG"] | None = None
+    date_of_exit: date | None = None
+
+    @model_validator(mode="after")
+    def _derive_probation_end(self) -> "EmployeeProfileData":
+        return self
+
+
+class EmployeeDocumentUpload(InputModel):
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: Literal["application/pdf", "image/jpeg", "image/png"]
+    content_base64: str = Field(min_length=1, max_length=7_000_000)
+
+
+class EmployeeDocumentResponse(ORMModel):
+    id: uuid.UUID
+    document_type: Literal["AADHAR", "PAN"]
+    filename: str
+    content_type: str
+    size_bytes: int
+    created_at: datetime
 
 
 class EmployeeCreate(InputModel):
@@ -38,6 +138,9 @@ class EmployeeCreate(InputModel):
     employment_status: EmploymentStatus = EmploymentStatus.ACTIVE
     role: UserRole = UserRole.EMPLOYEE
     password: SecretStr | None = None
+    profile_data: EmployeeProfileData = Field(default_factory=EmployeeProfileData)
+    aadhar_document: EmployeeDocumentUpload | None = None
+    pan_document: EmployeeDocumentUpload | None = None
 
     @field_validator("email")
     @classmethod
@@ -72,6 +175,9 @@ class EmployeeUpdate(InputModel):
     phone: Phone | None = None
     date_of_joining: date | None = None
     employment_status: EmploymentStatus | None = None
+    profile_data: EmployeeProfileData | None = None
+    aadhar_document: EmployeeDocumentUpload | None = None
+    pan_document: EmployeeDocumentUpload | None = None
 
     @field_validator("role")
     @classmethod
@@ -109,6 +215,12 @@ class EmployeeResponse(ORMModel):
     updated_at: datetime
     user: UserResponse
     department: DepartmentResponse | None
+
+
+class EmployeeAdminProfileResponse(ORMModel):
+    employee_id: uuid.UUID
+    profile_data: EmployeeProfileData
+    documents: list[EmployeeDocumentResponse]
 
 
 class EmployeeBulkItem(InputModel):

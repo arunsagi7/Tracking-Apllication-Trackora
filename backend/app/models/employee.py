@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    JSON,
     Index,
     String,
     UniqueConstraint,
@@ -71,6 +72,7 @@ class Employee(TimestampMixin, Base):
     employment_status: Mapped[EmploymentStatus] = mapped_column(
         Enum(EmploymentStatus, name="employment_status"), default=EmploymentStatus.ACTIVE
     )
+    profile_data: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
 
     organization: Mapped["Organization"] = relationship(back_populates="employees")
     user: Mapped["User"] = relationship(back_populates="employee", foreign_keys=[user_id])

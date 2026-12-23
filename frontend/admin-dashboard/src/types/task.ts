@@ -556,6 +556,7 @@ export interface WeeklyAllocationTask {
   sub_task_code: string | null
   task_name: string
   allotted_time: number
+  tracked_hours: number
   assignee_name: string
   priority: TaskPriority
   status: TaskStatus

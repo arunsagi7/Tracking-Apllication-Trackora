@@ -147,6 +147,7 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY_ID: str | None = None
     S3_SECRET_ACCESS_KEY: SecretStr | None = None
     S3_SCREENSHOT_BUCKET: str | None = None
+    LOCAL_OBJECT_STORAGE_DIR: Path = BACKEND_DIR / ".local-object-storage"
 
     # Work-session screenshots. OFF unless an organization's slug is listed here (comma separated). Listing one
     # changes that organization's monitoring policy version, so each employee must accept the new wording before

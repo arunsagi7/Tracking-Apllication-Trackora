@@ -1,6 +1,10 @@
 import uuid
+import base64
+import binascii
 from collections.abc import Sequence
+from datetime import timedelta
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -8,6 +12,7 @@ from app.core.exceptions import BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password
 from app.models.department import Department
 from app.models.employee import Employee
+from app.models.employee_document import EmployeeDocument
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.user import User
 from app.repositories.department_repository import DepartmentRepository
@@ -19,7 +24,11 @@ from app.schemas.employee import (
     EmployeeBulkRowResult,
     EmployeeCreate,
     EmployeeUpdate,
+    EmployeeAdminProfileResponse,
+    EmployeeDocumentResponse,
+    EmployeeProfileData,
 )
+from app.integrations import storage
 
 
 class EmployeeService:
@@ -98,20 +107,107 @@ class EmployeeService:
             password_hash=hash_password(data.password.get_secret_value()) if data.password else None,
             role=data.role,
         )
-        fields = data.model_dump(exclude={"email", "role", "password"})
+        profile_data = self._profile_data(data.profile_data, data.date_of_joining)
+        fields = data.model_dump(exclude={"email", "role", "password", "profile_data", "aadhar_document", "pan_document"})
         self.users.add(user)
         return self.employees.add(
-            Employee(organization_id=self.organization_id, user_id=user.id, **fields)
+            Employee(organization_id=self.organization_id, user_id=user.id, profile_data=profile_data, **fields)
         )
+
+    @staticmethod
+    def _profile_data(profile: EmployeeProfileData, joining_date) -> dict[str, object]:
+        data = profile.model_dump(mode="json")
+        days = profile.probation_period_days
+        data["probation_end_date"] = (
+            (joining_date + timedelta(days=days)).isoformat()
+            if joining_date is not None and days is not None else None
+        )
+        return data
+
+    def _upload_document(self, employee: Employee, document_type: str, upload) -> tuple[str, str | None]:
+        try:
+            content = base64.b64decode(upload.content_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise BusinessRuleError("The uploaded document could not be decoded.") from exc
+        if not content or len(content) > 5 * 1024 * 1024:
+            raise BusinessRuleError("Employee documents must be smaller than 5 MB.")
+        key = f"employee-documents/{self.organization_id}/{employee.id}/{document_type}/{uuid.uuid4()}"
+        storage.put(key, content)
+        document = EmployeeDocument(
+            organization_id=self.organization_id, employee_id=employee.id,
+            document_type=document_type, filename=upload.filename,
+            content_type=upload.content_type, size_bytes=len(content), object_key=key,
+        )
+        self.db.add(document)
+        return key, None
+
+    @staticmethod
+    def _delete_storage_keys(keys: Sequence[str]) -> None:
+        for key in keys:
+            try:
+                storage.delete(key)
+            except Exception:  # object cleanup is best-effort after the database outcome is known
+                pass
+
+    def admin_profile(self, employee_id: uuid.UUID) -> EmployeeAdminProfileResponse:
+        employee = self.get(employee_id)
+        documents = self.db.scalars(select(EmployeeDocument).where(
+            EmployeeDocument.organization_id == self.organization_id,
+            EmployeeDocument.employee_id == employee.id,
+        )).all()
+        return EmployeeAdminProfileResponse(
+            employee_id=employee.id,
+            profile_data=EmployeeProfileData.model_validate(employee.profile_data or {}),
+            documents=[EmployeeDocumentResponse.model_validate(document) for document in documents],
+        )
+
+    def upload_document(self, employee_id: uuid.UUID, document_type: str, upload) -> EmployeeDocumentResponse:
+        employee = self.get(employee_id)
+        new_key, old_key = self._upload_document(employee, document_type, upload)
+        try:
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            self._delete_storage_keys([new_key])
+            raise
+        if old_key:
+            self._delete_storage_keys([old_key])
+        document = self.db.scalar(select(EmployeeDocument).where(
+            EmployeeDocument.organization_id == self.organization_id,
+            EmployeeDocument.employee_id == employee.id,
+            EmployeeDocument.document_type == document_type,
+        ))
+        return EmployeeDocumentResponse.model_validate(document)
+
+    def download_document(self, employee_id: uuid.UUID, document_id: uuid.UUID) -> tuple[EmployeeDocument, bytes]:
+        self.get(employee_id)
+        document = self.db.scalar(select(EmployeeDocument).where(
+            EmployeeDocument.id == document_id,
+            EmployeeDocument.organization_id == self.organization_id,
+            EmployeeDocument.employee_id == employee_id,
+        ))
+        if document is None:
+            raise NotFoundError("Employee document not found")
+        return document, storage.get(document.object_key)
 
     # -- operations --------------------------------------------------------------
     def create(self, data: EmployeeCreate) -> Employee:
+        uploaded_keys: list[str] = []
         try:
             employee = self._create_in_session(data)
+            for document_type, upload in (("AADHAR", data.aadhar_document), ("PAN", data.pan_document)):
+                if upload is not None:
+                    new_key, _ = self._upload_document(employee, document_type, upload)
+                    uploaded_keys.append(new_key)
             self.db.commit()
         except IntegrityError as exc:  # lost a race against another request
             self.db.rollback()
+            self._delete_storage_keys(uploaded_keys)
             raise ConflictError("Employee code or email already exists in this organization") from exc
+        except Exception:
+            self.db.rollback()
+            self._delete_storage_keys(uploaded_keys)
+            raise
         return self.get(employee.id)
 
     def bulk_create(self, data: EmployeeBulkRequest) -> EmployeeBulkResponse:
@@ -215,6 +311,13 @@ class EmployeeService:
     def update(self, employee_id: uuid.UUID, data: EmployeeUpdate) -> Employee:
         employee = self.get(employee_id)
         changes = data.model_dump(exclude_unset=True)
+        uploads = {key: changes.pop(key, None) for key in ("aadhar_document", "pan_document")}
+        profile = changes.pop("profile_data", None)
+        if profile is not None:
+            changes["profile_data"] = self._profile_data(
+                EmployeeProfileData.model_validate(profile),
+                changes.get("date_of_joining", employee.date_of_joining),
+            )
         new_role = changes.pop("role", None)
         effective_role = new_role if new_role is not None else employee.user.role
 
@@ -247,11 +350,25 @@ class EmployeeService:
 
         for field, value in changes.items():
             setattr(employee, field, value)
+        new_keys: list[str] = []
+        old_keys: list[str] = []
         try:
+            for document_type, upload in (("AADHAR", uploads["aadhar_document"]), ("PAN", uploads["pan_document"])):
+                if upload is not None:
+                    new_key, old_key = self._upload_document(employee, document_type, upload)
+                    new_keys.append(new_key)
+                    if old_key:
+                        old_keys.append(old_key)
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
+            self._delete_storage_keys(new_keys)
             raise ConflictError("Employee code or TL order is already in use in this organization/department") from exc
+        except Exception:
+            self.db.rollback()
+            self._delete_storage_keys(new_keys)
+            raise
+        self._delete_storage_keys(old_keys)
         self.db.expire(employee)  # reload relationships (department / reporter may have changed)
         return self.get(employee_id)
 
@@ -259,12 +376,17 @@ class EmployeeService:
         """Deletes the employee profile and the login identity that was created with it."""
         employee = self.get(employee_id)
         user = employee.user
+        document_keys = list(self.db.scalars(select(EmployeeDocument.object_key).where(
+            EmployeeDocument.organization_id == self.organization_id,
+            EmployeeDocument.employee_id == employee.id,
+        )).all())
         try:
             self.employees.clear_reports_to(self.organization_id, user.id)
             self.employees.delete(employee)
             if user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.MANAGER, UserRole.TEAM_LEAD):
                 self.users.delete(user)
             self.db.commit()
+            self._delete_storage_keys(document_keys)
         except IntegrityError:
             # Attendance history references the employee: keep the records, deactivate instead.
             self.db.rollback()

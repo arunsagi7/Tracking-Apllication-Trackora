@@ -1,14 +1,19 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Response, status
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import AdminDep, AuthServiceDep, CurrentUserDep, EmployeeServiceDep, ManagerDep, TeamDirectoryDep, PaginationDep
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.enums import EmploymentStatus, UserRole
 from app.schemas.auth import MessageResponse, SetPasswordRequest
 from app.schemas.common import Page
-from app.schemas.employee import EmployeeBulkRequest, EmployeeBulkResponse, EmployeeCreate, EmployeeResponse, EmployeeUpdate
+from app.schemas.employee import (
+    EmployeeAdminProfileResponse, EmployeeBulkRequest, EmployeeBulkResponse, EmployeeCreate,
+    EmployeeDocumentResponse, EmployeeDocumentUpload, EmployeeResponse, EmployeeUpdate,
+)
 from app.services.access_policy import MANAGER_EDITABLE_FIELDS, can_view_employee, manager_department_id
 
 router = APIRouter()
@@ -63,6 +68,34 @@ def get_my_profile(user: CurrentUserDep, service: EmployeeServiceDep):
     if user.employee is None:
         raise NotFoundError("This account has no employee profile")
     return service.get(user.employee.id)
+
+
+@router.get("/{employee_id}/profile", response_model=EmployeeAdminProfileResponse, summary="Get private HR profile details (ADMIN)")
+def get_employee_profile(employee_id: uuid.UUID, _: AdminDep, service: EmployeeServiceDep):
+    return service.admin_profile(employee_id)
+
+
+@router.post("/{employee_id}/documents/{document_type}", response_model=EmployeeDocumentResponse,
+             status_code=status.HTTP_201_CREATED, summary="Upload an encrypted employee identity document (ADMIN)")
+def upload_employee_document(
+    employee_id: uuid.UUID,
+    document_type: Literal["AADHAR", "PAN"],
+    data: EmployeeDocumentUpload,
+    _: AdminDep,
+    service: EmployeeServiceDep,
+):
+    return service.upload_document(employee_id, document_type, data)
+
+
+@router.get("/{employee_id}/documents/{document_id}/download", summary="Download an employee identity document (ADMIN)")
+def download_employee_document(employee_id: uuid.UUID, document_id: uuid.UUID, _: AdminDep, service: EmployeeServiceDep):
+    document, content = service.download_document(employee_id, document_id)
+    filename = quote(document.filename)
+    return StreamingResponse(
+        iter([content]),
+        media_type=document.content_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
 
 
 @router.get("/{employee_id}", response_model=EmployeeResponse, summary="Get an employee")
