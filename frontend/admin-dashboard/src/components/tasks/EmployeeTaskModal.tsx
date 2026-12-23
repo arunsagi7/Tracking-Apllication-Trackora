@@ -8,6 +8,7 @@ import { TaskSessions } from '@/components/tasks/TaskSessions'
 import { TaskStatusBadge } from '@/components/tasks/TaskStatusBadge'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
+import { pauseTaskForAttendanceBreak, resumeTaskWithAttendance } from '@/services/taskAttendanceSync'
 import { toUserMessage } from '@/utils/apiError'
 import { formatHours, taskCodeLabel, TASK_PRIORITY_LABELS } from '@/utils/task'
 import type { Task } from '@/types/task'
@@ -137,7 +138,9 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
             <>
               <Button variant="secondary" onClick={() => { setPausing(false); setActionError(null) }} disabled={busy}>Back</Button>
               <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy}
-                onClick={() => void run(() => taskService.pause(task.id, breakOption ? { break_option: breakOption } : {}))}>
+                onClick={() => void run(() => breakOption
+                  ? pauseTaskForAttendanceBreak(task.id, { pause_type: 'BREAK', break_option: breakOption })
+                  : taskService.pause(task.id, { pause_type: 'ANOTHER_REASON', reason: 'Paused' }))}>
                 {busy ? 'Pausing…' : 'Confirm pause'}
               </Button>
             </>
@@ -147,7 +150,7 @@ export function EmployeeTaskModal({ taskId, onClose, onChanged }: { taskId: stri
                 <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy} onClick={() => void run(() => taskService.start(task.id))}>Start</Button>
               )}
               {task.status === 'PAUSED' && (
-                <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy} onClick={() => void run(() => taskService.resume(task.id))}>Resume</Button>
+                <Button variant="primary" className="!bg-[#D14E9A] hover:!bg-[#B83681]" disabled={busy} onClick={() => void run(() => resumeTaskWithAttendance(task.id))}>Resume</Button>
               )}
               {task.status === 'IN_PROGRESS' && (
                 <Button variant="secondary" disabled={busy} onClick={() => setPausing(true)}>Pause</Button>
