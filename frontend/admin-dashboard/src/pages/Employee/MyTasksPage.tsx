@@ -29,6 +29,7 @@ import {
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { TrelloView } from '@/components/tasks/TaskViews'
 import { InterTeamCreateModal } from '@/components/tasks/InterTeamCreateModal'
+import { TaskToast } from '@/components/tasks/TaskToast'
 import { RecurringScheduleTab } from '@/components/tasks/RecurringScheduleTab'
 import { attendanceService } from '@/services/attendanceService'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
@@ -134,6 +135,14 @@ export default function MyTasksPage() {
   const [editingTask, setEditingTask] = useState<Task | null>(null)
 
   const list = useRemote(`task-workspace-${scope}-${mode}`, () => taskService.workspace({ scope, mode }))
+  const interTeamOutcomeBucket = mode === 'interteam' && (activeTab === 'submitted' || activeTab === 'completed')
+    ? activeTab
+    : undefined
+  const interTeamOutcomeList = useRemote(
+    `task-workspace-${scope}-interteam-${interTeamOutcomeBucket ?? 'inactive'}`,
+    () => taskService.workspace({ scope, mode: 'interteam', bucket: interTeamOutcomeBucket }),
+    Boolean(interTeamOutcomeBucket),
+  )
   const externalList = useRemote(
     `task-workspace-external-${scope}-${mode}`,
     () => taskService.workspace({ scope, mode, bucket: 'external' }),
@@ -240,7 +249,7 @@ export default function MyTasksPage() {
   const tabBaseItems = useMemo(() => {
     if (activeTab === 'external') return externalTasks
     if (activeTab === 'review') return reviewTasks
-    const nonExternal = allTasks
+    const nonExternal = interTeamOutcomeBucket ? (interTeamOutcomeList.data ?? []) : allTasks
     const tab = activeTab
     if (tab === 'submitted') {
       return nonExternal.filter((t) => t.status === 'SUBMITTED' || t.status === 'RESUBMITTED')
@@ -263,7 +272,7 @@ export default function MyTasksPage() {
       )
     }
     return nonExternal
-  }, [allTasks, externalTasks, reviewTasks, activeTab, filterStatus])
+  }, [allTasks, externalTasks, reviewTasks, activeTab, filterStatus, interTeamOutcomeBucket, interTeamOutcomeList.data])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -300,6 +309,7 @@ export default function MyTasksPage() {
 
   const refresh = () => {
     list.reload()
+    if (interTeamOutcomeBucket) interTeamOutcomeList.reload()
     if (visibleTabKeys.includes('external')) externalList.reload()
     if (visibleTabKeys.includes('review')) reviewList.reload()
     if (mode !== 'interteam') projectCatalog.reload()
@@ -401,12 +411,7 @@ export default function MyTasksPage() {
           </div>
         )}
 
-        {notice && (
-          <div role="status" className="flex items-center justify-between rounded-lg border border-[#bbf7d0] bg-[#f0fdf4] px-3.5 py-2.5 text-sm font-medium text-[#15803d]">
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice(null)} className="text-xs font-semibold hover:underline">Dismiss</button>
-          </div>
-        )}
+        <TaskToast message={notice} onClose={() => setNotice(null)} />
 
         {/* Workspace View Tabs */}
         <nav
@@ -460,8 +465,10 @@ export default function MyTasksPage() {
         />
 
         {/* Content */}
-        {list.loading && !list.data ? (
+        {(list.loading && !list.data) || (interTeamOutcomeBucket && interTeamOutcomeList.loading && !interTeamOutcomeList.data) ? (
           <p className="px-6 py-10 text-center text-sm text-ink-muted">Loading…</p>
+        ) : interTeamOutcomeBucket && interTeamOutcomeList.error ? (
+          <p role="alert" className="px-6 py-10 text-center text-sm text-rose-600">{interTeamOutcomeList.error}</p>
         ) : list.error ? (
           <p className="px-6 py-10 text-center text-sm text-rose-600">{list.error}</p>
         ) : (
@@ -621,7 +628,7 @@ export default function MyTasksPage() {
             task={editingTask}
             recurring={mode === 'recurring'}
             onClose={() => setEditingTask(null)}
-            onSaved={() => { setEditingTask(null); refresh() }}
+            onSaved={() => { setEditingTask(null); refresh(); setNotice('Task updated successfully') }}
           />
         )}
 
@@ -658,6 +665,7 @@ export default function MyTasksPage() {
               setCreating(false)
               setCreatingProject('')
               refresh()
+              setNotice(mode === 'recurring' ? 'Recurring task created successfully' : 'Task created successfully')
             }}
           />
         )}
