@@ -43,7 +43,13 @@ def team_lead_board_clause(organization_id: uuid.UUID, department_id: uuid.UUID,
             TaskAssignment.task_id == Task.id,
             TaskAssignment.employee_id == lead_employee_id,
         ).exists()
-        return clause & (Task.created_by_user_id.is_(None) | (Task.created_by_user_id != lead_user_id)) \
+        # Keep a lead's ordinary self-created work in their personal workspace, but show
+        # recurring occurrences on the department board so the lead can see the schedules
+        # they created for department members alongside the rest of the team's workload.
+        return clause & (
+            Task.created_by_user_id.is_(None) | (Task.created_by_user_id != lead_user_id)
+            | Task.recurring_source_id.is_not(None)
+        ) \
             & (Task.assigned_to_employee_id.is_(None) | (Task.assigned_to_employee_id != lead_employee_id)) \
             & ~shared_with_lead
     return clause & or_(Task.reporter_user_id == lead_user_id, Task.created_by_user_id == lead_user_id)
