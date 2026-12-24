@@ -127,10 +127,18 @@ class TaskWorkspaceService(TaskService):
                 if department_id is not None:
                     own_unassigned = own_unassigned & (Task.department_id == department_id)
                 # HRMS: work the lead is the reporter of also reaches them, wherever it sits.
-                conditions.append(
+                team_tasks = (
                     (Task.assigned_to_employee_id == me.id) | Task.assigned_to_employee_id.in_(reports)
                     | team_shares | own_unassigned | (Task.reporter_user_id == self.user.id)
                 )
+                # Recurring schedules are managed at department level. Include all occurrences
+                # from the lead's department so each TL sees work created by another TL for a
+                # department member, even when that member reports to a different lead.
+                if mode == "recurring":
+                    team_tasks = team_tasks | (
+                        Task.recurring_source_id.is_not(None) & (Task.department_id == me.department_id)
+                    )
+                conditions.append(team_tasks)
             else:
                 # Keep unassigned tasks created by the current user in their own workspace.
                 # Removing a self-assignment should move a task to Backlog, not make it disappear.
