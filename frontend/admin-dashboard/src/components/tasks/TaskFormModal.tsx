@@ -407,7 +407,7 @@ export function TaskFormModal({ task, defaults, extraEmployees = [], recurring =
   const options = mergedEmployees.filter((e) =>
     e.employment_status !== 'INACTIVE' &&
     (!form.department_id || e.department_id === form.department_id) &&
-    ((!selfAssignOnly && currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT') || e.id === currentUser?.employee_id),
+    ((!selfAssignOnly && currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT' && currentUser?.role !== 'ACCOUNTANT') || e.id === currentUser?.employee_id),
   )
   const selectedAssignee = options.find((e) => e.id === form.assigned_to_employee_id)
   const currentEmployee = options.find((e) => e.user_id === currentUser?.id)

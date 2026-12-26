@@ -65,7 +65,7 @@ def cross_department_clause():
         .join(creator_employee, creator_employee.user_id == creator.id)
         .where(
             creator.id == Task.created_by_user_id,
-            creator.role.in_((UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.TEAM_LEAD)),
+            creator.role.in_((UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT, UserRole.TEAM_LEAD)),
             or_(creator_employee.department_id.is_(None), creator_employee.department_id != Task.department_id),
         )
         .exists()

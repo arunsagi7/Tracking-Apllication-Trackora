@@ -298,7 +298,7 @@ class RoomService:
 
     def list(self, offset: int, limit: int) -> tuple[list[RoomResponse], int]:
         self._purge_expired_rooms()
-        visible_for = self.user.id if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT) else None
+        visible_for = self.user.id if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT) else None
         rows, total = self.repo.list(
             self.organization_id,
             offset,

@@ -10,6 +10,7 @@ class UserRole(StrEnum):
     TEAM_LEAD = "TEAM_LEAD"
     EMPLOYEE = "EMPLOYEE"
     CONSULTANT = "CONSULTANT"
+    ACCOUNTANT = "ACCOUNTANT"
     GUEST = "GUEST"
 
 

@@ -126,7 +126,7 @@ function CustomBarTooltip({
 
 export function WorkTimelineChart() {
   const role = useAuthStore((state) => state.user?.role)
-  const canSelectEmployee = role !== 'EMPLOYEE' && role !== 'CONSULTANT'
+  const canSelectEmployee = role !== 'EMPLOYEE' && role !== 'CONSULTANT' && role !== 'ACCOUNTANT'
   const [selectedDate, setSelectedDate] = useState(() => localIso(new Date()))
   const [viewMode, setViewMode] = useState<'day' | 'week'>('day')
   const [employeeId, setEmployeeId] = useState('')

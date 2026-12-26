@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.api.deps import AdminDep, DepartmentServiceDep, ManagerDep, PaginationDep
+from app.api.deps import AdminDep, DepartmentServiceDep, EmployeeDirectoryDep, ManagerDep, PaginationDep
 from app.core.exceptions import NotFoundError
 from app.models.enums import UserRole
 from app.services.access_policy import manager_department_id
@@ -22,7 +22,7 @@ def create_department(data: DepartmentCreate, _: AdminDep, service: DepartmentSe
 
 @router.get("/", response_model=Page[DepartmentResponse], summary="List departments")
 def list_departments(
-    user: ManagerDep,
+    user: EmployeeDirectoryDep,
     service: DepartmentServiceDep,
     pagination: PaginationDep,
     search: Annotated[
@@ -39,7 +39,7 @@ def list_departments(
 
 
 @router.get("/{department_id}", response_model=DepartmentResponse, summary="Get a department")
-def get_department(department_id: uuid.UUID, user: ManagerDep, service: DepartmentServiceDep):
+def get_department(department_id: uuid.UUID, user: EmployeeDirectoryDep, service: DepartmentServiceDep):
     if user.role == UserRole.MANAGER and department_id != manager_department_id(user):
         raise NotFoundError("Department not found")
     return service.get(department_id)

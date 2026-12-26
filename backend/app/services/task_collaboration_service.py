@@ -124,7 +124,7 @@ class TaskCollaborationService:
             if employee and employee.department_id:
                 department_ids.add(employee.department_id)
             stmt = stmt.where(TaskProject.department_id.in_(department_ids)) if department_ids else stmt.where(TaskProject.department_id.is_(None))
-        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT):
             department_id = self.user.employee.department_id if self.user.employee else None
             stmt = stmt.where(TaskProject.department_id == department_id) if department_id else stmt.where(TaskProject.department_id.is_(None))
         if mode is not None:

@@ -3,17 +3,20 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EmploymentBadge } from '@/components/employees/EmploymentBadge'
 import { employeeService } from '@/services/employeeService'
+import { EmployeeCtcShortcut } from '@/components/employees/EmployeeCtcModal'
 import type { EmployeeRecord } from '@/types/employee'
 import { toUserMessage } from '@/utils/apiError'
 import { fullName } from '@/utils/employee'
 
-const HEADERS = ['Member ID', 'Name', 'Email', 'Department', 'Role', 'Reporting To', 'Password', 'Status', 'Actions']
+const HEADERS = ['Member ID', 'Name', 'Email', 'Department', 'Role', 'Reporting To', 'Password', 'Status', 'CTC', 'Actions']
 
 interface Props {
   employees: EmployeeRecord[]
   canEdit: boolean
   canDelete: boolean
   canResetPassword?: boolean
+  detailBasePath?: string
+  canManageCtc?: boolean
   onEdit: (e: EmployeeRecord) => void
   onDeactivate: (e: EmployeeRecord) => void
   onDelete: (e: EmployeeRecord) => void
@@ -21,7 +24,7 @@ interface Props {
 
 const iconBtn = 'rounded-lg p-1.5 text-ink-muted hover:bg-slate-100 hover:text-ink'
 
-export function EmployeeDirectoryTable({ employees, canEdit, canDelete, canResetPassword = false, onEdit, onDeactivate, onDelete }: Props) {
+export function EmployeeDirectoryTable({ employees, canEdit, canDelete, canResetPassword = false, detailBasePath = '/employees', canManageCtc = false, onEdit, onDeactivate, onDelete }: Props) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[1060px] text-left text-sm">
@@ -33,7 +36,7 @@ export function EmployeeDirectoryTable({ employees, canEdit, canDelete, canReset
             <tr key={e.id} className="hover:bg-slate-50/60">
               <td className="whitespace-nowrap px-3 py-3.5 font-mono text-xs text-ink-muted">{e.employee_code}</td>
               <td className="whitespace-nowrap px-3 py-3.5 font-medium text-ink">
-                <Link to={`/employees/${e.id}`} className="hover:text-brand-700 hover:underline">{fullName(e)}</Link>
+                <Link to={`${detailBasePath}/${e.id}`} className="hover:text-brand-700 hover:underline">{fullName(e)}</Link>
               </td>
               <td className="max-w-[170px] truncate px-3 py-3.5 text-ink-muted" title={e.user.email}>{e.user.email}</td>
               <td className="whitespace-nowrap px-3 py-3.5 text-ink-muted">{e.department?.name ?? '—'}</td>
@@ -41,9 +44,10 @@ export function EmployeeDirectoryTable({ employees, canEdit, canDelete, canReset
               <td className="whitespace-nowrap px-3 py-3.5 text-ink-muted">{e.reports_to_name ? `${e.reports_to_role === 'TEAM_LEAD' ? `TL${e.reports_to_team_lead_order ? `-${e.reports_to_team_lead_order}` : ''}` : e.reports_to_role === 'MANAGER' ? 'Manager' : 'Admin'}: ${e.reports_to_name}` : '—'}</td>
               <td className="whitespace-nowrap px-3 py-3.5"><PasswordResetCell employee={e} canReset={canResetPassword} /></td>
               <td className="whitespace-nowrap px-3 py-3.5"><EmploymentBadge status={e.employment_status} /></td>
+              <td className="whitespace-nowrap px-2 py-2.5">{canManageCtc && e.user.role !== 'CONSULTANT' ? <EmployeeCtcAction employee={e} /> : <span className="text-xs text-ink-faint">—</span>}</td>
               <td className="whitespace-nowrap px-1 py-2.5">
                 <div className="flex items-center">
-                  <Link to={`/employees/${e.id}`} className={iconBtn} aria-label={`View ${fullName(e)}`} title="View profile"><Eye size={16} aria-hidden /></Link>
+                  <Link to={detailBasePath + '/' + e.id} className={iconBtn} aria-label={`View ${fullName(e)}`} title="View profile"><Eye size={16} aria-hidden /></Link>
                   {canEdit && <button type="button" onClick={() => onEdit(e)} className={iconBtn} aria-label={`Edit ${fullName(e)}`} title="Edit"><Pencil size={16} aria-hidden /></button>}
                   {canEdit && e.employment_status !== 'INACTIVE' && (
                     <button type="button" onClick={() => onDeactivate(e)} className={iconBtn} aria-label={`Deactivate ${fullName(e)}`} title="Mark inactive"><UserX size={16} aria-hidden /></button>
@@ -57,6 +61,10 @@ export function EmployeeDirectoryTable({ employees, canEdit, canDelete, canReset
       </table>
     </div>
   )
+}
+
+function EmployeeCtcAction({ employee }: { employee: EmployeeRecord }) {
+  return <EmployeeCtcShortcut employee={employee} />
 }
 
 function PasswordResetCell({ employee, canReset }: { employee: EmployeeRecord; canReset: boolean }) {

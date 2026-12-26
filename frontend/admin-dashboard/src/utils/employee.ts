@@ -25,9 +25,10 @@ export function formatDate(value: string | null): string {
 export function employeePermissions(user: AuthUser | null) {
   const role = user?.role
   const admin = role === 'ADMIN' || role === 'SUPER_ADMIN'
+  const accountant = role === 'ACCOUNTANT'
   const manager = role === 'MANAGER'
   return {
-    canCreate: admin,
+    canCreate: admin || accountant,
     canDelete: admin,
     canResetPassword: admin,
     canEdit: admin || manager,

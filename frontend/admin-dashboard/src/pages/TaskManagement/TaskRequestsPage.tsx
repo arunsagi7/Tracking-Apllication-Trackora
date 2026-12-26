@@ -142,7 +142,7 @@ function RequestRowItem({
 
   const awaitingResponse = isAwaitingResponse(request)
   const reworkCount = request.rounds.length
-  const openTaskPath = role === 'TEAM_LEAD' || role === 'EMPLOYEE' || role === 'CONSULTANT' ? '/me/tasks' : '/tasks/list'
+  const openTaskPath = role === 'TEAM_LEAD' || role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'ACCOUNTANT' ? '/me/tasks' : '/tasks/list'
 
   const requestFiles = request.attachments.filter((f) => f.kind === 'REQUEST')
   const initialResponseFiles = request.attachments.filter((f) => f.kind === 'RESPONSE' && !f.round_id)

@@ -243,6 +243,8 @@ function EmployeeDirectory() {
               canEdit={canEdit}
               canDelete={canDelete}
               canResetPassword={canResetPassword}
+              detailBasePath={user?.role === 'ACCOUNTANT' ? '/me/employees' : '/employees'}
+              canManageCtc={user?.role === 'ACCOUNTANT' || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'}
               onEdit={(e) => { setActionError(null); reloadDepartments(); setFormTarget(e) }}
               onDeactivate={(e) => { setActionError(null); setDeactivateTarget(e) }}
               onDelete={(e) => { setActionError(null); setDeleteTarget(e) }}

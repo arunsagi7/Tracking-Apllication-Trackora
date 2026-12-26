@@ -330,7 +330,7 @@ class ActivityService:
 
     # ---- timeline -------------------------------------------------------------------
     def timeline(self, employee_id: uuid.UUID | None, day: date | None) -> Timeline:
-        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+        if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT):
             employee = self._my_employee()
             if employee_id is not None and employee_id != employee.id:
                 raise ForbiddenError("You can only view your own activity")

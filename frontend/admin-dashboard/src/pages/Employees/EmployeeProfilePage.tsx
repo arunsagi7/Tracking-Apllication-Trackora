@@ -30,6 +30,7 @@ export default function EmployeeProfilePage() {
   const { id = '' } = useParams()
   const user = useAuthStore((s) => s.user)
   const { canEdit, limitedEdit, canResetPassword } = employeePermissions(user)
+  const employeePath = user?.role === 'ACCOUNTANT' ? '/me/employees' : '/employees'
   const { departments, loading: departmentsLoading } = useDepartments(canEdit)
 
   const [result, setResult] = useState<{ key: string; employee: EmployeeRecord | null; error: { message: string; notFound: boolean } | null } | null>(null)
@@ -59,7 +60,7 @@ export default function EmployeeProfilePage() {
   }, [id, tick, liveTick])
 
   const back = (
-    <Link to="/employees" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">
+    <Link to={employeePath} className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">
       <ArrowLeft size={16} aria-hidden /> Back to employees
     </Link>
   )

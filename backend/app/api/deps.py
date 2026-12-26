@@ -35,6 +35,7 @@ from app.services.attendance_service import AttendanceService
 from app.services.auth_service import AuthService
 from app.services.department_service import DepartmentService
 from app.services.employee_service import EmployeeService
+from app.services.employee_ctc_service import EmployeeCtcService
 from app.services.leave_request_service import LeaveRequestService
 from app.services.task_workspace_service import TaskWorkspaceService
 from app.services.task_collaboration_service import TaskCollaborationService
@@ -122,8 +123,10 @@ def require_roles(*roles: UserRole, enforce_mfa: bool = False):
 ADMIN_ROLES = (UserRole.SUPER_ADMIN, UserRole.ADMIN)
 MANAGEMENT_ROLES = (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER)
 TASK_MANAGEMENT_ROLES = (*MANAGEMENT_ROLES, UserRole.TEAM_LEAD)
-TASK_CREATOR_ROLES = (*TASK_MANAGEMENT_ROLES, UserRole.EMPLOYEE, UserRole.CONSULTANT)
-TEAM_DIRECTORY_ROLES = (*MANAGEMENT_ROLES, UserRole.TEAM_LEAD)
+TASK_CREATOR_ROLES = (*TASK_MANAGEMENT_ROLES, UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT)
+TEAM_DIRECTORY_ROLES = (*MANAGEMENT_ROLES, UserRole.TEAM_LEAD, UserRole.ACCOUNTANT)
+EMPLOYEE_CREATOR_ROLES = (*ADMIN_ROLES, UserRole.ACCOUNTANT)
+EMPLOYEE_DIRECTORY_ROLES = (*MANAGEMENT_ROLES, UserRole.ACCOUNTANT)
 
 # MFA enforcement (Phase C4) applies to administrator roles only. An un-enrolled admin is blocked
 # from every admin/manager dependency below; managers and employees are never gated.
@@ -136,6 +139,9 @@ ManagerDep = Annotated[User, Depends(require_roles(*MANAGEMENT_ROLES, enforce_mf
 TaskManagerDep = Annotated[User, Depends(require_roles(*TASK_MANAGEMENT_ROLES, enforce_mfa=True))]
 TaskCreatorDep = Annotated[User, Depends(require_roles(*TASK_CREATOR_ROLES, enforce_mfa=True))]
 TeamDirectoryDep = Annotated[User, Depends(require_roles(*TEAM_DIRECTORY_ROLES, enforce_mfa=True))]
+EmployeeCreatorDep = Annotated[User, Depends(require_roles(*EMPLOYEE_CREATOR_ROLES, enforce_mfa=True))]
+EmployeeDirectoryDep = Annotated[User, Depends(require_roles(*EMPLOYEE_DIRECTORY_ROLES, enforce_mfa=True))]
+EmployeeCtcDep = Annotated[User, Depends(require_roles(*EMPLOYEE_CREATOR_ROLES, enforce_mfa=True))]
 TeamLeadDep = Annotated[User, Depends(require_roles(UserRole.TEAM_LEAD))]
 
 
@@ -170,6 +176,10 @@ def get_activity_service(db: DbDep, user: CurrentUserDep) -> ActivityService:
 
 def get_employee_service(db: DbDep, user: CurrentUserDep) -> EmployeeService:
     return EmployeeService(db, user.organization_id)
+
+
+def get_employee_ctc_service(db: DbDep, user: EmployeeCtcDep) -> EmployeeCtcService:
+    return EmployeeCtcService(db, user)
 
 
 def get_leave_request_service(db: DbDep, user: CurrentUserDep) -> LeaveRequestService:
@@ -235,6 +245,7 @@ OrganizationServiceDep = Annotated[OrganizationService, Depends(get_organization
 OrganizationStructureServiceDep = Annotated[OrganizationStructureService, Depends(get_organization_structure_service)]
 DepartmentServiceDep = Annotated[DepartmentService, Depends(get_department_service)]
 EmployeeServiceDep = Annotated[EmployeeService, Depends(get_employee_service)]
+EmployeeCtcServiceDep = Annotated[EmployeeCtcService, Depends(get_employee_ctc_service)]
 LeaveRequestServiceDep = Annotated[LeaveRequestService, Depends(get_leave_request_service)]
 TaskServiceDep = Annotated[TaskWorkspaceService, Depends(get_task_service)]
 TaskCollaborationServiceDep = Annotated[TaskCollaborationService, Depends(get_task_collaboration_service)]

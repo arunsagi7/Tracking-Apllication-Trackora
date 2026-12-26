@@ -83,7 +83,7 @@ const ADMIN_ROLES = ['ADMIN', 'MANAGER', 'SUPER_ADMIN']
 /** HRMS tab visibility: which tabs a role sees in a workspace scope and task mode. */
 function tabsFor(role: string | undefined, scope: 'mine' | 'team', mode: TaskMode): MyTab[] {
   const isAdmin = ADMIN_ROLES.includes(role ?? '')
-  const isEmployeeUser = role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'TEAM_LEAD'
+  const isEmployeeUser = role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'ACCOUNTANT' || role === 'TEAM_LEAD'
   return ALL_TABS.map((t) => t.key).filter((key) => {
     if (key === 'external') return isEmployeeUser && mode !== 'interteam'
     if (key === 'review') return isAdmin || scope === 'team'

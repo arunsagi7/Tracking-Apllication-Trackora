@@ -5,7 +5,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Query, Response, status
 from fastapi.responses import StreamingResponse
 
-from app.api.deps import AdminDep, AuthServiceDep, CurrentUserDep, EmployeeServiceDep, ManagerDep, TeamDirectoryDep, PaginationDep
+from app.api.deps import AdminDep, AuthServiceDep, CurrentUserDep, EmployeeCreatorDep, EmployeeCtcDep, EmployeeCtcServiceDep, EmployeeServiceDep, ManagerDep, TeamDirectoryDep, PaginationDep
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.enums import EmploymentStatus, UserRole
 from app.schemas.auth import MessageResponse, SetPasswordRequest
@@ -14,16 +14,43 @@ from app.schemas.employee import (
     EmployeeAdminProfileResponse, EmployeeBulkRequest, EmployeeBulkResponse, EmployeeCreate,
     EmployeeDocumentResponse, EmployeeDocumentUpload, EmployeeResponse, EmployeeUpdate,
 )
+from app.schemas.employee_ctc import EmployeeCtcInputs, EmployeeCtcResponse
 from app.services.access_policy import MANAGER_EDITABLE_FIELDS, can_view_employee, manager_department_id
 
 router = APIRouter()
 
 
+@router.post("/ctc/preview", summary="Preview CTC inputs before an employee profile exists")
+def preview_employee_ctc_draft(data: EmployeeCtcInputs, service: EmployeeCtcServiceDep):
+    return service.preview_draft(data)
+
+
+@router.get("/{employee_id}/ctc", response_model=EmployeeCtcResponse | None, summary="Get saved employee CTC setup")
+def get_employee_ctc(employee_id: uuid.UUID, _: EmployeeCtcDep, service: EmployeeCtcServiceDep):
+    row = service.get(employee_id)
+    if row is None:
+        return None
+    return EmployeeCtcResponse(employee_id=row.employee_id, inputs=row.inputs, calculation=row.calculation, updated_at=row.updated_at)
+
+
+@router.put("/{employee_id}/ctc", response_model=EmployeeCtcResponse, summary="Save employee CTC inputs and calculation")
+def save_employee_ctc(employee_id: uuid.UUID, data: EmployeeCtcInputs, service: EmployeeCtcServiceDep):
+    row = service.save(employee_id, data)
+    return EmployeeCtcResponse(employee_id=row.employee_id, inputs=row.inputs, calculation=row.calculation, updated_at=row.updated_at)
+
+
+@router.post("/{employee_id}/ctc/preview", summary="Preview employee CTC calculation")
+def preview_employee_ctc(employee_id: uuid.UUID, data: EmployeeCtcInputs, service: EmployeeCtcServiceDep):
+    return service.preview(employee_id, data)
+
+
 @router.post("/", response_model=EmployeeResponse, status_code=status.HTTP_201_CREATED,
              summary="Create an employee (ADMIN)")
-def create_employee(data: EmployeeCreate, _: AdminDep, service: EmployeeServiceDep):
+def create_employee(data: EmployeeCreate, user: EmployeeCreatorDep, service: EmployeeServiceDep):
     """Creates the profile and its login identity. Send `password` (and optionally
     `role` MANAGER/EMPLOYEE) if the person should be able to log in."""
+    if user.role == UserRole.ACCOUNTANT and data.role != UserRole.EMPLOYEE:
+        raise ForbiddenError("Accountants may create Employee accounts only")
     return service.create(data)
 
 
