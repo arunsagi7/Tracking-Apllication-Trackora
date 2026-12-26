@@ -186,7 +186,7 @@ export default function ProjectBoardPage() {
       if (map.has(reporter.user_id)) continue
       map.set(reporter.user_id, { id: reporter.user_id, name: reporterLabel(reporter), isMe: reporter.user_id === currentUser?.id })
     }
-    if (currentUser?.id && currentUser.role !== 'EMPLOYEE' && currentUser.role !== 'CONSULTANT' && !map.has(currentUser.id)) {
+    if (currentUser?.id && currentUser.role !== 'EMPLOYEE' && currentUser.role !== 'CONSULTANT' && currentUser.role !== 'ACCOUNTANT' && !map.has(currentUser.id)) {
       const meName = (currentUser as { full_name?: string | null }).full_name || currentUser.email.split('@')[0]
       map.set(currentUser.id, { id: currentUser.id, name: meName, isMe: true })
     }
@@ -262,7 +262,7 @@ export default function ProjectBoardPage() {
         onStartDateFilterChange={setFilterStartDate}
         groupBy={groupBy}
         onGroupByChange={setGroupBy}
-        showCreateButton={tab === 'list' && (!interTeamMode || (currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT'))}
+        showCreateButton={tab === 'list' && (!interTeamMode || (currentUser?.role !== 'EMPLOYEE' && currentUser?.role !== 'CONSULTANT' && currentUser?.role !== 'ACCOUNTANT'))}
         onCreateClick={() => interTeamMode ? setInterTeamCreatedMessage('') : setCreating(true)}
         showSummaryScope={tab === 'summary'}
         refreshing={list.loading}

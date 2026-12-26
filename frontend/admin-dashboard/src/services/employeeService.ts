@@ -12,6 +12,8 @@ import type {
   EmployeeCreateInput,
   EmployeeListParams,
   EmployeeRecord,
+  EmployeeCtcInputs,
+  EmployeeCtcRecord,
   EmployeeAdminProfile,
   EmployeeUpdateInput,
   Page,
@@ -80,6 +82,25 @@ export const employeeService = {
     create_missing_departments?: boolean
   }): Promise<EmployeeBulkResponse> {
     const { data } = await apiClient.post<EmployeeBulkResponse>('/employees/bulk', payload)
+    return data
+  },
+}
+
+export const employeeCtcService = {
+  async previewDraft(inputs: EmployeeCtcInputs): Promise<EmployeeCtcRecord['calculation']> {
+    const { data } = await apiClient.post<EmployeeCtcRecord['calculation']>('/employees/ctc/preview', inputs)
+    return data
+  },
+  async get(employeeId: string): Promise<EmployeeCtcRecord | null> {
+    const { data } = await apiClient.get<EmployeeCtcRecord | null>(`/employees/${employeeId}/ctc`)
+    return data
+  },
+  async save(employeeId: string, inputs: EmployeeCtcInputs): Promise<EmployeeCtcRecord> {
+    const { data } = await apiClient.put<EmployeeCtcRecord>(`/employees/${employeeId}/ctc`, inputs)
+    return data
+  },
+  async preview(employeeId: string, inputs: EmployeeCtcInputs): Promise<EmployeeCtcRecord['calculation']> {
+    const { data } = await apiClient.post<EmployeeCtcRecord['calculation']>(`/employees/${employeeId}/ctc/preview`, inputs)
     return data
   },
 }

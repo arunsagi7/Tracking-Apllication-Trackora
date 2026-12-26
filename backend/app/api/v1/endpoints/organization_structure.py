@@ -1,7 +1,7 @@
 import uuid
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import AdminDep, ManagerDep, OrganizationStructureServiceDep
+from app.api.deps import AdminDep, EmployeeDirectoryDep, OrganizationStructureServiceDep
 from app.schemas.organization_structure import (
     OrganizationStructureCategory,
     OrganizationStructureOptionCreate,
@@ -13,7 +13,7 @@ router = APIRouter()
 
 
 @router.get("/{category}", response_model=list[OrganizationStructureOptionResponse])
-def list_options(category: OrganizationStructureCategory, _: ManagerDep, service: OrganizationStructureServiceDep):
+def list_options(category: OrganizationStructureCategory, _: EmployeeDirectoryDep, service: OrganizationStructureServiceDep):
     return service.list(category)
 
 

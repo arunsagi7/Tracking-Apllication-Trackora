@@ -39,7 +39,7 @@ function csvEscape(v: string | number | null | undefined): string {
 
 export function TaskReportPanel() {
   const role = useAuthStore((s) => s.user?.role)
-  if (role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'TEAM_LEAD') {
+  if (role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'ACCOUNTANT' || role === 'TEAM_LEAD') {
     return <MyReportsPanel />
   }
   return <AdminReportsPanel />

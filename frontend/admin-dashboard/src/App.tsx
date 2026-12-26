@@ -24,7 +24,6 @@ const MyAttendancePage = lazy(() => import('@/pages/Employee/MyAttendancePage'))
 const MyActivityPage = lazy(() => import('@/pages/Employee/MyActivityPage'))
 const MyAppsPage = lazy(() => import('@/pages/Employee/MyAppsPage'))
 const MyHistoryPage = lazy(() => import('@/pages/Employee/MyHistoryPage'))
-const MyReportsPage = lazy(() => import('@/pages/Employee/MyReportsPage'))
 const AuditHistoryPage = lazy(() => import('@/pages/Employee/AuditHistoryPage'))
 const MyProfilePage = lazy(() => import('@/pages/Employee/MyProfilePage'))
 const OrganizationsPage = lazy(() => import('@/pages/Platform/OrganizationsPage'))
@@ -90,6 +89,8 @@ export default function App() {
           </Route>
           <Route element={<EmployeeRoute />}>
             <Route element={<EmployeeLayout />}>
+              <Route path="/me/employees" element={<EmployeesPage />} />
+              <Route path="/me/employees/:id" element={<EmployeeProfilePage />} />
               <Route path="/me" element={<EmployeeOverviewPage />} />
               <Route path="/me/attendance" element={<MyAttendancePage />} />
               <Route path="/me/leave" element={<MyLeavePage />} />
@@ -102,7 +103,6 @@ export default function App() {
               <Route path="/me/activity" element={<MyActivityPage />} />
               <Route path="/me/apps" element={<MyAppsPage />} />
               <Route path="/me/history" element={<MyHistoryPage />} />
-              <Route path="/me/reports" element={<MyReportsPage />} />
               <Route path="/me/kpi" element={<KpiPage />} />
               <Route path="/me/audit-history" element={<AuditHistoryPage />} />
               <Route path="/me/profile" element={<MyProfilePage />} />

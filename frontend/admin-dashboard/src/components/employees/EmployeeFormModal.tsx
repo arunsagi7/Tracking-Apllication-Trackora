@@ -1,9 +1,11 @@
 import { AlertCircle, BriefcaseBusiness, Building2, Download, GraduationCap, HeartPulse, Loader2, Plus, ShieldCheck, Trash2, Wallet } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Modal } from '@/components/common/Modal'
-import { adminService, employeeService, organizationStructureService } from '@/services/employeeService'
+import { EmployeeCtcShortcut } from '@/components/employees/EmployeeCtcModal'
+import { adminService, employeeCtcService, employeeService, organizationStructureService } from '@/services/employeeService'
+import { useAuthStore } from '@/stores/authStore'
 import { useRemote } from '@/hooks/useRemote'
-import type { Department, EmployeeEducationEntry, EmployeeExperienceEntry, EmployeeProfileData, EmployeeRecord, EmployeeUpdateInput, EmploymentStatus } from '@/types/employee'
+import type { Department, EmployeeCtcInputs, EmployeeEducationEntry, EmployeeExperienceEntry, EmployeeProfileData, EmployeeRecord, EmployeeUpdateInput, EmploymentStatus } from '@/types/employee'
 import { toFieldErrors, toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
 import { STATUS_LABELS, STATUS_OPTIONS } from '@/utils/employee'
@@ -20,7 +22,7 @@ interface Props {
 interface FormState {
   first_name: string; last_name: string; email: string; employee_code: string; department_id: string
   designation: string; phone: string; date_of_joining: string; employment_status: EmploymentStatus
-  role: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'; reports_to_user_id: string; team_lead_order: string; password: string
+  role: 'EMPLOYEE' | 'CONSULTANT' | 'ACCOUNTANT' | 'TEAM_LEAD' | 'MANAGER'; reports_to_user_id: string; team_lead_order: string; password: string
 }
 type Errors = Partial<Record<keyof FormState, string>>
 type P = keyof EmployeeProfileData
@@ -34,7 +36,7 @@ const initial = (e?: EmployeeRecord): FormState => ({
   first_name: e?.first_name ?? '', last_name: e?.last_name ?? '', email: e?.user.email ?? '', employee_code: e?.employee_code ?? '',
   department_id: e?.department_id ?? '', designation: e?.designation ?? '', phone: e?.phone ?? '', date_of_joining: e?.date_of_joining ?? '',
   employment_status: e?.employment_status ?? 'ACTIVE',
-  role: e?.user.role === 'MANAGER' ? 'MANAGER' : e?.user.role === 'TEAM_LEAD' ? 'TEAM_LEAD' : e?.user.role === 'CONSULTANT' ? 'CONSULTANT' : 'EMPLOYEE',
+  role: e?.user.role === 'MANAGER' ? 'MANAGER' : e?.user.role === 'TEAM_LEAD' ? 'TEAM_LEAD' : e?.user.role === 'ACCOUNTANT' ? 'ACCOUNTANT' : e?.user.role === 'CONSULTANT' ? 'CONSULTANT' : 'EMPLOYEE',
   reports_to_user_id: e?.reports_to_user_id ?? '', team_lead_order: e?.team_lead_order ? String(e.team_lead_order) : '', password: '',
 })
 function validate(f: FormState, creating: boolean, hierarchy: boolean): Errors {
@@ -119,12 +121,16 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
   const creating = !employee && !pendingEmployee
   const [form, setForm] = useState<FormState>(() => initial(employee))
   const [profile, setProfile] = useState<EmployeeProfileData>(emptyProfile)
+  const [draftCtcInputs, setDraftCtcInputs] = useState<EmployeeCtcInputs | null>(null)
   const [aadharFiles, setAadharFiles] = useState<File[]>([])
   const [panFiles, setPanFiles] = useState<File[]>([])
   const [errors, setErrors] = useState<Errors>({})
   const [apiError, setApiError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const admins = useRemote('employee-reporting-admin-options', () => adminService.list(), !limitedEdit)
+  const currentUser = useAuthStore((s) => s.user)
+  const isAccountant = currentUser?.role === 'ACCOUNTANT'
+  const canManageCtc = currentUser?.role === 'ADMIN' || currentUser?.role === 'SUPER_ADMIN' || isAccountant
+  const admins = useRemote('employee-reporting-admin-options', () => adminService.list(), !limitedEdit && !isAccountant)
   const members = useRemote('employee-reporting-team-options', () => employeeService.list({ page: 1, page_size: 100 }), !limitedEdit)
   const orgRoles = useRemote('employee-organization-role-options', () => organizationStructureService.list('ROLE'), !limitedEdit)
   const businessUnits = useRemote('employee-business-unit-options', () => organizationStructureService.list('BUSINESS_UNIT'), !limitedEdit)
@@ -135,7 +141,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
   const setP = (key: P, value: unknown) => setProfile((p) => ({ ...p, [key]: value } as EmployeeProfileData))
   const locked = (field: keyof FormState) => !creating && limitedEdit && !['designation', 'phone', 'employment_status'].includes(field)
   const teamLeads = (members.data?.items ?? []).filter((c) => c.user.role === 'TEAM_LEAD' && c.id !== employee?.id && c.employment_status === 'ACTIVE')
-  const reporters = [...(admins.data ?? []).filter((a) => a.is_active).map((a) => ({ id: a.id, label: `Admin: ${a.full_name || a.email}` })), ...(['EMPLOYEE', 'CONSULTANT'].includes(form.role) ? teamLeads.map((tl) => ({ id: tl.user_id, label: `TL${tl.team_lead_order ? `-${tl.team_lead_order}` : ''}: ${tl.first_name} ${tl.last_name ?? ''}` })) : [])]
+  const reporters = [...(isAccountant && currentUser ? [{ id: currentUser.id, label: `Accountant: ${currentUser.email}` }] : (admins.data ?? []).filter((a) => a.is_active).map((a) => ({ id: a.id, label: `Admin: ${a.full_name || a.email}` }))), ...(!isAccountant && ['EMPLOYEE', 'CONSULTANT'].includes(form.role) ? teamLeads.map((tl) => ({ id: tl.user_id, label: `TL${tl.team_lead_order ? `-${tl.team_lead_order}` : ''}: ${tl.first_name} ${tl.last_name ?? ''}` })) : [])]
   const occupiedOrders = useMemo(() => new Set((members.data?.items ?? []).filter((c) => c.department_id === form.department_id && c.id !== employee?.id && c.user.role === 'TEAM_LEAD').map((c) => c.team_lead_order).filter((n): n is number => n != null)), [members.data?.items, form.department_id, employee?.id])
   const probationEnd = plusDays(form.date_of_joining, profile.probation_period_days)
   const fillSampleData = () => {
@@ -203,6 +209,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
         if (adminProfile.data) changes.profile_data = profilePayload
         saved = await employeeService.update(targetEmployee.id, changes)
       }
+      if (draftCtcInputs) await employeeCtcService.save(saved.id, draftCtcInputs)
       await Promise.all(aadharFiles.map((file) => employeeService.uploadDocument(saved.id, 'AADHAR', file)))
       await Promise.all(panFiles.map((file) => employeeService.uploadDocument(saved.id, 'PAN', file)))
       onSaved(saved)
@@ -214,8 +221,11 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
     }
   }
   const err = (k: keyof FormState) => !!errors[k]
-  const setRole = (role: FormState['role']) => setForm((f) => ({ ...f, role, team_lead_order: role === 'TEAM_LEAD' ? f.team_lead_order : '', reports_to_user_id: role === 'EMPLOYEE' || role === 'CONSULTANT' ? f.reports_to_user_id : (admins.data?.find((a) => a.is_active)?.id ?? f.reports_to_user_id) }))
+  const setRole = (role: FormState['role']) => setForm((f) => ({ ...f, role, team_lead_order: role === 'TEAM_LEAD' ? f.team_lead_order : '', reports_to_user_id: role === 'EMPLOYEE' || role === 'CONSULTANT' || role === 'ACCOUNTANT' ? f.reports_to_user_id : (admins.data?.find((a) => a.is_active)?.id ?? f.reports_to_user_id) }))
   const renderProfileField = (field: ProfileField) => {
+    if (field.key === 'ctc' && canManageCtc) {
+      return <Field key={field.key} id="profile_ctc" label="CTC" hint="Use the employee payroll calculator to add or edit this annual CTC."><EmployeeCtcShortcut employee={employee ?? pendingEmployee ?? undefined} draftInputs={draftCtcInputs} onDraftInputsChange={setDraftCtcInputs} /></Field>
+    }
     const id = `profile_${field.key}`; const value = field.key === 'probation_end_date' ? probationEnd : profile[field.key]
     const dynamicOptions = field.key === 'organization_role' ? orgRoles.data?.map((option) => [option.name, option.name] as [string, string]) : field.key === 'business_unit' ? businessUnits.data?.map((option) => [option.name, option.name] as [string, string]) : field.key === 'business_function' ? orgFunctions.data?.map((option) => [option.name, option.name] as [string, string]) : undefined
     const common = { id, className: fieldClass(), value: value == null ? '' : String(value), onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setP(field.key, field.key === 'pf_eligible' ? (e.target.value === '' ? null : e.target.value === 'true') : (e.target.value || null)) }
@@ -248,7 +258,7 @@ export function EmployeeFormModal({ employee, departments, departmentsLoading, l
           <Field id="phone" label="Contact number"><input id="phone" type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} className={fieldClass(err('phone'))} placeholder="+91 98765 43210" /></Field>
           <Field id="date_of_joining" label="Date of joining"><input id="date_of_joining" type="date" value={form.date_of_joining} onChange={(e) => set('date_of_joining', e.target.value)} disabled={locked('date_of_joining')} className={fieldClass()} /></Field>
           <Field id="employment_status" label="Employment status"><select id="employment_status" value={form.employment_status} onChange={(e) => set('employment_status', e.target.value as EmploymentStatus)} className={fieldClass()}>{STATUS_OPTIONS.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}</select></Field>
-          {!limitedEdit && <><Field id="role" label="Access role *" hint="Controls Trackora permissions."><select id="role" value={form.role} onChange={(e) => setRole(e.target.value as FormState['role'])} className={fieldClass()}><option value="EMPLOYEE">Employee</option><option value="CONSULTANT">Consultant</option><option value="TEAM_LEAD">Team Lead</option><option value="MANAGER">Manager</option></select></Field>
+          {!limitedEdit && <><Field id="role" label="Access role *" hint="Controls Trackora permissions."><select id="role" value={form.role} onChange={(e) => setRole(e.target.value as FormState['role'])} className={fieldClass()}><option value="EMPLOYEE">Employee</option>{!isAccountant && <><option value="CONSULTANT">Consultant</option><option value="ACCOUNTANT">Accountant</option><option value="TEAM_LEAD">Team Lead</option><option value="MANAGER">Manager</option></>}</select></Field>
           {form.role === 'TEAM_LEAD' && <Field id="team_lead_order" label="Team lead order *"><select id="team_lead_order" value={form.team_lead_order} onChange={(e) => set('team_lead_order', e.target.value)} disabled={!form.department_id} className={fieldClass()}><option value="">Select order</option>{[1, 2, 3].filter((n) => !occupiedOrders.has(n)).map((n) => <option key={n} value={n}>TL-{n}</option>)}</select></Field>}
           <Field id="reports_to_user_id" label="Reporting to *" error={errors.reports_to_user_id}><select id="reports_to_user_id" value={form.reports_to_user_id} onChange={(e) => set('reports_to_user_id', e.target.value)} className={fieldClass(err('reports_to_user_id'))}><option value="">Choose a reporting person</option>{reporters.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select></Field></>}
           {creating && !limitedEdit && <Field id="password" label="Initial password" hint="Optional. Leave empty to create the profile without login access."><input id="password" type="password" value={form.password} onChange={(e) => set('password', e.target.value)} maxLength={128} className={fieldClass()} autoComplete="new-password" /></Field>}

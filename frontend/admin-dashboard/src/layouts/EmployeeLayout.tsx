@@ -1,22 +1,24 @@
 import { useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { EmployeeHeader } from '@/layouts/EmployeeHeader'
-import { EmployeeSidebar } from '@/layouts/EmployeeSidebar'
+import { AccountantSidebar, EmployeeSidebar } from '@/layouts/EmployeeSidebar'
 import { EmployeeTaskNavigation } from '@/layouts/EmployeeTaskNavigation'
 import { cn } from '@/utils/cn'
+import { useAuthStore } from '@/stores/authStore'
 
 export function EmployeeLayout() {
+  const role = useAuthStore((s) => s.user?.role)
   const { pathname } = useLocation()
   const [isTaskFullView, setIsTaskFullView] = useState(false)
   const isFullBleed =
     pathname === '/me/rooms' || pathname === '/me/rooms/' || pathname.startsWith('/me/rooms/meet/')
-  const isTaskArea = ['/me/task-dashboard', '/me/tasks', '/me/team-tasks', '/me/departments', '/me/departments/board', '/me/task-requests', '/me/reports', '/me/kpi', '/me/audit-history'].includes(pathname)
+  const isTaskArea = ['/me/task-dashboard', '/me/tasks', '/me/team-tasks', '/me/departments', '/me/departments/board', '/me/task-requests', '/me/kpi', '/me/audit-history'].includes(pathname)
   const fullViewActive = isTaskArea && isTaskFullView
-  const tableScalePage = pathname === '/me/reports' || pathname === '/me/audit-history'
+  const tableScalePage = pathname === '/me/audit-history'
 
   return (
     <div className="min-h-screen bg-canvas">
-      <EmployeeSidebar />
+      {role === 'ACCOUNTANT' ? <AccountantSidebar /> : <EmployeeSidebar />}
       <div className="lg:pl-64">
         <EmployeeHeader />
         <div

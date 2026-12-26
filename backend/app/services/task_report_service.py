@@ -518,7 +518,7 @@ class TaskReportService:
             employee_query = employee_query.where(
                 or_(Employee.user_id == self.user.id, Employee.reports_to_user_id == self.user.id)
             )
-        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT):
             own_employee = self.user.employee
             if own_employee is None:
                 raise BusinessRuleError("This account has no employee profile")
@@ -538,7 +538,7 @@ class TaskReportService:
         scoped_employees, chosen_employees = self._scoped_employees(employee_id)
         employee_by_id = {employee.id: employee for employee in scoped_employees}
         chosen_ids = [employee.id for employee in chosen_employees]
-        aggregate = employee_id is None and self.user.role not in (UserRole.EMPLOYEE, UserRole.CONSULTANT)
+        aggregate = employee_id is None and self.user.role not in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT)
 
         hours_per_day = self.schedule.daily_target_hours
         working_weekdays = self.schedule.working_days
@@ -658,7 +658,7 @@ class TaskReportService:
             actor_name = f"{selected.first_name} {selected.last_name or ''}".strip()
         elif self.user.role == UserRole.TEAM_LEAD:
             actor_name = "My Team"
-        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT):
+        elif self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT):
             employee = chosen_employees[0] if chosen_employees else self.user.employee
             actor_name = f"{employee.first_name} {employee.last_name or ''}".strip() if employee else "My Tasks"
         else:
@@ -902,7 +902,7 @@ class TaskReportService:
         target_minutes = self.schedule.daily_target_hours * 60
         break_allowance = self.schedule.break_allowance_minutes
 
-        is_single_employee = employee_id is not None or self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT)
+        is_single_employee = employee_id is not None or self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT)
         effective_mode = "week" if mode == "week" else "day"
         if effective_mode == "week":
             window_days = [resolved_date - timedelta(days=i) for i in range(6, -1, -1)]

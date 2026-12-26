@@ -50,6 +50,10 @@ export const EMPLOYEE_NAV_ITEMS: NavItem[] = [
   { label: 'Activity', path: '/me/activity', icon: TrendingUp },
   { label: 'Applications', path: '/me/apps', icon: AppWindow },
   { label: 'Work History', path: '/me/history', icon: History },
-  { label: 'Reports', path: '/me/reports', icon: ChartColumn },
   { label: 'My Profile', path: '/me/profile', icon: UserRound },
 ]
+
+/** Accountant self-service navigation. */
+export const ACCOUNTANT_NAV_ITEMS: NavItem[] = EMPLOYEE_NAV_ITEMS
+  .slice(0, 1)
+  .concat([{ label: 'Employees', path: '/me/employees', icon: Users }], EMPLOYEE_NAV_ITEMS.slice(1))

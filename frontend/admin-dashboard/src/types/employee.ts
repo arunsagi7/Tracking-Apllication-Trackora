@@ -3,6 +3,42 @@ import type { UserRole } from '@/types/auth'
 
 export type EmploymentStatus = 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE'
 
+export interface EmployeeCtcInputs {
+  current_package: string | number
+  expected_package: string | number
+  offer_hike_percent: string | number
+  fixed_gross_annual: string | number
+  annual_performance_bonus: string | number
+  professional_tax_monthly: string | number
+  employee_epf_enabled: boolean
+  employer_epf_enabled: boolean
+  employee_esi_enabled: boolean
+  employer_esi_enabled: boolean
+  include_bonus_in_ctc: boolean
+  statutory_bonus_percent: string | number
+  include_gratuity_in_ctc: boolean
+  include_income_tax: boolean
+  eligible_for_rebate: boolean
+  round_off_annual: string | number
+}
+
+export interface MoneySplit { annual: string | number; monthly: string | number }
+export interface EmployeeCtcCalculation {
+  summary: Record<string, string | number>
+  earnings: Record<string, MoneySplit>
+  employee_deductions: Record<string, MoneySplit>
+  employer_contributions: Record<string, MoneySplit>
+  tax: Record<string, string | number>
+  checks: { esi_applicable: boolean; annual_ctc_reconciliation: string | number }
+}
+
+export interface EmployeeCtcRecord {
+  employee_id: string
+  inputs: EmployeeCtcInputs
+  calculation: EmployeeCtcCalculation
+  updated_at: string
+}
+
 export interface Department {
   id: string
   organization_id: string
@@ -160,7 +196,7 @@ export interface EmployeeCreateInput {
   phone?: string | null
   date_of_joining?: string | null
   employment_status: EmploymentStatus
-  role: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
+  role: 'EMPLOYEE' | 'CONSULTANT' | 'ACCOUNTANT' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
   profile_data?: EmployeeProfileData
 }
@@ -181,7 +217,7 @@ export type EmployeeUpdateInput = Partial<
     | 'employment_status'
   >
 > & {
-  role?: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
+  role?: 'EMPLOYEE' | 'CONSULTANT' | 'ACCOUNTANT' | 'TEAM_LEAD' | 'MANAGER'
   profile_data?: EmployeeProfileData
 }
 
@@ -220,7 +256,7 @@ export interface EmployeeBulkItemInput {
   team_lead_order?: number | null
   designation?: string | null
   employment_status?: EmploymentStatus
-  role?: 'EMPLOYEE' | 'CONSULTANT' | 'TEAM_LEAD' | 'MANAGER'
+  role?: 'EMPLOYEE' | 'CONSULTANT' | 'ACCOUNTANT' | 'TEAM_LEAD' | 'MANAGER'
   password?: string
 }
 

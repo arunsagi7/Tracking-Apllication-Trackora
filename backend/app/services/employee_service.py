@@ -63,8 +63,8 @@ class EmployeeService:
         reporter = self.users.get_in_org(self.organization_id, reports_to_user_id)
         if reporter is None:
             raise BusinessRuleError("reports_to_user_id does not exist in this organization")
-        if reporter.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.TEAM_LEAD, UserRole.SUPER_ADMIN):
-            raise BusinessRuleError("Reporting lead must be an ADMIN, MANAGER or TEAM_LEAD")
+        if reporter.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.TEAM_LEAD, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT):
+            raise BusinessRuleError("Reporting lead must be an ADMIN, MANAGER, TEAM_LEAD or ACCOUNTANT")
         if target_role in (UserRole.MANAGER, UserRole.TEAM_LEAD) and reporter.role in (UserRole.MANAGER, UserRole.TEAM_LEAD):
             raise BusinessRuleError("Managers and team leads must report to an ADMIN")
 
@@ -383,7 +383,7 @@ class EmployeeService:
         try:
             self.employees.clear_reports_to(self.organization_id, user.id)
             self.employees.delete(employee)
-            if user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.MANAGER, UserRole.TEAM_LEAD):
+            if user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT, UserRole.MANAGER, UserRole.TEAM_LEAD):
                 self.users.delete(user)
             self.db.commit()
             self._delete_storage_keys(document_keys)

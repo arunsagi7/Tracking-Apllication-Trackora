@@ -5,10 +5,10 @@ import { useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
 import { cn } from '@/utils/cn'
 import { env } from '@/utils/env'
-import { EMPLOYEE_NAV_ITEMS } from '@/utils/navigation'
+import { ACCOUNTANT_NAV_ITEMS, EMPLOYEE_NAV_ITEMS } from '@/utils/navigation'
 import { initialsFromEmail, ROLE_LABELS } from '@/utils/roles'
 
-export function EmployeeSidebar() {
+function SelfServiceSidebar({ items }: { items: typeof EMPLOYEE_NAV_ITEMS }) {
   const open = useUiStore((s) => s.sidebarOpen)
   const close = useUiStore((s) => s.closeSidebar)
   const user = useAuthStore((s) => s.user)
@@ -41,7 +41,7 @@ export function EmployeeSidebar() {
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {EMPLOYEE_NAV_ITEMS.filter((item) => !item.roles || (user && item.roles.includes(user.role))).map(({ label, path, icon: Icon }) => (
+          {items.filter((item) => !item.roles || (user && item.roles.includes(user.role))).map(({ label, path, icon: Icon }) => (
             <div key={path}>
               <NavLink
                 to={path}
@@ -82,4 +82,12 @@ export function EmployeeSidebar() {
       </aside>
     </>
   )
+}
+
+export function EmployeeSidebar() {
+  return <SelfServiceSidebar items={EMPLOYEE_NAV_ITEMS} />
+}
+
+export function AccountantSidebar() {
+  return <SelfServiceSidebar items={ACCOUNTANT_NAV_ITEMS} />
 }

@@ -34,7 +34,7 @@ def is_deactivated_staff(user: User) -> bool:
 def can_view_employee(user: User, employee: Employee) -> bool:
     if employee.organization_id != user.organization_id:
         return False
-    if user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
+    if user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNTANT):
         return True
     if employee.user_id == user.id:
         return True
