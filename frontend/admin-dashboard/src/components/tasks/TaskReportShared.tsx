@@ -5,7 +5,7 @@ import { HrmsSpinner } from '@/components/taskManagement/HrmsSpinner'
 import { useRemote } from '@/hooks/useRemote'
 import { taskService } from '@/services/taskService'
 import type { TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
-import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '@/utils/task'
+import { RECURRING_OUTCOMES, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '@/utils/task'
 import { formatReportDate, formatReportHours } from '@/utils/taskReport'
 import { QUALITY_LABELS } from '@/utils/taskQuality'
 
@@ -44,7 +44,7 @@ export function StatusPill({ status }: { status: TaskStatus }) {
             ? 'bg-purple-50 text-purple-700'
             : status === 'REWORK_NEEDED'
               ? 'bg-[#FDF2F8] text-[#D14E9A]'
-              : status === 'CANCELLED'
+              : status === 'CANCELLED' || RECURRING_OUTCOMES.includes(status)
                 ? 'bg-rose-50 text-rose-700'
                 : 'bg-slate-100 text-[#4B5563]'
   return (

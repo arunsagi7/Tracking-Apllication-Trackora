@@ -19,7 +19,7 @@ import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import { toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
-import { formatHours, taskCodeLabel, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_ORDER } from '@/utils/task'
+import { FINISHED_STATUSES, formatHours, taskCodeLabel, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_ORDER } from '@/utils/task'
 import {
   EMPTY_FILTERS, type GroupBy, daysLeft, groupTasks, matchesFilters, projectLabel, REVIEW_STATUSES, sortByDue,
   type TaskFilters,
@@ -132,7 +132,7 @@ export function TaskWorkspace({ role, tasks, loading, error, onReload, onOpen, e
   const filtered = useMemo(() => tasks.filter((t) => matchesFilters(t, filters, currentUser?.id)), [tasks, filters, currentUser?.id])
   const tabTasks = useMemo(() => {
     switch (tab) {
-      case 'list': return filtered.filter((t) => t.status !== 'COMPLETED' && t.status !== 'CANCELLED')
+      case 'list': return filtered.filter((t) => !FINISHED_STATUSES.includes(t.status))
       case 'backlog': return filtered.filter((t) => t.status === 'NOT_STARTED' || t.status === 'ON_HOLD')
       case 'review':
       case 'submitted': return filtered.filter((t) => REVIEW_STATUSES.includes(t.status))

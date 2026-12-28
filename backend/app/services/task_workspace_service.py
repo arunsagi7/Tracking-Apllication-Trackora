@@ -13,6 +13,7 @@ Modes: normal, recurring, interteam, all.
 
 import uuid
 from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import ColumnElement, exists, func, or_, select
@@ -24,7 +25,7 @@ from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
 from app.models.notification import NotificationEventType
-from app.models.task import RecurringTaskDefinition, Task, TaskStatus
+from app.models.task import RECURRING_OUTCOMES, Task, TaskStatus
 from app.models.task_activity import TaskActivityAction
 from app.models.task_assignment import (
     AdopsFlow, AdopsFlowStatus, InterTeamCounter, InterTeamStatus, InterTeamWorkflow, TaskAssignment,
@@ -37,6 +38,8 @@ from app.schemas.task import (
 from app.services.task_service import DEPARTMENT_SCOPES, TaskService
 
 _IN_REVIEW = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
+# Completed work is limited to tasks that passed review and were approved.
+_FINISHED = (TaskStatus.COMPLETED, *RECURRING_OUTCOMES)
 _READY = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED, TaskStatus.COMPLETED)
 
 SCOPES = ("mine", "team", "department", "department_mine", "department_requests")
@@ -61,8 +64,8 @@ class TaskWorkspaceService(TaskService):
         if mode == "interteam":
             return self._list_interteam(scope=scope, bucket=bucket, department_id=department_id,
                                         project_name=project_name, request_status=request_status)
-        if mode == "recurring":
-            self._generate_all_recurring()
+        if mode != "normal":
+            self.sync_recurring()
 
         is_admin = self._is_admin()
         conditions: list[ColumnElement[bool]] = []
@@ -72,6 +75,7 @@ class TaskWorkspaceService(TaskService):
         if is_admin:
             if scope == "department_requests":
                 conditions += [Task.department_request_status == "pending", Task.assigned_to_employee_id.is_not(None),
+                               Task.status.not_in(RECURRING_OUTCOMES),
                                cross_department_clause()]
             elif scope == "department_mine":
                 raise ForbiddenError("This task scope is only available to team leads.")
@@ -89,6 +93,7 @@ class TaskWorkspaceService(TaskService):
                     conditions += [
                         Task.department_id == me.department_id, Task.department_request_status == "pending",
                         Task.department_request_recipient_employee_id == me.id,
+                        Task.status.not_in(RECURRING_OUTCOMES),
                         Task.assigned_to_employee_id.is_not(None), cross_department_clause(),
                     ]
                 elif request_status == "rejected":
@@ -162,7 +167,8 @@ class TaskWorkspaceService(TaskService):
 
         has_shares = exists().where(TaskAssignment.task_id == Task.id)
         if bucket == "active":
-            conditions.append(Task.status.not_in((*_IN_REVIEW, TaskStatus.COMPLETED, TaskStatus.CANCELLED)))
+            # Unfinished recurring work is always today's: earlier days were closed by sync_recurring.
+            conditions.append(Task.status.not_in((*_IN_REVIEW, *_FINISHED, TaskStatus.CANCELLED)))
         elif bucket == "submitted":
             if is_admin:
                 raise ForbiddenError("Admins should use the review queue.")
@@ -186,8 +192,12 @@ class TaskWorkspaceService(TaskService):
             elif scope not in ("department_requests", "department_mine"):
                 conditions.append(~external)
 
-        rows, _ = self.repo.list_where(self.organization_id, conditions, personal_order=not is_admin, limit=2000)
+        # Recurring history only grows, so it is read newest first: the row limit must never drop today's work.
+        rows, _ = self.repo.list_where(self.organization_id, conditions,
+                                       personal_order=not is_admin and mode != "recurring", limit=2000)
         responses = self._responses_from_rows(rows)
+        if mode == "recurring" and not is_admin:
+            responses.sort(key=lambda r: (r.due_date or date.max, r.created_at))
 
         if bucket in ("review", "completed"):
             result: list[TaskResponse] = []
@@ -245,16 +255,6 @@ class TaskWorkspaceService(TaskService):
         task = self.db.get(Task, response.id)
         assignment = self.db.get(TaskAssignment, response.assignment_id) if response.assignment_id else None
         return task is not None and self._tl_can_review(task, assignment)
-
-    def _generate_all_recurring(self) -> None:
-        rules = self.db.scalars(select(RecurringTaskDefinition).where(
-            RecurringTaskDefinition.organization_id == self.organization_id,
-            RecurringTaskDefinition.is_active.is_(True),
-        )).all()
-        for rule in rules:
-            self._generate_recurring(rule)
-        if rules:
-            self.db.commit()
 
     def _assignment_rows_for_bucket(self, employee: Employee, bucket: str, project_name: str) -> list[TaskResponse]:
         statuses: Sequence[TaskStatus] | None = {

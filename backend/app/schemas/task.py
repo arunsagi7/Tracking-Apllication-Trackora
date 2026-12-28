@@ -69,6 +69,7 @@ class RecurringToggleDate(InputModel):
 
 class RecurringTaskResponse(ORMModel):
     id: uuid.UUID
+    task_code: str
     task_name: str
     project_name: str
     task_details: str
@@ -154,6 +155,10 @@ class TaskApprove(InputModel):
 class TaskRework(InputModel):
     assignment_id: uuid.UUID | None = None
     admin_remarks: Annotated[str, Field(max_length=2000)] = ""
+
+
+class RecurringTaskReject(InputModel):
+    admin_remarks: Annotated[str, Field(min_length=1, max_length=2000)]
 
 
 class TaskCancel(InputModel):

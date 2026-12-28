@@ -43,6 +43,13 @@ class TaskStatus(StrEnum):
     COMPLETED = "COMPLETED"
     ON_HOLD = "ON_HOLD"
     CANCELLED = "CANCELLED"
+    # How a recurring occurrence can end besides COMPLETED (HRMS). Set by the system or a review, never by hand.
+    MISSED = "MISSED"  # the day passed and nobody touched it
+    EXPIRED = "EXPIRED"  # the day passed with work started but not submitted
+    REJECTED = "REJECTED"  # the reviewer closed the submission without rework
+
+
+RECURRING_OUTCOMES = (TaskStatus.MISSED, TaskStatus.EXPIRED, TaskStatus.REJECTED)
 
 
 class TaskQuality(StrEnum):
@@ -74,7 +81,9 @@ class Task(TimestampMixin, Base):
             ["employees.id", "employees.organization_id"],
             name="fk_tasks_assignee_org",
         ),
-        UniqueConstraint("organization_id", "task_code", name="uq_tasks_org_code"),
+        # Occurrences of one recurring schedule share its RTASK-n, so only other tasks need a code of their own.
+        Index("uq_tasks_org_code", "organization_id", "task_code", unique=True,
+              postgresql_where=text("recurring_source_id IS NULL")),
         Index("ix_tasks_org_status", "organization_id", "status"),
         Index("ix_tasks_org_assignee", "organization_id", "assigned_to_employee_id"),
         Index("ix_tasks_org_department", "organization_id", "department_id"),
@@ -198,10 +207,12 @@ class RecurringTaskDefinition(TimestampMixin, Base):
             name="fk_recurring_department_org",
         ),
         Index("ix_recurring_org_active", "organization_id", "is_active"),
+        UniqueConstraint("organization_id", "task_code", name="uq_recurring_org_code"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    task_code: Mapped[str] = mapped_column(String(30))  # RTASK-n, shared by every occurrence
     task_name: Mapped[str] = mapped_column(String(255))
     project_name: Mapped[str] = mapped_column(String(255), default="")
     task_details: Mapped[str] = mapped_column(Text, default="")
@@ -216,3 +227,7 @@ class RecurringTaskDefinition(TimestampMixin, Base):
     weekdays: Mapped[list[int]] = mapped_column(JSON, default=list)
     excluded_dates: Mapped[list[str]] = mapped_column(JSON, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    # The last day occurrences were created for; the generator continues after it.
+    generated_through: Mapped[date | None] = mapped_column(Date)
+    # Set when the schedule is deleted while occurrences with logged time remain as history.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import (
     CurrentUserDep, DbDep, ManagerDep, TeamLeadDep, TaskCreatorDep, TaskManagerDep, PaginationDep,
-    TaskCollaborationServiceDep, TaskPerformanceServiceDep, TaskReportServiceDep, TaskServiceDep,
+    TaskCollaborationServiceDep, TaskKpiServiceDep, TaskPerformanceServiceDep, TaskReportServiceDep, TaskServiceDep,
 )
 from app.models.task import TaskPriority, TaskStatus
 from app.models.task_activity import TaskActivityAction
@@ -46,6 +46,7 @@ from app.schemas.task import (
     WeeklyAllocationReport,
     WorkTimelineReport,
     RecurringTaskCreate,
+    RecurringTaskReject,
     RecurringTaskResponse,
     RecurringTaskUpdate,
     RecurringToggleDate,
@@ -67,6 +68,10 @@ from app.schemas.task import (
     TaskRequestResponseModel,
     TaskRequestRoundCreate,
     TaskRequestRoundResponse,
+)
+from app.schemas.task_kpi import (
+    NormalWeeklyKpi, RecurringKpiGroup, RecurringKpiTargetCreate, RecurringKpiTargetUpdate, WeeklyKpiOverrideInput,
+    WeeklyKpiOverrideResponse,
 )
 from app.services.task_work_schedule import get_work_schedule, save_work_schedule
 
@@ -215,6 +220,12 @@ def get_recurring_task(definition_id: uuid.UUID, _: CurrentUserDep, service: Tas
     return service.get_recurring(definition_id)
 
 
+@router.get("/recurring/{definition_id}/history", response_model=list[TaskResponse],
+            summary="Every occurrence of one recurring task, newest first")
+def recurring_task_history(definition_id: uuid.UUID, _: CurrentUserDep, service: TaskServiceDep):
+    return service.recurring_history(definition_id)
+
+
 @router.patch("/recurring/{definition_id}", response_model=RecurringTaskResponse,
               summary="Edit a recurring schedule (creator only); not-started future occurrences follow it")
 def update_recurring_task(definition_id: uuid.UUID, data: RecurringTaskUpdate, _: CurrentUserDep, service: TaskServiceDep):
@@ -359,6 +370,54 @@ def monthly_performance(
     return service.report_performance(year=year, employee_id=employee_id)
 
 
+@router.get("/kpi/normal-weekly", response_model=NormalWeeklyKpi,
+            summary="Weekly KPI of non-recurring work (admins and managers: everyone; others: their own)")
+def normal_weekly_kpi(_: CurrentUserDep, service: TaskKpiServiceDep,
+                      year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
+                      employee_id: Annotated[uuid.UUID | None, Query()] = None):
+    return service.normal_weekly(year, employee_id)
+
+
+@router.put("/kpi/normal-weekly/override", response_model=WeeklyKpiOverrideResponse,
+            summary="Replace one week's calculated KPI (ADMIN, MANAGER)")
+def save_weekly_kpi_override(data: WeeklyKpiOverrideInput, _: ManagerDep, service: TaskKpiServiceDep):
+    return service.save_override(data)
+
+
+@router.delete("/kpi/normal-weekly/override", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Go back to the calculated KPI of a week (ADMIN, MANAGER)")
+def delete_weekly_kpi_override(employee_id: uuid.UUID, week_start: date, _: ManagerDep, service: TaskKpiServiceDep):
+    service.delete_override(employee_id, week_start)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/kpi/recurring-targets", response_model=list[RecurringKpiGroup],
+            summary="Monthly recurring KPI targets (admins and managers: everyone; others: their own)")
+def list_recurring_kpi_targets(_: CurrentUserDep, service: TaskKpiServiceDep,
+                               employee_id: Annotated[uuid.UUID | None, Query()] = None):
+    return service.recurring_targets(employee_id)
+
+
+@router.post("/kpi/recurring-targets", response_model=RecurringKpiGroup, status_code=status.HTTP_201_CREATED,
+             summary="Create a target for an upcoming month (ADMIN, MANAGER)")
+def create_recurring_kpi_target(data: RecurringKpiTargetCreate, _: ManagerDep, service: TaskKpiServiceDep):
+    return service.create_target(data)
+
+
+@router.patch("/kpi/recurring-targets/{target_id}", response_model=RecurringKpiGroup,
+              summary="Pause or resume a target, or set its incentive (ADMIN, MANAGER)")
+def update_recurring_kpi_target(target_id: uuid.UUID, data: RecurringKpiTargetUpdate, _: ManagerDep,
+                                service: TaskKpiServiceDep):
+    return service.update_target(target_id, data)
+
+
+@router.delete("/kpi/recurring-targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="Delete a target (ADMIN, MANAGER)")
+def delete_recurring_kpi_target(target_id: uuid.UUID, _: ManagerDep, service: TaskKpiServiceDep):
+    service.delete_target(target_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/reports/daily-timeline", response_model=list[TimelinePoint],
             summary="Per-day work & break seconds (dashboard chart); employee_id scoped by role")
 def daily_timeline(
@@ -426,15 +485,20 @@ def project_tasks(
     mode: Annotated[Literal["normal", "recurring"] | None, Query()] = None,
     all_projects: Annotated[bool, Query()] = False,
     unassigned_only: Annotated[bool, Query()] = False,
+    latest_per_series: Annotated[bool, Query(description="Recurring mode: only the newest matching day of each schedule")] = False,
 ):
     if bucket != "all":
         statuses: list[TaskStatus] | None = _BUCKETS[bucket]
+        if status_filter:
+            if status_filter not in statuses:
+                return Page.build([], 0, pagination.page, pagination.page_size)
+            statuses = [status_filter]
     else:
         statuses = [status_filter] if status_filter else None
     items, total = service.list_project(
         department_id, project_name, statuses, pagination.offset, pagination.page_size,
         recurring=None if mode is None else mode == "recurring", all_projects=all_projects,
-        unassigned_only=unassigned_only, bucket=bucket,
+        unassigned_only=unassigned_only, bucket=bucket, latest_per_series=latest_per_series,
     )
     return Page.build(items, total, pagination.page, pagination.page_size)
 
@@ -621,6 +685,12 @@ def approve_task(task_id: uuid.UUID, data: TaskApprove, _: TaskManagerDep, servi
 @router.post("/{task_id}/review/rework", response_model=TaskResponse, summary="Send a task back for rework (ADMIN, MANAGER, TEAM_LEAD for direct reports)")
 def rework_task(task_id: uuid.UUID, data: TaskRework, _: TaskManagerDep, service: TaskServiceDep):
     return service.request_rework(task_id, data)
+
+
+@router.post("/{task_id}/review/reject", response_model=TaskResponse,
+             summary="Reject a submitted recurring occurrence for good (same reviewers as approve)")
+def reject_recurring_task(task_id: uuid.UUID, data: RecurringTaskReject, _: TaskManagerDep, service: TaskServiceDep):
+    return service.reject_recurring(task_id, data)
 
 
 @router.post("/{task_id}/hold", response_model=TaskResponse, summary="Put a task on hold (ADMIN, MANAGER, TEAM_LEAD for direct reports)")

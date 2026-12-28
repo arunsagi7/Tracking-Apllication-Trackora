@@ -15,7 +15,7 @@ from app.core.exceptions import BusinessRuleError, ConflictError, ForbiddenError
 from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
-from app.models.task import RecurringTaskDefinition, Task, TaskStatus
+from app.models.task import RECURRING_OUTCOMES, RecurringTaskDefinition, Task, TaskStatus
 from app.models.task_assignment import AdopsFlow, InterTeamStatus, InterTeamWorkflow, TaskAssignment, derive_task_status
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
 from app.models.task_attachment import TaskAttachment
@@ -51,6 +51,7 @@ from app.schemas.task import (
     TaskDepartmentOption,
     TaskReporterOption,
     RecurringTaskCreate,
+    RecurringTaskReject,
     RecurringTaskResponse,
     RecurringTaskUpdate,
     RecurringToggleResponse,
@@ -62,12 +63,13 @@ from app.schemas.task import (
 )
 from app.services import attendance_rules as rules_lib
 from app.services import task_interteam as interteam
+from app.services.task_recurring import finish_past_occurrences, has_past_occurrences, lock_recurring
 
 _STOPWORDS = {"and", "of", "the"}
 
 # Statuses a submitted task can be in when it reaches review.
 _REVIEWABLE = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
-_CLOSED = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
+_CLOSED = (TaskStatus.COMPLETED, TaskStatus.CANCELLED, *RECURRING_OUTCOMES)
 _READY = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED, TaskStatus.COMPLETED)
 
 # HRMS "Admin": Trakora ADMIN and MANAGER share the same task permissions; SUPER_ADMIN keeps its higher access.
@@ -282,6 +284,7 @@ class TaskService:
             Task.organization_id == self.organization_id,
             Task.department_id == department_id,
             Task.department_request_status == "pending",
+            Task.status.not_in(RECURRING_OUTCOMES),
             cross_department_clause(),
         )).all()
         for task in pending:
@@ -349,6 +352,11 @@ class TaskService:
         """Checks shared by start/pause/resume/submit (HRMS timer guards)."""
         self._require_checked_in(f"{action} task work")
         employee = self._assert_is_assignee(task)
+        if task.recurring_source_id is not None:
+            # A page left open overnight must not work on yesterday's occurrence.
+            self.sync_recurring()
+            if task.status in RECURRING_OUTCOMES:
+                raise BusinessRuleError(f"This recurring task is closed ({task.status.value.lower()}).")
         if interteam.step_blocked(self.db, task):
             raise ConflictError("This series is not active yet.")
         if task.department_request_status == "pending" and self._is_cross_department(task):
@@ -983,6 +991,10 @@ class TaskService:
                       Task.inter_team_workflow_id.is_(None)]
         if recurring is not None:
             conditions.append(Task.recurring_source_id.is_not(None) if recurring else Task.recurring_source_id.is_(None))
+        if recurring is not False:
+            self.sync_recurring()
+        if request_status == "pending":
+            conditions.append(Task.status.not_in(RECURRING_OUTCOMES))  # that day has passed
         if not self._is_admin():
             own_department = self._own_department_id()
             if not self._is_tl() or own_department is None:
@@ -1019,6 +1031,8 @@ class TaskService:
             raise ForbiddenError("This task is not a request for your department.")
         if task.department_request_status != "pending":
             raise ConflictError("This department request has already been decided.")
+        if task.status in RECURRING_OUTCOMES:
+            raise ConflictError("The day of this recurring task has already passed.")
 
         now = clock.utcnow()
         approve = data.decision == "APPROVE"
@@ -1090,8 +1104,10 @@ class TaskService:
         if self.user.role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT) and department_id != self._own_department_id():
             raise ForbiddenError("You can only create recurring tasks in your own department")
         reporter = self._resolve_reporter(data.reporter_user_id)
+        lock_recurring(self.db, self.organization_id)
         rule = RecurringTaskDefinition(
-            organization_id=self.organization_id, task_name=data.task_name, project_name=data.project_name,
+            organization_id=self.organization_id, task_code=self.repo.next_recurring_code(self.organization_id),
+            task_name=data.task_name, project_name=data.project_name,
             task_details=data.task_details, assigned_to_employee_id=employee.id if employee else None,
             department_id=department_id, created_by_user_id=self.user.id,
             reporter_user_id=reporter.id if reporter else (self.user.id if "reporter_user_id" not in data.model_fields_set else None),
@@ -1101,6 +1117,7 @@ class TaskService:
         self.db.add(rule)
         self.db.flush()
         self._generate_recurring(rule)
+        finish_past_occurrences(self.db, self.organization_id, self._org_today())
         first = self.db.scalar(select(Task).where(Task.recurring_source_id == rule.id).order_by(Task.generated_for_date))
         if employee is not None and first is not None and first.department_request_status != "pending":
             self._notify(employee.user_id, "New recurring task assigned",
@@ -1116,7 +1133,7 @@ class TaskService:
         creator = self.db.get(User, rule.created_by_user_id) if rule.created_by_user_id else None
         assignee_name = self._user_display(assignee) if assignee else None
         return RecurringTaskResponse(
-            id=rule.id, task_name=rule.task_name, project_name=rule.project_name, task_details=rule.task_details,
+            id=rule.id, task_code=rule.task_code, task_name=rule.task_name, project_name=rule.project_name, task_details=rule.task_details,
             assigned_to_employee_id=rule.assigned_to_employee_id, assignee_name=assignee_name, department_id=rule.department_id,
             reporter_user_id=rule.reporter_user_id, created_by_user_id=rule.created_by_user_id,
             created_by_name=self._user_display(creator), priority=rule.priority,
@@ -1130,7 +1147,8 @@ class TaskService:
     ) -> list[RecurringTaskResponse]:
         """HRMS schedule list: admins see every schedule; a team lead sees their team's or a department's;
         anyone else sees schedules assigned to or created by them."""
-        stmt = select(RecurringTaskDefinition).where(RecurringTaskDefinition.organization_id == self.organization_id)
+        stmt = select(RecurringTaskDefinition).where(RecurringTaskDefinition.organization_id == self.organization_id,
+                                                     RecurringTaskDefinition.deleted_at.is_(None))
         if not self._is_admin():
             employee = self.user.employee
             if employee is None:
@@ -1172,6 +1190,7 @@ class TaskService:
         rule = self.db.scalar(select(RecurringTaskDefinition).where(
             RecurringTaskDefinition.id == definition_id,
             RecurringTaskDefinition.organization_id == self.organization_id,
+            RecurringTaskDefinition.deleted_at.is_(None),
         ))
         if rule is None:
             raise NotFoundError("Recurring task not found")
@@ -1193,6 +1212,8 @@ class TaskService:
         rule = self._recurring_or_404(definition_id)
         if not self._is_creator(rule):
             raise ForbiddenError("Only the schedule creator can edit it.")
+        # Days up to today follow the old settings; the edit applies from today and never adds past days.
+        self.sync_recurring()
         fields = data.model_fields_set
         if "assigned_to_employee_id" in fields:
             employee = self._resolve_assignee(data.assigned_to_employee_id) if data.assigned_to_employee_id else None
@@ -1240,6 +1261,8 @@ class TaskService:
             task.priority = rule.priority
             task.allotted_time = rule.allotted_time
         self.db.flush()
+        if rule.generated_through is not None:
+            rule.generated_through = self._org_today() - timedelta(days=1)
         self._generate_recurring(rule)
         self.db.commit()
         self.db.refresh(rule)
@@ -1257,7 +1280,8 @@ class TaskService:
             excluded.remove(key)
             rule.excluded_dates = excluded
             self.db.flush()
-            self._generate_recurring(rule)
+            self._generate_recurring(rule, day=day)
+            finish_past_occurrences(self.db, self.organization_id, self._org_today())
             action = "included"
         else:
             excluded.append(key)
@@ -1279,51 +1303,110 @@ class TaskService:
         rule.is_active = False
         self.db.commit()
 
-    def _generate_recurring(self, rule: RecurringTaskDefinition) -> None:
+    def sync_recurring(self) -> None:
+        """HRMS: before recurring work is read, finish the days that have passed and create the occurrences that
+        are due. Does nothing (and takes no lock) when everything is already up to date."""
+        today = self._org_today()
+        active = (
+            RecurringTaskDefinition.organization_id == self.organization_id,
+            RecurringTaskDefinition.is_active.is_(True), RecurringTaskDefinition.deleted_at.is_(None),
+            RecurringTaskDefinition.start_date <= today,
+            or_(RecurringTaskDefinition.generated_through.is_(None),
+                RecurringTaskDefinition.generated_through < func.least(today, RecurringTaskDefinition.end_date)),
+        )
+        if (
+            self.db.scalar(select(RecurringTaskDefinition.id).where(*active).limit(1)) is None
+            and not has_past_occurrences(self.db, self.organization_id, today)
+        ):
+            return
+        lock_recurring(self.db, self.organization_id)
+        for rule in self.db.scalars(
+            select(RecurringTaskDefinition).where(*active).execution_options(populate_existing=True)
+        ).all():
+            self._generate_recurring(rule)
+        finish_past_occurrences(self.db, self.organization_id, today)
+        self.db.commit()
+
+    def _generate_recurring(self, rule: RecurringTaskDefinition, *, day: date | None = None) -> None:
+        """Create the occurrences due since the last run, or only ``day`` (a date included again)."""
         # One generator per organization at a time: two people opening the list together must not both
         # create the same day's task. Released when the surrounding transaction ends.
-        self.db.execute(select(func.pg_advisory_xact_lock(
-            func.hashtext("recurring_tasks"), func.hashtext(str(rule.organization_id)))))
+        lock_recurring(self.db, rule.organization_id)
         # "Today" is the organization's day, not UTC's (in India, UTC is still on yesterday until 05:30).
-        rules = rules_lib.rules_from_settings(AttendanceRepository(self.db).get_settings(rule.organization_id))
-        today = rules_lib.local_date(clock.utcnow(), rules)
+        today = self._org_today()
         end = min(today, rule.end_date) if rule.end_date else today
-        if not rule.is_active or rule.start_date > end:
+        if not rule.is_active or rule.deleted_at is not None or rule.start_date > end:
             return
-        existing = set(self.db.scalars(select(Task.generated_for_date).where(Task.recurring_source_id == rule.id)).all())
+        if day is not None:
+            if not rule.start_date <= day <= end:
+                return
+            cursor = end = day
+        else:
+            cursor = rule.start_date
+            if rule.generated_through is not None:
+                cursor = max(cursor, rule.generated_through + timedelta(days=1))
+        if cursor > end:
+            return
+        existing = set(self.db.scalars(select(Task.generated_for_date).where(
+            Task.recurring_source_id == rule.id, Task.generated_for_date >= cursor)).all())
         excluded = set(rule.excluded_dates or [])
-        cursor = rule.start_date
+        weekdays = set(rule.weekdays or [])
+        due = []
         while cursor <= end:
-            if cursor.weekday() in (rule.weekdays or []) and cursor.isoformat() not in excluded and cursor not in existing:
-                employee = self.db.get(Employee, rule.assigned_to_employee_id) if rule.assigned_to_employee_id else None
-                department_id = employee.department_id if employee else rule.department_id
-                department = self.db.get(Department, department_id) if department_id else None
-                creator_role, creator_department_id = self._creator_info(rule.created_by_user_id)
-                needs_department_approval = bool(
-                    employee is not None and creator_role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT, UserRole.TEAM_LEAD)
-                    and department_id != creator_department_id
-                )
-                occurrence = Task(
-                    organization_id=rule.organization_id, task_code=self.repo.next_task_code(rule.organization_id, "RTASK"),
-                    sub_task_code=self.repo.next_sub_task_code(rule.organization_id, f"R{get_department_prefix(
-                        department.name if department else ""
-                    )}") if department else None,
-                    department_id=department_id, project_name=rule.project_name,
-                    department=department.name if department else "",
-                    task_name=rule.task_name, task_details=rule.task_details,
-                    assigned_to_employee_id=rule.assigned_to_employee_id,
-                    assigned_by_user_id=rule.created_by_user_id, created_by_user_id=rule.created_by_user_id,
-                    reporter_user_id=rule.reporter_user_id or rule.created_by_user_id,
-                    priority=rule.priority, start_date=cursor, assigned_date=cursor if employee else None, due_date=cursor,
-                    allotted_time=rule.allotted_time, status=TaskStatus.NOT_STARTED, recurring_source_id=rule.id,
-                    generated_for_date=cursor,
-                    department_request_status="pending" if needs_department_approval else "not_requested",
-                )
-                self.db.add(occurrence)
-                self.db.flush()
-                if needs_department_approval:
-                    self._route_department_request(occurrence)
+            if cursor.weekday() in weekdays and cursor.isoformat() not in excluded and cursor not in existing:
+                due.append(cursor)
             cursor += timedelta(days=1)
+        if day is None:
+            rule.generated_through = end
+        if not due:
+            return
+
+        employee = self.db.get(Employee, rule.assigned_to_employee_id) if rule.assigned_to_employee_id else None
+        department_id = employee.department_id if employee else rule.department_id
+        department = self.db.get(Department, department_id) if department_id else None
+        creator_role, creator_department_id = self._creator_info(rule.created_by_user_id)
+        needs_department_approval = bool(
+            employee is not None and creator_role in (UserRole.EMPLOYEE, UserRole.CONSULTANT, UserRole.ACCOUNTANT, UserRole.TEAM_LEAD)
+            and department_id != creator_department_id
+        )
+        prefix = f"R{get_department_prefix(department.name)}" if department else ""
+        number = int(self.repo.next_sub_task_code(rule.organization_id, prefix).rsplit("-", 1)[-1]) if department else 0
+        for offset, due_day in enumerate(due):
+            occurrence = Task(
+                organization_id=rule.organization_id, task_code=rule.task_code,
+                sub_task_code=f"{prefix}-{number + offset}" if department else None,
+                department_id=department_id, project_name=rule.project_name,
+                department=department.name if department else "",
+                task_name=rule.task_name, task_details=rule.task_details,
+                assigned_to_employee_id=rule.assigned_to_employee_id,
+                assigned_by_user_id=rule.created_by_user_id, created_by_user_id=rule.created_by_user_id,
+                reporter_user_id=rule.reporter_user_id or rule.created_by_user_id,
+                priority=rule.priority, start_date=due_day, assigned_date=due_day if employee else None, due_date=due_day,
+                allotted_time=rule.allotted_time, status=TaskStatus.NOT_STARTED, recurring_source_id=rule.id,
+                generated_for_date=due_day,
+                department_request_status="pending" if needs_department_approval else "not_requested",
+            )
+            self.db.add(occurrence)
+            self.db.flush()
+            if needs_department_approval and due_day >= today:  # a day already gone needs nobody's approval
+                self._route_department_request(occurrence)
+
+    def recurring_history(self, definition_id: uuid.UUID) -> list[TaskResponse]:
+        """Every day of one recurring task, newest first (HRMS history). Anyone who may see one of its
+        occurrences, such as an employee it was once assigned to, sees the whole series."""
+        self.sync_recurring()
+        rows, _ = self.repo.list_where(
+            self.organization_id, [Task.recurring_source_id == definition_id], limit=2000)
+        if not any(self._can_view(row[0]) for row in rows):
+            raise NotFoundError("Recurring task history not found.")
+        return sorted(self._responses_from_rows(rows), key=lambda r: r.generated_for_date or date.min, reverse=True)
+
+    def _can_view(self, task: Task) -> bool:
+        try:
+            self._assert_can_view(task)
+        except NotFoundError:
+            return False
+        return True
 
     def update(self, task_id: uuid.UUID, data: TaskUpdate) -> TaskResponse:
         """HRMS edit rules: completed tasks are locked; only the creator edits details; an assignee may only
@@ -1337,6 +1420,8 @@ class TaskService:
         assignment = self._requested_assignment(task, data.assignment_id)
         if assignment is not None and not is_creator and not (me and assignment.employee_id == me.id):
             raise ForbiddenError("You can only update your own task assignment.")
+        if data.status in RECURRING_OUTCOMES:
+            raise BusinessRuleError("Missed, expired and rejected are set by the recurring schedule or a review.")
         fields = data.model_fields_set - {"assignment_id"}
         status_only = fields == {"status"}
         is_assignee = bool(me and (task.assigned_to_employee_id == me.id or self._assignment_for(task, me.id)))
@@ -1489,14 +1574,8 @@ class TaskService:
         self, offset: int, limit: int, statuses: Sequence[TaskStatus] | None = None, recurring: bool | None = None,
         unassigned_only: bool = False,
     ) -> tuple[list[TaskResponse], int]:
-        if recurring:
-            rules = self.db.scalars(select(RecurringTaskDefinition).where(
-                RecurringTaskDefinition.organization_id == self.organization_id,
-                RecurringTaskDefinition.is_active.is_(True),
-            )).all()
-            for rule in rules:
-                self._generate_recurring(rule)
-            self.db.commit()
+        if recurring is not False:
+            self.sync_recurring()
         department_id: uuid.UUID | None = None
         created_by_department_scope: uuid.UUID | None = None
         if self.user.role == UserRole.TEAM_LEAD:
@@ -1529,6 +1608,7 @@ class TaskService:
         all_projects: bool = False,
         unassigned_only: bool = False,
         bucket: str = "all",
+        latest_per_series: bool = False,
     ) -> tuple[list[TaskResponse], int]:
         """One project's tasks for the board. Role-scoped like the task list: ADMIN/SUPER_ADMIN
         see any department; a MANAGER only their own (any other department -> empty)."""
@@ -1537,6 +1617,8 @@ class TaskService:
         team_lead_scope = self._team_lead_board_scope(department_id)
         if self.user.role == UserRole.TEAM_LEAD and team_lead_scope is None:
             return [], 0
+        if recurring is not False:
+            self.sync_recurring()
         is_assignment_bucket = bucket in ("review", "completed")
         rows, total = self.repo.list_project(
             self.organization_id,
@@ -1548,6 +1630,7 @@ class TaskService:
             recurring=recurring,
             all_projects=all_projects,
             unassigned_only=unassigned_only,
+            latest_per_series=latest_per_series and recurring is True,
             statuses=statuses,
             offset=0 if is_assignment_bucket else offset,
             limit=2000 if is_assignment_bucket else limit,
@@ -1587,28 +1670,8 @@ class TaskService:
         team_lead_scope = self._team_lead_board_scope(department_id)
         if self.user.role == UserRole.TEAM_LEAD and team_lead_scope is None:
             return [], 0
-        if recurring:
-            department_employee_ids = select(Employee.id).where(
-                Employee.department_id.is_(None) if department_id is None else Employee.department_id == department_id
-            )
-            rules_query = select(RecurringTaskDefinition).where(
-                RecurringTaskDefinition.organization_id == self.organization_id,
-                RecurringTaskDefinition.is_active.is_(True),
-                or_(
-                    RecurringTaskDefinition.department_id.is_(None) if department_id is None else RecurringTaskDefinition.department_id == department_id,
-                    RecurringTaskDefinition.assigned_to_employee_id.in_(department_employee_ids),
-                ),
-            )
-            if self.user.role == UserRole.TEAM_LEAD:
-                rules_query = rules_query.where(or_(
-                    RecurringTaskDefinition.created_by_user_id == self.user.id,
-                    RecurringTaskDefinition.department_id == department_id,
-                ))
-            rules = self.db.scalars(rules_query).all()
-            for rule in rules:
-                self._generate_recurring(rule)
-            if rules:
-                self.db.commit()
+        if recurring is not False:
+            self.sync_recurring()
         rows, total = self.repo.list_department(
             self.organization_id, department_id=department_id, reports_to_user_id=reports_to_user_id,
             created_by_department_scope=created_by_department_scope, team_lead_scope=team_lead_scope,
@@ -1622,15 +1685,8 @@ class TaskService:
         """The personal workload (HRMS mine scope): own tasks plus one row per own share of a shared task.
         Cross-department requests join it only once approved, and approved ones live in the External tab."""
         employee = self._my_employee()
-        if recurring:
-            rules = self.db.scalars(select(RecurringTaskDefinition).where(
-                RecurringTaskDefinition.organization_id == self.organization_id,
-                RecurringTaskDefinition.assigned_to_employee_id == employee.id,
-                RecurringTaskDefinition.is_active.is_(True),
-            )).all()
-            for rule in rules:
-                self._generate_recurring(rule)
-            self.db.commit()
+        if recurring is not False:
+            self.sync_recurring()
         conditions = [
             Task.assigned_to_employee_id == employee.id,
             Task.inter_team_workflow_id.is_(None),
@@ -1886,6 +1942,7 @@ class TaskService:
 
     def active_session(self) -> ActiveSessionResponse:
         employee = self._my_employee()
+        self.sync_recurring()  # yesterday's recurring timer stopped at midnight
         session = self.timer.open_session_for_employee(self.organization_id, employee.id)
         if session is not None:
             task = self.repo.get(self.organization_id, session.task_id)
@@ -2023,6 +2080,31 @@ class TaskService:
         self.db.refresh(task)
         return self._review_response(task, assignment)
 
+    def reject_recurring(self, task_id: uuid.UUID, data: RecurringTaskReject) -> TaskResponse:
+        """HRMS: close one submitted recurring day for good, without sending it back for rework."""
+        task = self._get_or_404(task_id)
+        if task.recurring_source_id is None:
+            raise NotFoundError("Recurring task not found")
+        self._assert_can_review(task)
+        if self._assignments(task):
+            raise BusinessRuleError("Recurring occurrences cannot use shared assignments.")
+        if task.status not in _REVIEWABLE:
+            raise ConflictError("Only submitted recurring occurrences can be rejected.")
+        previous = task.status
+        task.status = TaskStatus.REJECTED
+        task.admin_remarks = data.admin_remarks
+        task.reviewed_date = clock.utcnow()
+        task.reviewed_by_user_id = self.user.id
+        self._log(task, TaskActivityAction.REJECTED, from_status=previous, to_status=TaskStatus.REJECTED,
+                  note=data.admin_remarks)
+        self._notify(self._assignee_user_id(task), "Recurring Task Rejected",
+                     f"Your recurring task '{task.task_name}' for {task.generated_for_date} was rejected by "
+                     f"{self.user.full_name or self.user.email}. Reason: {data.admin_remarks}",
+                     NotificationEventType.TASK_REWORK, f"/me/tasks?mode=recurring&tab=completed&task={task.id}")
+        self.db.commit()
+        self.db.refresh(task)
+        return self._response_from_task(task)
+
     # ---- admin / manager: hold / cancel ---------------------------------------------
     def _assert_admin(self, message: str) -> None:
         if not self._is_admin():
@@ -2083,18 +2165,25 @@ class TaskService:
         """Only the person who created a task may delete it (HRMS). Deleting a recurring occurrence deletes
         its schedule and the schedule's occurrences, so the generator cannot recreate them. Trakora keeps one
         extra safeguard: a task with logged time is never deleted (cancel it instead), so time reports keep
-        their history; worked occurrences of a deleted schedule stay as history."""
+        their history; worked occurrences of a deleted schedule stay as recurring history."""
         task = self._get_or_404(task_id)
         if not self._is_creator(task):
             raise ForbiddenError("Only the person who created this task can delete it.")
         if task.recurring_source_id is not None:
+            lock_recurring(self.db, self.organization_id)
             rule = self.db.get(RecurringTaskDefinition, task.recurring_source_id)
-            occurrences = self.db.scalars(select(Task).where(Task.recurring_source_id == task.recurring_source_id)).all()
+            if rule.deleted_at is not None:
+                raise ConflictError("This recurring task is already deleted. Days with logged time stay as history.")
+            occurrences = self.db.scalars(select(Task).where(Task.recurring_source_id == rule.id)).all()
+            worked = [o for o in occurrences if self._has_logged_time(o.id)]
             for occurrence in occurrences:
-                if not self._has_logged_time(occurrence.id):
+                if occurrence not in worked:
                     self.db.delete(occurrence)
             self.db.flush()
-            if rule is not None:
+            if worked:
+                rule.is_active = False
+                rule.deleted_at = clock.utcnow()
+            else:
                 self.db.delete(rule)
             self.db.commit()
             return

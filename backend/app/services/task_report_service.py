@@ -12,7 +12,7 @@ from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import EmploymentStatus, UserRole
-from app.models.task import Task, TaskPriority, TaskQuality, TaskStatus
+from app.models.task import RECURRING_OUTCOMES, Task, TaskPriority, TaskQuality, TaskStatus
 from app.models.task_assignment import InterTeamStatus, InterTeamWorkflow, TaskAssignment
 from app.models.task_collaboration import TaskRequest, TaskRequestStatus
 from app.models.task_timer import PauseType, TaskPauseLog, TimerSession
@@ -55,9 +55,10 @@ from app.schemas.task import (
 )
 from app.services import attendance_rules as rules_lib
 from app.services.access_policy import can_view_employee
+from app.services.task_recurring import finish_past_occurrences, has_past_occurrences, lock_recurring
 from app.services.task_work_schedule import get_work_schedule, scheduled_workdays
 
-_OPEN_OVERDUE_EXCLUDE = (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
+_OPEN_OVERDUE_EXCLUDE = (TaskStatus.COMPLETED, TaskStatus.CANCELLED, *RECURRING_OUTCOMES)
 _IN_REVIEW = (TaskStatus.SUBMITTED, TaskStatus.RESUBMITTED)
 
 
@@ -81,6 +82,14 @@ class TaskReportService:
         self.db = db
         self.user = user
         self.org = user.organization_id
+
+    def _close_past_recurring(self) -> None:
+        """Recurring days that are over must not be counted as open work."""
+        today = self._today()
+        if has_past_occurrences(self.db, self.org, today):
+            lock_recurring(self.db, self.org)
+            finish_past_occurrences(self.db, self.org, today)
+            self.db.commit()
 
     def _count(self, *conditions) -> int:
         return self.db.scalar(select(func.count()).select_from(Task).where(*conditions)) or 0
@@ -196,6 +205,7 @@ class TaskReportService:
         self, *, employee_id: uuid.UUID | None = None, status: TaskStatus | None = None,
         priority: TaskPriority | None = None, date_from: date | None = None, date_to: date | None = None,
     ) -> AdminReport:
+        self._close_past_recurring()
         conds = self._admin_conditions(
             employee_id=employee_id, status=status, priority=priority, date_from=date_from, date_to=date_to
         )
@@ -291,7 +301,8 @@ class TaskReportService:
                 overdue=overdue, total_hours=self._hours(*conds), avg_rating=self._avg_rating(*conds),
                 **self._count_by_kind(*conds),
                 review_pending=self._count(*conds, self._awaiting_review()),
-                awaiting_department_approval=self._count(*conds, Task.department_request_status == "pending"),
+                awaiting_department_approval=self._count(
+                    *conds, Task.department_request_status == "pending", Task.status.not_in(RECURRING_OUTCOMES)),
                 **capacity.model_dump(),
             ),
             by_status=self._by_status(*conds),
@@ -337,6 +348,7 @@ class TaskReportService:
         )
         awaiting = self._count(
             Task.organization_id == self.org, Task.department_request_status == "pending",
+            Task.status.not_in(RECURRING_OUTCOMES),
             or_(Task.department_request_recipient_employee_id == employee.id,
                 Task.department_id == employee.department_id if employee.department_id else false()),
         )
@@ -369,6 +381,7 @@ class TaskReportService:
         employee = self.user.employee
         if employee is None:
             raise BusinessRuleError("This account has no employee profile, so it has no task report")
+        self._close_past_recurring()
         conds = [Task.organization_id == self.org, Task.assigned_to_employee_id == employee.id]
         share_conds = [TaskAssignment.organization_id == self.org, TaskAssignment.employee_id == employee.id]
         tasks = self.db.scalars(select(Task).where(*conds)).all()
@@ -694,8 +707,10 @@ class TaskReportService:
 
         Role scope matches the task list: SUPER_ADMIN / ADMIN see the whole organization;
         MANAGER has the same task scope as ADMIN. Buckets are disjoint and sum to task_count.
-        Cancelled tasks are counted but excluded from the headline work buckets on the client.
+        Cancelled tasks are counted but excluded from the headline work buckets on the client; recurring days
+        that ended missed, expired or rejected are closed without a result, so they are counted with them.
         """
+        self._close_past_recurring()
         conds = [Task.organization_id == self.org]
         if self.user.role == UserRole.TEAM_LEAD:
             conds.append(Task.assigned_to_employee_id.in_(
@@ -732,7 +747,7 @@ class TaskReportService:
                 return "completed"
             if status == TaskStatus.ON_HOLD:
                 return "on_hold"
-            if status == TaskStatus.CANCELLED:
+            if status == TaskStatus.CANCELLED or status in RECURRING_OUTCOMES:
                 return "cancelled"
             # IN_PROGRESS, PAUSED, REWORK_NEEDED
             return "in_progress"
@@ -797,6 +812,7 @@ class TaskReportService:
     ) -> ProjectSummary:
         """Accurate status/priority/quality aggregates for one department+project, in SQL.
         Role-scoped like the board (MANAGER sees every department, like ADMIN)."""
+        self._close_past_recurring()
         base = [Task.organization_id == self.org]
         if not all_projects:
             base.append(Task.project_name == (project_name or ""))

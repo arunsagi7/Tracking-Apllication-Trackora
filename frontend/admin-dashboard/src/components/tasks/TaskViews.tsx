@@ -4,7 +4,7 @@ import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { cn } from '@/utils/cn'
 import {
-  taskCodeLabel, TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_ORDER,
+  RECURRING_OUTCOMES, taskCodeLabel, TASK_PRIORITY_BADGE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_STATUS_ORDER,
 } from '@/utils/task'
 import {
   addDays, daysBetween, daysLeft, isOverdue, isoDate, parseIsoDate, projectLabel, REVIEW_STATUSES,
@@ -80,6 +80,7 @@ const BOARD_COLUMNS: { title: string; statuses: TaskStatus[]; color: string }[] 
   { title: 'SUBMITTED', statuses: ['SUBMITTED', 'RESUBMITTED'], color: '#8b5cf6' },
   { title: 'REWORK', statuses: ['REWORK_NEEDED'], color: '#ef4444' },
   { title: 'DONE', statuses: ['COMPLETED'], color: '#10b981' },
+  { title: 'NOT COMPLETED', statuses: ['MISSED', 'EXPIRED', 'REJECTED'], color: '#be123c' },
 ]
 
 export function BoardView({ tasks, onOpen, showAssignee }: { tasks: Task[]; onOpen: (id: string) => void; showAssignee: boolean }) {
@@ -87,6 +88,8 @@ export function BoardView({ tasks, onOpen, showAssignee }: { tasks: Task[]; onOp
     <div className="task-form-typography flex gap-4 overflow-x-auto pb-4" aria-label="Board">
       {BOARD_COLUMNS.map((col) => {
         const list = tasks.filter((t) => col.statuses.includes(t.status))
+        // Only recurring work ends this way, so other boards do not show an empty column.
+        if (col.statuses.includes('MISSED') && list.length === 0) return null
         return (
           <section key={col.title} aria-label={col.title} className="flex min-h-[470px] w-[288px] shrink-0 flex-col rounded-xl border-t-[3px] bg-[#f3f4f6] p-3" style={{ borderTopColor: col.color }}>
             <div className="mb-3 flex items-center justify-between">
@@ -438,6 +441,7 @@ export function CalendarView({ tasks, onOpen }: { tasks: Task[]; onOpen: (id: st
 const STATUS_COLORS: Partial<Record<TaskStatus, string>> = {
   COMPLETED: '#16a34a', IN_PROGRESS: '#d9469b', PAUSED: '#d97706', ON_HOLD: '#f59e0b',
   SUBMITTED: '#e8790c', RESUBMITTED: '#e8790c', NOT_STARTED: '#94a3b8', REWORK_NEEDED: '#ef4444', CANCELLED: '#64748b',
+  MISSED: '#be123c', EXPIRED: '#c2410c', REJECTED: '#b91c1c',
 }
 
 function DistributionChart({ title, subtitle, rows, kind }: {
@@ -489,7 +493,7 @@ function Stat({ label, value, tone }: { label: string; value: ReactNode; tone: '
 export function SummaryView({ tasks }: { tasks: Task[]; showAssignee: boolean }) {
   const count = (fn: (t: Task) => boolean) => tasks.filter(fn).length
   const completed = count((t) => t.status === 'COMPLETED')
-  const cancelled = count((t) => t.status === 'CANCELLED')
+  const cancelled = count((t) => t.status === 'CANCELLED' || RECURRING_OUTCOMES.includes(t.status))
   const countable = tasks.length - cancelled
   const qualities = (Object.keys(QUALITY_LABELS) as TaskQuality[]).filter(
     (quality) => QUALITY_LEVELS.some((level) => level.value === quality) || tasks.some((task) => task.quality_of_task === quality),

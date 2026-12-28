@@ -9,6 +9,9 @@ import type {
   CorrectionDecisionInput,
   CorrectionStatus,
   AdminReport,
+  NormalKpiReport,
+  RecurringKpiTarget,
+  RecurringKpiTargetInput,
   MyReport,
   Task,
   TaskActivity,
@@ -243,6 +246,32 @@ export const taskService = {
   toggleRecurringDate(id: string, day: string): Promise<RecurringToggleResult> {
     return apiClient.post<RecurringToggleResult>(`/tasks/recurring/${id}/toggle-date`, { day }).then((r) => r.data)
   },
+  /** Every day of one schedule, newest first. */
+  recurringHistory(id: string): Promise<Task[]> {
+    return apiClient.get<Task[]>(`/tasks/recurring/${id}/history`).then((r) => r.data)
+  },
+  /** Closes one submitted recurring day. It is not sent back for rework. */
+  rejectRecurring(taskId: string, admin_remarks: string): Promise<Task> {
+    return apiClient.post<Task>(`/tasks/${taskId}/review/reject`, { admin_remarks }).then((r) => r.data)
+  },
+  normalKpi(params: { year: number; employee_id?: string }): Promise<NormalKpiReport> {
+    return apiClient.get<NormalKpiReport>('/tasks/kpi/normal-weekly', { params: clean(params) }).then((r) => r.data)
+  },
+  saveWeeklyKpi(input: { employee_id: string; week_start: string; percentage: number }): Promise<void> {
+    return apiClient.put('/tasks/kpi/normal-weekly/override', input).then(() => undefined)
+  },
+  resetWeeklyKpi(params: { employee_id: string; week_start: string }): Promise<void> {
+    return apiClient.delete('/tasks/kpi/normal-weekly/override', { params }).then(() => undefined)
+  },
+  recurringKpiTargets(): Promise<RecurringKpiTarget[]> {
+    return apiClient.get<RecurringKpiTarget[]>('/tasks/kpi/recurring-targets').then((r) => r.data)
+  },
+  createRecurringKpiTarget(input: RecurringKpiTargetInput): Promise<RecurringKpiTarget> {
+    return apiClient.post<RecurringKpiTarget>('/tasks/kpi/recurring-targets', input).then((r) => r.data)
+  },
+  updateRecurringKpiTarget(id: string, input: { is_active: boolean } | { incentive_percentage: number } | { reset_incentive: true }): Promise<RecurringKpiTarget> {
+    return apiClient.patch<RecurringKpiTarget>(`/tasks/kpi/recurring-targets/${id}`, input).then((r) => r.data)
+  },
   stopRecurring(id: string): Promise<void> {
     return apiClient.post(`/tasks/recurring/${id}/stop`).then(() => undefined)
   },
@@ -361,6 +390,8 @@ export const taskService = {
     mode?: 'normal' | 'recurring'
     all_projects?: boolean
     unassigned_only?: boolean
+    /** Recurring mode: only the newest matching day of each schedule. */
+    latest_per_series?: boolean
     page: number
     page_size: number
   }): Promise<TaskPage> {

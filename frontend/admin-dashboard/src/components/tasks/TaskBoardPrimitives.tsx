@@ -46,6 +46,7 @@ const BOARD_KANBAN_COLUMNS: { label: string; statuses: TaskStatus[]; color: stri
   { label: 'REWORK', statuses: ['REWORK_NEEDED'], color: '#ef4444' },
   { label: 'DONE', statuses: ['COMPLETED'], color: '#10b981' },
   { label: 'CANCELLED', statuses: ['CANCELLED'], color: '#64748b' },
+  { label: 'NOT COMPLETED', statuses: ['MISSED', 'EXPIRED', 'REJECTED'], color: '#be123c' },
 ]
 
 export function BoardStatCard({
@@ -276,6 +277,8 @@ export function BoardKanbanView({
     <div className="task-form-typography flex gap-4 overflow-x-auto pb-4">
       {BOARD_KANBAN_COLUMNS.map((col) => {
         const cards = items.filter((task) => col.statuses.includes(task.status))
+        // Only recurring work ends this way, so other boards do not show an empty column.
+        if (col.statuses.includes('MISSED') && cards.length === 0) return null
         return (
           <div
             key={col.label}

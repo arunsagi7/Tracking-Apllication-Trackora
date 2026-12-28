@@ -22,7 +22,7 @@ import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import { toUserMessage } from '@/utils/apiError'
 import { cn } from '@/utils/cn'
-import { fileToBase64, formatBytes, taskCodeLabel } from '@/utils/task'
+import { fileToBase64, FINISHED_STATUSES, formatBytes, taskCodeLabel } from '@/utils/task'
 import type {
   RecurringTaskDefinition,
   Task,
@@ -52,6 +52,13 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string; dot: string; pill: str
   { value: 'COMPLETED', label: 'Done', dot: '#16a34a', pill: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#15803d]' },
   { value: 'ON_HOLD', label: 'On Hold', dot: '#64748b', pill: 'border-[#e2e8f0] bg-[#f1f5f9] text-[#475569]' },
   { value: 'CANCELLED', label: 'Cancelled', dot: '#94a3b8', pill: 'border-[#e2e8f0] bg-[#f8fafc] text-[#64748b]' },
+]
+
+/** Shown for a recurring day that ended without being completed; nobody can choose these. */
+const OUTCOME_OPTIONS: typeof STATUS_OPTIONS = [
+  { value: 'MISSED', label: 'Missed', dot: '#be123c', pill: 'border-[#fecdd3] bg-[#fff1f2] text-[#be123c]' },
+  { value: 'EXPIRED', label: 'Expired', dot: '#c2410c', pill: 'border-[#fed7aa] bg-[#fff7ed] text-[#c2410c]' },
+  { value: 'REJECTED', label: 'Rejected', dot: '#b91c1c', pill: 'border-[#fecaca] bg-[#fef2f2] text-[#b91c1c]' },
 ]
 
 const PRIORITY_OPTIONS: { value: TaskPriority; label: string; cls: string }[] = [
@@ -207,12 +214,12 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
   const patchTask = async (patch: TaskUpdateInput) => {
     if (!task) return
     const statusOnly = Object.keys(patch).length === 1 && 'status' in patch
-    const taskIsClosed = task.status === 'COMPLETED' || task.status === 'CANCELLED'
+    const taskIsClosed = FINISHED_STATUSES.includes(task.status)
     const canEdit = task.created_by_user_id === currentUser?.id || currentUser?.role === 'SUPER_ADMIN'
     const canUpdateStatus = canEdit || task.assigned_to_employee_id === currentUser?.employee_id ||
       task.assignees?.some((assignee) => assignee.employee_id === currentUser?.employee_id)
     if (taskIsClosed) {
-      setActionError('Completed or cancelled tasks cannot be changed.')
+      setActionError('A finished task cannot be changed.')
       return
     }
     if (!canEdit && !(statusOnly && canUpdateStatus)) {
@@ -489,7 +496,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     ? (recurringRemote.data ?? []).find((d) => d.id === task.recurring_source_id) ?? null
     : null
 
-  const statusMeta = STATUS_OPTIONS.find((s) => s.value === task?.status) ?? STATUS_OPTIONS[0]
+  const statusMeta = [...STATUS_OPTIONS, ...OUTCOME_OPTIONS].find((s) => s.value === task?.status) ?? STATUS_OPTIONS[0]
   const priorityMeta = PRIORITY_OPTIONS.find((p) => p.value === task?.priority) ?? PRIORITY_OPTIONS[1]
   const allottedHours = Number(task?.allotted_time || 0)
   const loggedHours = Number(task?.total_time_taken || 0)
@@ -499,7 +506,7 @@ export function TaskDetailModal({ taskId, onClose, onChanged }: Props) {
     task.created_by_user_id === currentUser.id || currentUser.role === 'SUPER_ADMIN'
   ))
   const canUpdateStatus = Boolean(task && currentUser && (
-    task.status !== 'COMPLETED' && task.status !== 'CANCELLED' && (
+    !FINISHED_STATUSES.includes(task.status) && (
       canEditDetails || task.assigned_to_employee_id === currentUser.employee_id ||
       task.assignees?.some((assignee) => assignee.employee_id === currentUser.employee_id)
     )

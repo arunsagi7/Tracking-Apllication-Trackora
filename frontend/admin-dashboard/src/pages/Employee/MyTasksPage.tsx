@@ -38,7 +38,8 @@ import { employeeService } from '@/services/employeeService'
 import { taskService } from '@/services/taskService'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
-import { taskCodeLabel } from '@/utils/task'
+import { FINISHED_STATUSES, taskCodeLabel } from '@/utils/task'
+import { REVIEW_STATUSES } from '@/utils/taskWorkspace'
 import { buildSummaryFromTasks } from '@/utils/taskSummary'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskMode, TaskPriority, TaskStatus } from '@/types/task'
@@ -269,7 +270,7 @@ export default function MyTasksPage() {
     if (tab === 'list') {
       if (filterStatus !== 'ALL') return nonExternal
       return nonExternal.filter(
-        (t) => !['SUBMITTED', 'RESUBMITTED', 'COMPLETED', 'CANCELLED'].includes(t.status),
+        (t) => !REVIEW_STATUSES.includes(t.status) && !FINISHED_STATUSES.includes(t.status),
       )
     }
     return nonExternal
@@ -301,8 +302,7 @@ export default function MyTasksPage() {
   const canEditRow = (t: Task) =>
     Boolean(user) &&
     (t.created_by_user_id === user!.id || user!.role === 'SUPER_ADMIN') &&
-    t.status !== 'COMPLETED' &&
-    t.status !== 'CANCELLED'
+    !FINISHED_STATUSES.includes(t.status)
 
   const departmentName = profile.data?.department?.name ?? user?.organization.name ?? 'Tasks'
   const myDisplayName = profile.data
@@ -524,6 +524,8 @@ export default function MyTasksPage() {
                 canEditTask={canEditRow}
                 canDeleteTask={(task) => Boolean(user?.id && task.created_by_user_id === user.id)}
                 busy={list.loading}
+                recurring={mode === 'recurring'}
+                canReviewRecurring={isAdmin || scope === 'team'}
                 onOpenTask={setOpenId}
                 onChanged={refresh}
                 onRefresh={refresh}

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, aliased
 from app.models.department import Department
 from app.models.employee import Employee
 from app.models.enums import UserRole
-from app.models.task import Task, TaskStatus
+from app.models.task import RecurringTaskDefinition, Task, TaskStatus
 from app.models.task_assignment import TaskAssignment
 from app.models.user import User
 from app.repositories.pagination import count_rows
@@ -185,6 +185,7 @@ class TaskRepository:
         recurring: bool | None = None,
         all_projects: bool = False,
         unassigned_only: bool = False,
+        latest_per_series: bool = False,
         statuses: Sequence[TaskStatus] | None = None,
         offset: int = 0,
         limit: int = 200,
@@ -224,6 +225,11 @@ class TaskRepository:
                               Task.inter_team_workflow_id.is_(None))
         if statuses:
             stmt = stmt.where(Task.status.in_(list(statuses)))
+        if latest_per_series:
+            # HRMS recurring tables: one row per schedule, its newest day among the matching ones.
+            newest = (stmt.with_only_columns(Task.id).distinct(Task.recurring_source_id)
+                      .order_by(Task.recurring_source_id, Task.generated_for_date.desc())).subquery()
+            stmt = stmt.where(Task.id.in_(select(newest.c.id)))
         total = count_rows(self.db, stmt)
         rows = self.db.execute(
             stmt.order_by(Task.assigned_date.desc(), Task.created_at.desc()).offset(offset).limit(limit)
@@ -304,6 +310,13 @@ class TaskRepository:
 
     def next_task_code(self, organization_id: uuid.UUID, prefix: str = "NTASK") -> str:
         return f"{prefix}-{self._next_number(organization_id, Task.task_code, prefix)}"
+
+    def next_recurring_code(self, organization_id: uuid.UUID) -> str:
+        """The next RTASK-n. A new schedule may have no occurrences yet, so schedules count as well."""
+        codes = self.db.scalars(select(RecurringTaskDefinition.task_code).where(
+            RecurringTaskDefinition.organization_id == organization_id)).all()
+        highest = max((int(code.rsplit("-", 1)[-1]) for code in codes), default=0)
+        return f"RTASK-{max(highest + 1, self._next_number(organization_id, Task.task_code, 'RTASK'))}"
 
     def next_sub_task_code(self, organization_id: uuid.UUID, prefix: str) -> str:
         return f"{prefix}-{self._next_number(organization_id, Task.sub_task_code, prefix)}"

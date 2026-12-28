@@ -28,7 +28,8 @@ import { taskService } from '@/services/taskService'
 import { employeeService } from '@/services/employeeService'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/utils/cn'
-import { taskCodeLabel, TASK_PRIORITY_LABELS } from '@/utils/task'
+import { FINISHED_STATUSES, taskCodeLabel, TASK_PRIORITY_LABELS } from '@/utils/task'
+import { REVIEW_STATUSES } from '@/utils/taskWorkspace'
 import type { Task, TaskBucket, TaskPriority, TaskStatus } from '@/types/task'
 import { trelloProjectDeletion } from '@/utils/taskProjects'
 import { buildSummaryFromTasks } from '@/utils/taskSummary'
@@ -136,10 +137,13 @@ export default function ProjectBoardPage() {
       priority: filterPriority === 'ALL' ? undefined : filterPriority,
       status: filterStatus === 'ALL' ? undefined : filterStatus,
       ...(departmentMode ? { all_projects: true, mode: mode === 'recurring' ? 'recurring' : 'normal' } : {}) }), !interTeamMode)
-  const list = useRemote(`pboard-${deptParam}-${projectName}-${bucket}-${departmentMode ? mode : 'project'}`, async () =>
+  // The recurring tables show one row per schedule, so the server sends only the newest day that matches.
+  const recurringTable = departmentMode && mode === 'recurring' && (tab === 'list' || tab === 'review' || tab === 'completed')
+  const tableStatus = recurringTable && filterStatus !== 'ALL' ? filterStatus : undefined
+  const list = useRemote(`pboard-${deptParam}-${projectName}-${bucket}-${departmentMode ? mode : 'project'}-${recurringTable ? `latest-${tableStatus ?? ''}` : ''}`, async () =>
     interTeamMode
       ? taskService.workspace({ scope: currentUser?.role === 'TEAM_LEAD' ? 'team' : 'department', department_id: departmentId, mode: 'interteam', bucket: tab === 'backlog' ? 'backlog' : tab === 'review' ? 'review' : tab === 'completed' ? 'completed' : 'all' })
-      : taskService.projectTasks({ department_id: departmentId, project_name: projectName, bucket, page: 1, page_size: 100, ...(departmentMode ? { all_projects: true, mode: mode === 'recurring' ? 'recurring' : 'normal' } : {}), ...(tab === 'backlog' ? { unassigned_only: true } : {}) }))
+      : taskService.projectTasks({ department_id: departmentId, project_name: projectName, bucket, page: 1, page_size: 100, ...(departmentMode ? { all_projects: true, mode: mode === 'recurring' ? 'recurring' : 'normal' } : {}), ...(tab === 'backlog' ? { unassigned_only: true } : {}), ...(recurringTable ? { latest_per_series: true, status: tableStatus } : {}) }))
   // Inter-team workflows have no project catalog of their own: their Trello columns come from the steps.
   const projectCatalog = useRemote(`trello-projects-${deptParam}-${departmentMode ? mode : 'all'}`, () =>
     taskService.listProjects({ department_id: departmentId, ...(departmentMode ? { mode: mode === 'normal' ? 'NORMAL' : 'RECURRING' } : {}) }), !interTeamMode)
@@ -162,7 +166,7 @@ export default function ProjectBoardPage() {
   const tabBaseItems = useMemo(() => {
     if (tab !== 'list') return items
     if (filterStatus !== 'ALL') return items
-    return items.filter((t) => !['COMPLETED', 'CANCELLED', 'SUBMITTED', 'RESUBMITTED'].includes(t.status))
+    return items.filter((t) => !REVIEW_STATUSES.includes(t.status) && !FINISHED_STATUSES.includes(t.status))
   }, [items, tab, filterStatus])
 
   const taskAssignees = useMemo(() => {
@@ -334,6 +338,8 @@ export default function ProjectBoardPage() {
               currentEmployeeId={currentUser?.employee_id}
               canDeleteTask={(task) => Boolean(currentUser?.id && task.created_by_user_id === currentUser.id)}
               busy={list.loading}
+              recurring={departmentMode && mode === 'recurring'}
+              canReviewRecurring
               onOpenTask={setDetailId}
               onChanged={refresh}
               onRefresh={refresh}
