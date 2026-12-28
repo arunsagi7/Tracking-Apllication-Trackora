@@ -1,5 +1,5 @@
 import type { Task, TaskPage, TaskPriority, TaskStatus } from '@/types/task'
-import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, taskCodeLabel } from '@/utils/task'
+import { FINISHED_STATUSES, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, taskCodeLabel } from '@/utils/task'
 
 /** Loads every page of a paged task list (the API caps a page at 100). Stops after `maxPages`. */
 export async function loadAllTasks(
@@ -44,7 +44,7 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((parseIsoDate(to).getTime() - parseIsoDate(from).getTime()) / 86_400_000)
 }
 
-const DONE: TaskStatus[] = ['COMPLETED', 'CANCELLED']
+const DONE = FINISHED_STATUSES
 export const REVIEW_STATUSES: TaskStatus[] = ['SUBMITTED', 'RESUBMITTED']
 
 export function isOpen(t: Task): boolean {

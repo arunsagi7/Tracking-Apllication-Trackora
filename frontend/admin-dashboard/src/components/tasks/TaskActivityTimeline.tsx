@@ -11,6 +11,7 @@ const LABELS: Record<TaskActivityAction, string> = {
   RESUMED: 'Resumed',
   SUBMITTED: 'Submitted',
   APPROVED: 'Approved',
+  REJECTED: 'Rejected',
   REWORK_REQUESTED: 'Rework requested',
   HOLD: 'Put on hold',
   RELEASED_HOLD: 'Hold released',

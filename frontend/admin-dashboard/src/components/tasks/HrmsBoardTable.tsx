@@ -32,6 +32,8 @@ import {
 import { Button } from '@/components/common/Button'
 import { ExpandableText } from '@/components/common/ExpandableText'
 import { Modal } from '@/components/common/Modal'
+import { RecurringHistoryModal } from '@/components/tasks/RecurringHistoryModal'
+import { RejectOccurrenceModal } from '@/components/tasks/RejectOccurrenceModal'
 import { TaskToast } from '@/components/tasks/TaskToast'
 import { DateCalendarInput } from '@/components/taskManagement/AllocationControls'
 import { formatDisplayDate } from '@/utils/allocationDates'
@@ -39,7 +41,8 @@ import { avatarColorFor, avatarInitials } from '@/utils/taskAvatar'
 import { taskService } from '@/services/taskService'
 import { clockOutFromTask, pauseTaskForAttendanceBreak, resumeTaskWithAttendance } from '@/services/taskAttendanceSync'
 import { toUserMessage } from '@/utils/apiError'
-import { fileToBase64, TASK_PRIORITY_LABELS, taskCodeLabel } from '@/utils/task'
+import { fileToBase64, FINISHED_STATUSES, RECURRING_OUTCOMES, TASK_PRIORITY_LABELS, taskCodeLabel } from '@/utils/task'
+import { collapseRecurringRows } from '@/utils/recurringTasks'
 import type { EmployeeRecord } from '@/types/employee'
 import type { Task, TaskAttachment, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
 import { QUALITY_LEVELS } from '@/utils/taskQuality'
@@ -84,6 +87,10 @@ interface HrmsBoardTableProps {
   canEditTask?: (task: Task) => boolean
   canDeleteTask?: (task: Task) => boolean
   busy?: boolean
+  /** HRMS recurring mode: one row per schedule, with its other days behind the History button. */
+  recurring?: boolean
+  /** Whether this user reviews the listed recurring work (approve / reject inside the history). */
+  canReviewRecurring?: boolean
   onOpenTask: (taskId: string) => void
   onChanged: () => void
   onRefresh: () => void
@@ -154,6 +161,9 @@ const STATUS_STYLE: Record<TaskStatus, { label: string; dot: string; pill: strin
     dot: '#64748b',
     pill: 'bg-[#f1f5f9] border-[#cbd5e1] text-[#64748b]',
   },
+  MISSED: { label: 'Missed', dot: '#be123c', pill: 'bg-[#fff1f2] border-[#fecdd3] text-[#be123c]' },
+  EXPIRED: { label: 'Expired', dot: '#c2410c', pill: 'bg-[#fff7ed] border-[#fed7aa] text-[#c2410c]' },
+  REJECTED: { label: 'Rejected', dot: '#b91c1c', pill: 'bg-[#fef2f2] border-[#fecaca] text-[#b91c1c]' },
 }
 
 const STATUS_MENU_ITEMS: { value: TaskStatus; label: string; dot: string }[] = [
@@ -221,7 +231,7 @@ function daysDiffFromToday(dueDate: string | null | undefined): number | null {
 }
 
 function DaysToGoBadge({ task, view }: { task: Task; view: HrmsTableView }) {
-  if (view === 'review' || view === 'submitted' || view === 'completed' || !task.due_date) {
+  if (view === 'review' || view === 'submitted' || view === 'completed' || FINISHED_STATUSES.includes(task.status) || !task.due_date) {
     return <span className="text-xs text-[#94a3b8]">—</span>
   }
   const diff = daysDiffFromToday(task.due_date)
@@ -263,11 +273,11 @@ type CellMenu = {
 
 const interTeamNumber = (task: Task) => Number(task.sub_task_code?.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER
 const isWaitingAdopsFinal = (task: Task) =>
-  Boolean(task.is_adops_final) && !task.inter_team_is_active && task.status !== 'COMPLETED' && task.status !== 'CANCELLED'
+  Boolean(task.is_adops_final) && !task.inter_team_is_active && !FINISHED_STATUSES.includes(task.status)
 
 export function HrmsBoardTable({
   view,
-  items,
+  items: allItems,
   employees,
   reporters,
   groupBy,
@@ -276,12 +286,18 @@ export function HrmsBoardTable({
   canEditTask,
   canDeleteTask,
   busy = false,
+  recurring = false,
+  canReviewRecurring = false,
   onOpenTask,
   onChanged,
   onRefresh,
   onCreateTask,
   onQuickInlineCreate,
 }: HrmsBoardTableProps) {
+  const items = useMemo(() => (recurring ? collapseRecurringRows(allItems, view) : allItems), [allItems, recurring, view])
+  const [historyTask, setHistoryTask] = useState<Task | null>(null)
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const [rejectTarget, setRejectTarget] = useState<Task | null>(null)
   const [openMenu, setOpenMenu] = useState<CellMenu | null>(null)
   const [page, setPage] = useState(1)
   const [sortBy, setSortBy] = useState<'none' | 'due' | 'days'>('none')
@@ -602,6 +618,10 @@ export function HrmsBoardTable({
         assignment_id: approveTarget.assignment_id ?? undefined,
       })
       setApproveTarget(null)
+      if (recurring) {
+        setHistoryVersion((version) => version + 1)
+        setTaskToast('Task approved and marked completed.')
+      }
       onChanged()
     } catch (err) {
       setActionError(toUserMessage(err))
@@ -792,7 +812,7 @@ export function HrmsBoardTable({
     }
   }
 
-  const colCount =
+  const colCount = (recurring ? 1 : 0) + (
     view === 'completed'
       ? 22
       : view === 'review'
@@ -801,7 +821,7 @@ export function HrmsBoardTable({
           ? 18
           : view === 'department_requests'
             ? 13
-            : 14
+            : 14)
 
   return (
     <div ref={tableRef} className="space-y-3">
@@ -886,9 +906,10 @@ export function HrmsBoardTable({
                   <th className="w-[72px] px-2 py-2.5 text-center">Rework Count</th>
                   <th className="w-[88px] min-w-[88px] px-2 py-2.5">Approved By</th>
                   <th className="w-[72px] min-w-[72px] px-2 py-2.5">Created By</th>
-                  <th className="w-[96px] min-w-[96px] px-2 py-2.5">Completed On</th>
+                  <th className="w-[96px] min-w-[96px] px-2 py-2.5">{recurring ? 'Finished On' : 'Completed On'}</th>
                 </>
               )}
+              {recurring && <th className="w-[80px] min-w-[80px] px-2 py-2.5 text-center">History</th>}
               <th className="w-[112px] min-w-[112px] px-2 py-2.5">{isRequestView ? 'Request Decision' : 'Timer Actions'}</th>
               {view !== 'review' && view !== 'completed' && !isRequestView && (
                 <th className="w-[36px] px-1 py-2.5 text-center" aria-label="Settings">
@@ -931,7 +952,7 @@ export function HrmsBoardTable({
                         workflowRowSpan += 1
                       }
                     }
-                    const isClosed = task.status === 'COMPLETED' || task.status === 'CANCELLED'
+                    const isClosed = FINISHED_STATUSES.includes(task.status)
                     const statusStyle = STATUS_STYLE[task.status] ?? STATUS_STYLE.NOT_STARTED
                     const prioStyle = PRIORITY_UI[task.priority] ?? PRIORITY_UI.MEDIUM
                     const isMutating = mutatingId === task.id
@@ -954,7 +975,9 @@ export function HrmsBoardTable({
                       : employees
                     const rowCanDelete = canDeleteTask ? canDeleteTask(task) : true
                     const showTrailingCol = view !== 'review' && view !== 'completed' && !isRequestView
-                    const isDeleteDisabled = Number(task.total_time_taken) > 0 || !rowCanDelete
+                    // Deleting a recurring task removes its schedule; days with logged time stay as history.
+                    const hasLoggedTime = !recurring && Number(task.total_time_taken) > 0
+                    const isDeleteDisabled = hasLoggedTime || !rowCanDelete
                     const isMyTask = Boolean(currentEmployeeId && task.assigned_to_employee_id === currentEmployeeId)
                     const isMoreMenuOpen = openMenu?.taskId === task.id && openMenu.field === 'row_more'
                     const qualityInfo = QUALITY_OPTIONS.find((q) => q.value === task.quality_of_task)
@@ -1568,9 +1591,26 @@ export function HrmsBoardTable({
                               {task.created_by_name || task.reporter_name || '—'}
                             </td>
                             <td className="whitespace-nowrap px-2 py-2 text-[12px] text-[#475569]">
-                              {formatDateTimeShort(task.reviewed_date)}
+                              {recurring && !task.reviewed_date && task.due_date ? formatDisplayDate(task.due_date) : formatDateTimeShort(task.reviewed_date)}
                             </td>
                           </>
+                        )}
+
+                        {recurring && (
+                          <td className="px-2 py-2 text-center">
+                            {task.recurring_source_id ? (
+                              <button
+                                type="button"
+                                title="View recurring history"
+                                aria-label={`View history of ${task.task_code}`}
+                                onClick={() => setHistoryTask(task)}
+                                className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-[#0c66e4] hover:bg-[#eff6ff]"
+                              >
+                                <Eye size={15} aria-hidden />
+                                <span>View</span>
+                              </button>
+                            ) : null}
+                          </td>
                         )}
 
                         {/* Timer Actions / Review Buttons / Done Tag */}
@@ -1622,6 +1662,9 @@ export function HrmsBoardTable({
                                   { maxHeight: 120, widthPx: 224, alignRight: true },
                                 )}
                               </>
+                            ) : view === 'review' && recurring ? (
+                              // HRMS: recurring days are reviewed one by one inside the history.
+                              <span className="text-[13px] text-[#94a3b8]">—</span>
                             ) : view === 'review' ? (
                               <>
                                 <button
@@ -1642,6 +1685,10 @@ export function HrmsBoardTable({
                             ) : task.status === 'COMPLETED' ? (
                               <span className="inline-flex items-center rounded border border-[#bbf7d0] bg-[#f0fdf4] px-2 py-0.5 text-[11px] font-semibold text-[#16a34a]">
                                 ✓ Done
+                              </span>
+                            ) : RECURRING_OUTCOMES.includes(task.status) ? (
+                              <span className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${statusStyle.pill}`}>
+                                {statusStyle.label}
                               </span>
                             ) : task.status === 'SUBMITTED' || task.status === 'RESUBMITTED' ? (
                               <span className="inline-flex items-center rounded border border-[#bae6fd] bg-[#eff6ff] px-2 py-0.5 text-[11px] font-semibold text-[#0284c7]">
@@ -1746,7 +1793,7 @@ export function HrmsBoardTable({
                                 <button
                                   type="button"
                                   disabled={isDeleteDisabled}
-                                  title={Number(task.total_time_taken) > 0 ? 'Time has been logged on this task' : 'Delete task'}
+                                  title={hasLoggedTime ? 'Time has been logged on this task' : 'Delete task'}
                                   aria-label={`Delete task ${taskCodeLabel(task)}`}
                                   onClick={() => setDeleteTarget(task)}
                                   className="inline-flex rounded p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
@@ -2027,6 +2074,31 @@ export function HrmsBoardTable({
           document.body,
         )}
 
+      {historyTask && (
+        <RecurringHistoryModal
+          task={historyTask}
+          view={view}
+          canReview={canReviewRecurring}
+          version={historyVersion}
+          onApprove={openApproveModal}
+          onReject={setRejectTarget}
+          onPreview={(taskId, attachment) => void openAttachmentPreview(taskId, attachment)}
+          onClose={() => setHistoryTask(null)}
+        />
+      )}
+      {rejectTarget && (
+        <RejectOccurrenceModal
+          task={rejectTarget}
+          onClose={() => setRejectTarget(null)}
+          onRejected={() => {
+            setRejectTarget(null)
+            setHistoryVersion((version) => version + 1)
+            setTaskToast("This date's occurrence was rejected and closed.")
+            onChanged()
+          }}
+        />
+      )}
+
       {/* Request Rework Modal (HRMS design) */}
       {reworkTarget &&
         createPortal(
@@ -2127,10 +2199,10 @@ export function HrmsBoardTable({
                 </span>
                 <div className="min-w-0 flex-1">
                   <h3 id="hrms-delete-task-title" className="text-[16px] font-semibold leading-snug text-[#172b4d]">
-                    Delete task?
+                    {recurring ? 'Delete recurring task and all occurrences?' : 'Delete task?'}
                   </h3>
                   <p className="mt-2 text-[13.5px] leading-relaxed text-[#4b5563]">
-                    &ldquo;{deleteTarget.task_name}&rdquo; will be permanently deleted, including its task history.
+                    &ldquo;{deleteTarget.task_name}&rdquo; will be permanently deleted, including {recurring ? 'its schedule and every day without logged time. Days with logged time stay in the history.' : 'its task history.'}
                   </p>
                 </div>
               </div>
@@ -2158,8 +2230,9 @@ export function HrmsBoardTable({
         )}
 
       {/* Attachment Preview Modal */}
-      {previewState && (
-        <Modal title={previewState.att.filename} onClose={closePreview}>
+      {previewState && createPortal(
+        // Above the recurring history, which can open a preview too.
+        <div className="relative z-[110]"><Modal title={previewState.att.filename} onClose={closePreview}>
           <div className="space-y-4 px-6 py-5">
             {previewState.loading ? (
               <p className="text-sm text-ink-muted">Loading preview…</p>
@@ -2200,7 +2273,8 @@ export function HrmsBoardTable({
               </Button>
             </div>
           </div>
-        </Modal>
+        </Modal></div>,
+        document.body,
       )}
 
       {/* Pause Task Modal (HRMS Break / Another Reason design) */}

@@ -195,7 +195,12 @@ class TaskCollaborationService:
                 RecurringTaskDefinition.organization_id == self.organization_id,
                 RecurringTaskDefinition.project_name == project.project_name, rule_department,
             )).all():
-                self.db.delete(rule)
+                self.db.flush()
+                if self.db.scalar(select(Task.id).where(Task.recurring_source_id == rule.id).limit(1)) is None:
+                    self.db.delete(rule)
+                else:  # occurrences now in another department still need their schedule
+                    rule.is_active = False
+                    rule.deleted_at = clock.utcnow()
         self.db.delete(project)
         self.db.commit()
 

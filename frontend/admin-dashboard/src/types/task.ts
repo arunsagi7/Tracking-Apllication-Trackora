@@ -11,6 +11,10 @@ export type TaskStatus =
   | 'COMPLETED'
   | 'ON_HOLD'
   | 'CANCELLED'
+  // How a recurring day can end without being completed. Set by the server, never picked by a person.
+  | 'MISSED'
+  | 'EXPIRED'
+  | 'REJECTED'
 /** The five HRMS review levels; the last three values are older Trakora reviews that still load. */
 export type TaskQuality =
   | 'EXCELLENT'
@@ -282,6 +286,8 @@ export interface RecurringTaskCreateInput extends TaskCreateInput {
 
 export interface RecurringTaskDefinition {
   id: string
+  /** Shared by every day of the schedule, e.g. RTASK-4. */
+  task_code?: string
   task_name: string
   project_name: string
   task_details: string
@@ -410,7 +416,7 @@ export interface TaskPage {
 
 export type TaskActivityAction =
   | 'CREATED' | 'ASSIGNED' | 'EDITED' | 'STARTED' | 'PAUSED' | 'RESUMED' | 'SUBMITTED'
-  | 'APPROVED' | 'REWORK_REQUESTED' | 'HOLD' | 'RELEASED_HOLD' | 'CANCELLED'
+  | 'APPROVED' | 'REJECTED' | 'REWORK_REQUESTED' | 'HOLD' | 'RELEASED_HOLD' | 'CANCELLED'
   | 'ATTACHMENT_ADDED' | 'ATTACHMENT_REMOVED'
   | 'CORRECTION_REQUESTED' | 'CORRECTION_DECIDED' | 'COMMENT'
   | 'REQUEST_SENT' | 'REQUEST_RESPONDED' | 'REQUEST_REWORK_REQUESTED'
@@ -912,4 +918,101 @@ export interface PerformanceReport {
   current_month: PerformanceCurrentMonth
   summary: PerformanceSummary
   annual_performance: AnnualPerformance
+}
+
+/** Task KPI (backend app/schemas/task_kpi.py). */
+export interface KpiEmployee {
+  id: string
+  employee_code: string
+  name: string
+  department_id: string | null
+  department: string | null
+  role: string | null
+}
+
+export interface NormalKpiWeek {
+  week_start: string
+  week_end: string
+  assigned_hours: number
+  worked_hours: number
+  assigned_tasks: number
+  completed_tasks: number
+  average_rating: number | null
+  hours_percentage: number | null
+  completion_percentage: number | null
+  quality_percentage: number | null
+  rated_tasks: number
+  calculated_percentage: number | null
+  manual_percentage: number | null
+  percentage: number | null
+  outcome: 'met' | 'missed' | 'in_progress' | 'upcoming' | 'no_data'
+}
+
+export interface NormalKpiMonth {
+  month: string
+  month_label: string
+  average_percentage: number | null
+  weeks: NormalKpiWeek[]
+}
+
+export interface NormalKpiRow {
+  employee: KpiEmployee
+  current_week: NormalKpiWeek | null
+  year_summary: {
+    assigned_hours: number
+    worked_hours: number
+    assigned_tasks: number
+    completed_tasks: number
+    average_rating: number | null
+    hours_percentage: number | null
+    completion_percentage: number | null
+    quality_percentage: number | null
+    kpi_percentage: number | null
+    recommended_hike_percentage: number
+  }
+  months: NormalKpiMonth[]
+}
+
+export interface NormalKpiReport {
+  data: NormalKpiRow[]
+  year: number
+  available_years: number[]
+}
+
+export interface RecurringKpiMonth {
+  target_id: string
+  month: string
+  month_label: string
+  monthly_target: number
+  completed_count: number
+  score_percentage: number
+  incentive_percentage: number
+  calculated_incentive_percentage: number
+  incentive_is_manual: boolean
+  is_active: boolean
+  outcome: 'met' | 'missed' | 'in_progress' | 'upcoming' | 'paused'
+}
+
+/** One employee + project + metric, with a target for each month. */
+export interface RecurringKpiTarget {
+  id: string
+  target_ids: string[]
+  project_name: string
+  metric_name: string
+  employee: KpiEmployee
+  target_count: number
+  completed_count: number
+  score_percentage: number
+  is_active: boolean
+  status: 'Active' | 'Paused' | 'Mixed'
+  months: RecurringKpiMonth[]
+}
+
+export interface RecurringKpiTargetInput {
+  project_name: string
+  metric_name: string
+  employee_id: string
+  /** First day of the month, YYYY-MM-01. */
+  target_month: string
+  monthly_target: number
 }

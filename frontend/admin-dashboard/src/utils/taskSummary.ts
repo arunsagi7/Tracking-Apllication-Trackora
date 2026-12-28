@@ -1,4 +1,5 @@
 import type { ProjectSummary, Task, TaskPriority, TaskQuality, TaskStatus } from '@/types/task'
+import { RECURRING_OUTCOMES } from '@/utils/task'
 
 /** The summary-tab totals, worked out from tasks already on screen. */
 export function buildSummaryFromTasks(tasks: Task[]): ProjectSummary {
@@ -6,7 +7,8 @@ export function buildSummaryFromTasks(tasks: Task[]): ProjectSummary {
   const backlog = tasks.filter((t) => ['NOT_STARTED', 'ON_HOLD'].includes(t.status)).length
   const completed = tasks.filter((t) => t.status === 'COMPLETED').length
   const in_review = tasks.filter((t) => ['SUBMITTED', 'RESUBMITTED'].includes(t.status)).length
-  const cancelled = tasks.filter((t) => t.status === 'CANCELLED').length
+  // Closed without being completed: cancelled, or a recurring day that was missed, expired or rejected.
+  const cancelled = tasks.filter((t) => t.status === 'CANCELLED' || RECURRING_OUTCOMES.includes(t.status)).length
   const active = tasks.filter((t) =>
     ['IN_PROGRESS', 'PAUSED', 'REWORK_NEEDED'].includes(t.status),
   ).length
