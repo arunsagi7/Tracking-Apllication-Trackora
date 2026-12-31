@@ -31,6 +31,7 @@ const AddOrganizationPage = lazy(() => import('@/pages/Platform/AddOrganizationP
 const OrganizationDetailPage = lazy(() => import('@/pages/Platform/OrganizationDetailPage'))
 const LiveMonitoringPage = lazy(() => import('@/pages/LiveMonitoring/LiveMonitoringPage'))
 const EmployeesPage = lazy(() => import('@/pages/Employees/EmployeesPage'))
+const TalentProfilesPage = lazy(() => import('@/pages/TalentProfiles/TalentProfilesPage'))
 const DepartmentsPage = lazy(() => import('@/pages/Departments/DepartmentsPage'))
 const EmployeeProfilePage = lazy(() => import('@/pages/Employees/EmployeeProfilePage'))
 const ScreenshotsPage = lazy(() => import('@/pages/Screenshots/ScreenshotsPage'))
@@ -126,6 +127,7 @@ export default function App() {
           </Route>
           <Route path="/live-monitoring" element={<LiveMonitoringPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
+          <Route path="/talent-profiles" element={<TalentProfilesPage />} />
           <Route path="/employees/:id" element={<EmployeeProfilePage />} />
           <Route path="/departments" element={<DepartmentsPage />} />
           <Route path="/screenshots" element={<ScreenshotsPage />} />
