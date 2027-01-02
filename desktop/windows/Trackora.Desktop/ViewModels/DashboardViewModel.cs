@@ -183,8 +183,9 @@ namespace Trackora.Desktop.ViewModels
 
         public string TrackingBanner =>
             "Work session active. While you work, Trackora records which application is in the foreground " +
-            "and whether you are active or idle. It never records keystrokes, screenshots, window titles, " +
-            "websites, passwords or clipboard contents, and it records nothing on breaks or after you clock out.";
+            "(and the website domain in a browser) and whether you are active or idle. It never records keystrokes, " +
+            "window titles, passwords as you type them or clipboard contents, and it records nothing on breaks or after " +
+            "you clock out. If your organization records screens, a red Recording badge is shown while it happens.";
 
         public string TrayText => ActionGuard.IsTrackingActive(_session.Status)
             ? $"Trackora – {StatusText.StateLabel(_session.Status!.State)} (work session active)"

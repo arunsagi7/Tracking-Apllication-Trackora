@@ -4,6 +4,8 @@ Bump ``POLICY_VERSION`` whenever the text changes: every employee then has to ac
 The wording is deliberately specific about what is and is NOT collected.
 """
 
+import re
+
 POLICY_VERSION = "2026-12-v8"  # v8: idle after 3 min; idle-as-work needs a reason and admin approval (v7: website domains)
 POLICY_TITLE = "Trackora work-activity monitoring policy"
 POLICY_SUMMARY = (
@@ -144,7 +146,7 @@ def with_screenshots(version: str, interval_minutes: int, retention_days: int) -
 
 
 def base_version(version: str) -> str:
-    return version.split(_SCREENSHOT_MARK, 1)[0]
+    return re.split(r"-[sr]\d", version, maxsplit=1)[0]
 
 
 def covers_screenshots(version: str) -> bool:
@@ -183,4 +185,57 @@ def screenshot_retention(retention_days: int) -> list[str]:
 SCREENSHOT_SENSITIVE = [
     "Please keep personal matters (banking, health, private messages) off your work screen during work time, or take "
     "a break first: nothing is captured on a break.",
+]
+
+
+# ---- Screen recording: organizations listed in RECORDING_ORG_SLUGS -------------------------------------------
+#
+# The version gets the retention appended (for example "2026-12-v8-r7d"), so an acceptance of a policy that says
+# "never records your screen" never covers recording.
+# DRAFT WORDING: have it approved by the organization's legal review before switching it on.
+
+_RECORDING_MARK = re.compile(r"-r\d+d$")
+
+
+def with_recording(version: str, retention_days: int) -> str:
+    return f"{version}-r{retention_days}d"
+
+
+def covers_recording(version: str) -> bool:
+    return _RECORDING_MARK.search(version) is not None
+
+
+def without_recording(version: str) -> str:
+    return _RECORDING_MARK.sub("", version)
+
+
+RECORDING_SUMMARY = (" Trackora also records a video of your main screen for the whole time you are clocked in and not "
+                     "on a break.")
+RECORDING_COLLECTED = (
+    "A continuous video of your main screen (without sound) while you are clocked in and not on a break. It shows "
+    "whatever is visible, which can include documents, messages or personal information, also during a live view. A "
+    "'Recording' badge stays on your screen the whole time; if the badge cannot be shown, nothing is recorded.")
+RECORDING_NOT_COLLECTED = [
+    "Keystrokes, or passwords as you type them. Anything visible on your screen can appear in the recording.",
+    "Your screen outside a work session, during a break, or after clock-out or sign-out.",
+    "Sound from your computer or microphone, or your camera.",
+    "Window titles, page titles or full web addresses as data (they can be visible in the recording).",
+    "Anything while you are not clocked in or while you are on a break.",
+]
+RECORDING_LIVE_VIEW_LINE = (
+    "A live view creates no separate recording, but the recording of your work session continues while it lasts. "
+    "Trackora also keeps a log of who viewed, the reason, and when it started and ended.")
+
+
+def recording_retention(retention_days: int) -> list[str]:
+    return [
+        "Recordings are encrypted on your computer and stored with a cloud storage provider chosen by the operator of Trackora.",
+        "Only administrators of your organization can play a recording, and each time one is opened it is logged.",
+        f"Recordings are deleted after {retention_days} days.",
+    ]
+
+
+RECORDING_SENSITIVE = [
+    "Please keep personal matters (banking, health, private messages) off your work screen during work time, or take "
+    "a break first: nothing is recorded on a break.",
 ]

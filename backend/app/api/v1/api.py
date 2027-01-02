@@ -18,6 +18,7 @@ from app.api.v1.endpoints import (
     organizations,
     organization_structure,
     platform_organizations,
+    recordings,
     screen_share,
     screenshots,
     talent_profiles,
@@ -43,6 +44,7 @@ api_router.include_router(activity.router, prefix="/activity", tags=["Activity"]
 api_router.include_router(analytics.router, prefix="/analytics", tags=["Analytics"])
 api_router.include_router(screen_share.router, prefix="/screen-share", tags=["Screen sharing"])
 api_router.include_router(screenshots.router, prefix="/screenshots", tags=["Screenshots"])
+api_router.include_router(recordings.router, prefix="/recordings", tags=["Screen recordings"])
 api_router.include_router(talent_profiles.router, prefix="/talent-profiles", tags=["Billion Talent Profiles"])
 api_router.include_router(rooms.router, prefix="/rooms", tags=["Rooms (virtual office)"])
 api_router.include_router(chat.router, prefix="/chat", tags=["Chat (virtual office)"])

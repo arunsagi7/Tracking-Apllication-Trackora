@@ -158,6 +158,19 @@ class Settings(BaseSettings):
     # Base64 of 32 random bytes. Pictures are encrypted before they leave this server. Losing it makes them unreadable.
     SCREENSHOT_ENCRYPTION_KEY: SecretStr | None = None
 
+    # Work-session screen recording. OFF unless an organization's slug is listed here (comma separated). Listing one
+    # changes that organization's monitoring policy version, so each employee must accept the new wording before
+    # anything is recorded; changing the retention changes the version again. Uses the S3_* storage and
+    # SCREENSHOT_ENCRYPTION_KEY above. At 300 kbit/s an 8-hour day is roughly 1 GB per employee.
+    RECORDING_ORG_SLUGS: str = ""
+    RECORDING_RETENTION_DAYS: int = Field(default=7, ge=1, le=365)
+    RECORDING_SEGMENT_SECONDS: int = Field(default=300, ge=60, le=900)
+    RECORDING_FPS: int = Field(default=5, ge=1, le=15)
+    RECORDING_BITRATE_KBPS: int = Field(default=300, ge=100, le=3000)
+    RECORDING_MAX_WIDTH: int = Field(default=1280, ge=640, le=1920)
+    # New recordings stop while stored recordings exceed this many GB (0 = no limit). Set it below the storage plan.
+    RECORDING_MAX_STORAGE_GB: int = Field(default=0, ge=0, le=1_000_000)
+
     @field_validator("MFA_ENCRYPTION_KEY")
     @classmethod
     def _valid_mfa_key(cls, value: "SecretStr | None") -> "SecretStr | None":
@@ -280,6 +293,10 @@ class Settings(BaseSettings):
         if self.screenshot_org_slugs and not (self.storage_configured and self.SCREENSHOT_ENCRYPTION_KEY):
             raise ValueError("SCREENSHOT_ORG_SLUGS is set, but screenshots also need every S3_* value and "
                              "SCREENSHOT_ENCRYPTION_KEY. Refusing to start")
+        if (self.recording_org_slugs and self.ENVIRONMENT not in ("development", "testing")
+                and not (self.storage_configured and self.SCREENSHOT_ENCRYPTION_KEY)):
+            raise ValueError("RECORDING_ORG_SLUGS is set, but recordings also need every S3_* value and "
+                             "SCREENSHOT_ENCRYPTION_KEY. Refusing to start")
         return self
 
     @property
@@ -290,6 +307,10 @@ class Settings(BaseSettings):
     @property
     def screenshot_org_slugs(self) -> frozenset[str]:
         return frozenset(s.strip().lower() for s in self.SCREENSHOT_ORG_SLUGS.split(",") if s.strip())
+
+    @property
+    def recording_org_slugs(self) -> frozenset[str]:
+        return frozenset(s.strip().lower() for s in self.RECORDING_ORG_SLUGS.split(",") if s.strip())
 
     @property
     def livekit_configured(self) -> bool:

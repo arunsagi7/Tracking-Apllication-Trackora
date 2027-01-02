@@ -61,5 +61,8 @@ def test_metadata_contains_exactly_the_expected_tables() -> None:
         "room_allowed_members", "room_join_requests",  # Virtual office: restricted-room members + join requests
         "sso_handoff_codes",  # Desktop -> web single sign-on
         "idle_time_requests",  # employee asks to count idle time as work; admin decides
+        "recordings", "recording_access_events",  # screen recordings: video in object storage, details and access log here
+        "organization_structure_options", "employee_documents", "employee_ctc",  # HR profile, documents and CTC
+        "talent_profiles", "talent_profile_attachments",  # candidate profiles
         "screenshots", "screenshot_access_events",  # pictures are in object storage; details and access log here
     }

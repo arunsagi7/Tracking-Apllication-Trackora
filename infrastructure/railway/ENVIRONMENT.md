@@ -39,6 +39,11 @@ safe examples, not real credentials.
 - **Email verification / SMTP:** `REQUIRE_EMAIL_VERIFICATION` (true), `EMAIL_BACKEND` (`console`/`smtp`/`memory`), `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASSWORD` (secret), `SMTP_USE_TLS` (true), `EMAIL_VERIFICATION_TTL_HOURS` (24). For a real staging mailbox set `EMAIL_BACKEND=smtp` and the SMTP_* values
 - **Password reset:** `PASSWORD_RESET_TTL_HOURS` (1)
 
+## Object storage, screenshots and screen recording (off by default)
+- **Storage (all five or none):** `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (secret), `S3_SCREENSHOT_BUCKET`
+- `SCREENSHOT_ENCRYPTION_KEY` (secret): Base64 of 32 bytes, `python -m app.storage_tool gen-key`. Protects screenshots, recordings and uploaded documents; losing it makes them unreadable
+- **Screen recording:** `RECORDING_ORG_SLUGS` (empty = off), `RECORDING_RETENTION_DAYS` (7), `RECORDING_MAX_STORAGE_GB` (0 = no limit), `RECORDING_SEGMENT_SECONDS` (300), `RECORDING_FPS` (5), `RECORDING_BITRATE_KBPS` (300), `RECORDING_MAX_WIDTH` (1280). See `docs/deployment/SCREEN_RECORDING_MEGA_S4.md`
+
 ## Backup toolkit (Phase 5) — only on the backup cron service, not the web service
 `TRACKORA_BACKUP_ENCRYPTION_KEY` (Base64 32 bytes), `TRACKORA_BACKUP_DIR` (persistent volume), `TRACKORA_BACKUP_REQUIRE_ENCRYPTION` (true), retention knobs. See `backend/.env.backup.example` and `infrastructure/backup/railway-cron.md`.
 
