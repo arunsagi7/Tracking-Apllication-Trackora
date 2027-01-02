@@ -316,7 +316,7 @@ public class RecordingTests
     {
         var segment = new SegmentRecorder(_ => new Frames(), (_, _, _) => new Sink { Broken = true }).Start(Answer(), () => true)!;
         await Task.Delay(300);
-        Assert.Equal("encoder_failed", segment.EndedReason);
+        Assert.Equal("encoder_failed: no encoder", segment.EndedReason);
         Assert.Null(await segment.FinishAsync());
         Assert.Null(new SegmentRecorder(_ => throw new InvalidOperationException("no screen"), (_, _, _) => new Sink()).Start(Answer(), () => true));
     }

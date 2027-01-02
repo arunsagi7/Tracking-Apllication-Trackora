@@ -31,9 +31,10 @@ namespace Trackora.Desktop.Recording
             Cursor = Cursors.SizeAll;
             ToolTip = "Your screen is being recorded for your organization while you are clocked in. " +
                       "Recording stops when you take a break, clock out or sign out. Drag to move this badge.";
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 5, 12, 5) };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 5, 12, 5),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = Brushes.White, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(new TextBlock { Text = "Recording", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold });
+            row.Children.Add(new TextBlock { Text = "Recording", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
             Content = row;
             MouseLeftButtonDown += (_, _) => DragMove();
             Loaded += (_, _) =>

@@ -81,7 +81,7 @@ public sealed class SegmentRecorder : ISegmentRecorder
             catch (Exception ex)
             {
                 _log?.LogWarning("The screen video could not be encoded: {Reason}", ex.Message);
-                _ended = "encoder_failed";
+                _ended = "encoder_failed: " + ex.Message;
             }
         }
 
@@ -89,7 +89,7 @@ public sealed class SegmentRecorder : ISegmentRecorder
         {
             _stopped = true;
             _loop.Stop();   // when this returns, no further frame is captured
-            try { return _ended == "encoder_failed" ? null : _sink?.Finish(); }
+            try { return _ended?.StartsWith("encoder_failed", StringComparison.Ordinal) == true ? null : _sink?.Finish(); }
             finally { _sink?.Dispose(); _source.Dispose(); }
         });
     }
