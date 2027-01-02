@@ -356,7 +356,9 @@ namespace Trackora.Desktop
                               ?? throw new InvalidOperationException("The screen could not be captured.");
                 await Task.Delay(5000);
                 var video = await segment.FinishAsync();
-                if (video is null) report = $"FAILED: no video (badge visible: {visible}, reason: {segment.EndedReason ?? "no frames"}).";
+                if (video is null)
+                    report = $"FAILED: no video (badge visible: {visible}, reason: {segment.EndedReason ?? "no frames"}).\n\n"
+                             + await Task.Run(() => MediaFoundationVideoSink.Diagnose(1280, 720, 5, 300));
                 else
                 {
                     System.IO.Directory.CreateDirectory(folder);
@@ -364,7 +366,10 @@ namespace Trackora.Desktop
                     report = $"OK: {segment.Captured.TotalSeconds:F1} seconds, {video.Length / 1024} KB. Play this file to check it, then delete it:\n{path}";
                 }
             }
-            catch (Exception ex) { report = $"FAILED: {ex.Message}"; }
+            catch (Exception ex)
+            {
+                report = $"FAILED: {ex.Message}\n\n" + await Task.Run(() => MediaFoundationVideoSink.Diagnose(1280, 720, 5, 300));
+            }
             indicator.Close();
             MessageBox.Show(report, "Trackora recording self-test");
             Shutdown();
