@@ -16,6 +16,9 @@ namespace Trackora.Desktop.Services
         private readonly Icon _idle;
         private readonly Icon _active;
 
+        /// <summary>The app's tray icon, so any screen can raise a Windows notification through it.</summary>
+        public static TrayService? Current { get; private set; }
+
         public TrayService()
         {
             _idle = BuildIcon(null);
@@ -39,9 +42,16 @@ namespace Trackora.Desktop.Services
 
             _icon = new NotifyIcon { Icon = _idle, Text = "Trackora", ContextMenuStrip = menu, Visible = true };
             _icon.DoubleClick += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
+            _icon.BalloonTipClicked += (_, _) =>
+            {
+                OpenRequested?.Invoke(this, EventArgs.Empty); // clicking a notification opens Trackora …
+                NotificationClicked?.Invoke(this, EventArgs.Empty); // … on the Notifications panel
+            };
+            Current = this;
         }
 
         public event EventHandler? OpenRequested;
+        public event EventHandler? NotificationClicked;
         public event EventHandler? LogoutRequested;
         public event EventHandler? ExitRequested;
 
@@ -53,8 +63,11 @@ namespace Trackora.Desktop.Services
             _logoutItem.Enabled = signedIn;
         }
 
+        /// <summary>A Windows notification from the Trackora tray icon (shown in the Action Center on Windows 10/11).</summary>
         public void Notify(string title, string message) =>
-            _icon.ShowBalloonTip(3000, title, message, ToolTipIcon.Info);
+            _icon.ShowBalloonTip(8000, Trim(title, 63), Trim(string.IsNullOrWhiteSpace(message) ? title : message, 255), ToolTipIcon.Info);
+
+        private static string Trim(string s, int max) => s.Length > max ? s[..(max - 1)] + "…" : s;
 
         private static Icon BuildIcon(Color? dot)
         {
@@ -81,6 +94,7 @@ namespace Trackora.Desktop.Services
 
         public void Dispose()
         {
+            if (ReferenceEquals(Current, this)) Current = null;
             _icon.Visible = false;
             _icon.Dispose();
         }

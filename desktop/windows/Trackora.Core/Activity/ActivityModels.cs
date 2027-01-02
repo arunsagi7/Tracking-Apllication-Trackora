@@ -52,6 +52,18 @@ public sealed record ReclassifyResultDto(bool Reclassified, Guid ClientEventId, 
 public sealed record IdleRequestCreateDto(Guid ClientEventId, string Reason);
 public sealed record IdleRequestResultDto(Guid Id, Guid ClientEventId, string Status, int IdleSeconds, string Reason);
 
+/// <summary>GET /activity/my-summary: the employee's own totals for a day range (used by the desktop Home/Activity tabs).</summary>
+public sealed record MyWebsiteUsageDto(string Domain, int TotalSeconds);
+public sealed record MyAppUsageDto(string AppName, int TotalSeconds, List<MyWebsiteUsageDto>? Websites);
+public sealed record MyActivitySummaryDto(int TotalActiveSeconds, int TotalIdleSeconds, List<MyAppUsageDto> Apps);
+
+/// <summary>GET /notifications/: one in-app notification for me (task assigned, idle time approved, rework, comment …).</summary>
+public sealed record NotificationDto(
+    Guid Id, string SenderName, string Title, string Message, string EventType, string ActionUrl, bool IsRead,
+    DateTimeOffset CreatedAt);
+
+public sealed record UnreadCountDto(int UnreadCount);
+
 /// <summary>Ready-made reasons offered when the employee says they were working while idle.</summary>
 public static class IdleReasons
 {

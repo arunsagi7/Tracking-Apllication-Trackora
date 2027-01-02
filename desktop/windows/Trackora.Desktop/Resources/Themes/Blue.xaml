@@ -1,0 +1,21 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Blue theme: sky glass. Same keys as Red.xaml; views use them as DynamicResource. -->
+    <RadialGradientBrush x:Key="ThemeSurfaceBrush" GradientOrigin="0.5,0.45" Center="0.5,0.5" RadiusX="0.75" RadiusY="0.75">
+        <GradientStop Color="#8FD3FF" Offset="0" />
+        <GradientStop Color="#5CB5FF" Offset="0.45" />
+        <GradientStop Color="#2F86FF" Offset="0.85" />
+        <GradientStop Color="#2575F5" Offset="1" />
+    </RadialGradientBrush>
+    <LinearGradientBrush x:Key="ThemeTopGlowBrush" StartPoint="0.5,0" EndPoint="0.5,1">
+        <GradientStop Color="#F2F7FF" Offset="0" />
+        <GradientStop Color="#00F2F7FF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="ThemeChipBrush" Color="#33FFFFFF" />
+    <SolidColorBrush x:Key="ThemeChipBorderBrush" Color="#66FFFFFF" />
+    <SolidColorBrush x:Key="ThemeNavBrush" Color="#2A5FC7" />
+    <SolidColorBrush x:Key="ThemeNavHoverBrush" Color="#3A6FD7" />
+    <SolidColorBrush x:Key="ThemeAccentBrush" Color="#2575F5" />
+    <SolidColorBrush x:Key="ThemeMenuBrush" Color="#F21E4FB4" />
+    <SolidColorBrush x:Key="ThemeHeaderChipBrush" Color="#8C9DB9" />
+</ResourceDictionary>

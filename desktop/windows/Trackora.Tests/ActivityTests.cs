@@ -53,6 +53,33 @@ internal sealed class FakeActivityApi : IActivityApi
         IdleRequests.Add((clientEventId, reason));
         return Task.FromResult(new IdleRequestResultDto(Guid.NewGuid(), clientEventId, "PENDING", 0, reason));
     }
+    public MyActivitySummaryDto Summary { get; set; } = new(0, 0, new());
+    public List<NotificationDto> Notifications { get; } = new();
+    public Task<IReadOnlyList<NotificationDto>> GetMyUnreadNotificationsAsync(CancellationToken ct = default)
+    {
+        if (Fail is not null) throw Fail;
+        return Task.FromResult<IReadOnlyList<NotificationDto>>(Notifications);
+    }
+    public Task<IReadOnlyList<NotificationDto>> GetMyNotificationsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<NotificationDto>>(Notifications);
+    public Task<int> GetUnreadNotificationCountAsync(CancellationToken ct = default) =>
+        Task.FromResult(Notifications.Count(n => !n.IsRead));
+    public Task MarkNotificationReadAsync(Guid id, CancellationToken ct = default)
+    {
+        Notifications.RemoveAll(n => n.Id == id);
+        return Task.CompletedTask;
+    }
+    public Task MarkAllNotificationsReadAsync(CancellationToken ct = default)
+    {
+        if (Fail is not null) throw Fail;
+        Notifications.Clear();
+        return Task.CompletedTask;
+    }
+    public Task<MyActivitySummaryDto> GetMyTodaySummaryAsync(CancellationToken ct = default)
+    {
+        if (Fail is not null) throw Fail;
+        return Task.FromResult(Summary);
+    }
 }
 
 public class TrackerTests

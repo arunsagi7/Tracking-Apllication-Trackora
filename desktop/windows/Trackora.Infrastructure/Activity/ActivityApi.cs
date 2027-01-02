@@ -28,6 +28,24 @@ public sealed class ActivityApi : IActivityApi, IAppIconApi
         _api.SendAsync<IdleRequestResultDto>(HttpMethod.Post, "activity/idle/requests",
             new IdleRequestCreateDto(clientEventId, reason), ct: ct);
 
+    public Task<MyActivitySummaryDto> GetMyTodaySummaryAsync(CancellationToken ct = default) =>
+        _api.SendAsync<MyActivitySummaryDto>(HttpMethod.Get, "activity/my-summary", ct: ct);
+
+    public async Task<IReadOnlyList<NotificationDto>> GetMyUnreadNotificationsAsync(CancellationToken ct = default) =>
+        await _api.SendAsync<List<NotificationDto>>(HttpMethod.Get, "notifications/?unread_only=true", ct: ct);
+
+    public async Task<IReadOnlyList<NotificationDto>> GetMyNotificationsAsync(CancellationToken ct = default) =>
+        await _api.SendAsync<List<NotificationDto>>(HttpMethod.Get, "notifications/", ct: ct);
+
+    public async Task<int> GetUnreadNotificationCountAsync(CancellationToken ct = default) =>
+        (await _api.SendAsync<UnreadCountDto>(HttpMethod.Get, "notifications/unread-count", ct: ct)).UnreadCount;
+
+    public Task MarkNotificationReadAsync(Guid id, CancellationToken ct = default) =>
+        _api.SendAsync(HttpMethod.Post, $"notifications/{id}/read", ct: ct);
+
+    public Task MarkAllNotificationsReadAsync(CancellationToken ct = default) =>
+        _api.SendAsync(HttpMethod.Post, "notifications/read-all", ct: ct);
+
     public Task<KnownAppIconsDto> GetKnownAppIconsAsync(CancellationToken ct = default) =>
         _api.SendAsync<KnownAppIconsDto>(HttpMethod.Get, "activity/app-icons/known", ct: ct);
 

@@ -7,8 +7,9 @@
       content="default-src 'none'; script-src 'self'; connect-src wss: https:; media-src blob: mediastream:; style-src 'unsafe-inline'; img-src 'self' data:">
 <title>Trackora screen sharing</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0F1F3D; overflow: hidden; }
-  video { width: 100%; height: 100%; object-fit: contain; background: #0F1F3D; display: block; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  /* The employee's org does not want a self-view. The mirror is hidden; screen capture does not depend on it. */
+  #preview { display: none; }
 </style>
 </head>
 <body>
