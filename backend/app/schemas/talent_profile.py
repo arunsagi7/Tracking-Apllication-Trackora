@@ -36,3 +36,23 @@ class TalentProfileAttachmentResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class PublicApplicationCreate(BaseModel):
+    data: dict[str, Any]
+    completed_level: int = Field(default=1, ge=1, le=3)
+
+
+class PublicApplicationUpdate(BaseModel):
+    data: dict[str, Any]
+    completed_level: int = Field(ge=1, le=3)
+
+
+class PublicApplicationCreated(BaseModel):
+    profile: TalentProfileResponse
+    application_token: str
+
+
+class PublicOrganizationResponse(BaseModel):
+    name: str
+    slug: str
