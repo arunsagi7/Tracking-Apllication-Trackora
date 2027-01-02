@@ -159,3 +159,32 @@ def test_token_is_per_user_and_org(client, require_verification):
     assert client.post(f"{AUTH}/verify-email", json={"token": token_a}).status_code == 200
     assert _login(client, email_a, slug_a).status_code == 200
     assert _login(client, email_b, slug_b).status_code == 403   # B still needs its own verification
+
+
+# ---- accounts created by somebody who vouches for the address ------------------------------------
+
+def test_accounts_created_by_super_admin_or_admin_can_sign_in(client, db_session, require_verification):
+    """They get their password from the person who created them; no verification email is ever sent to them."""
+    from tests.test_platform_organizations import URL, make_super_admin
+
+    get_settings().REQUIRE_EMAIL_VERIFICATION = False  # only to sign the test super admin in
+    root = make_super_admin(client, db_session)
+    get_settings().REQUIRE_EMAIL_VERIFICATION = True
+
+    slug = f"new-{uuid.uuid4().hex[:8]}"
+    created = client.post(URL, headers=root["headers"], json={
+        "name": "New Org", "slug": slug, "email": f"info@{slug}.example.com", "admin_full_name": "First Admin",
+        "admin_email": f"admin@{slug}.example.com", "timezone": "Asia/Kolkata", "status": "ACTIVE"})
+    assert created.status_code == 201, created.text
+    admin = _login(client, f"admin@{slug}.example.com", slug, created.json()["temporary_password"])
+    assert admin.status_code == 200, admin.text
+    headers = {"Authorization": f"Bearer {admin.json()['access_token']}"}
+
+    # The first admin has an employee profile, so the same account can be used in the desktop app.
+    status = client.get("/api/v1/recordings/my-status", headers=headers)
+    assert status.status_code == 200 and status.json()["reason"] == "RECORDING_OFF", status.text
+
+    employee = client.post("/api/v1/employees/", headers=headers, json={
+        "email": f"emp@{slug}.example.com", "password": STRONG_PASSWORD, "employee_code": "E-2", "first_name": "Emp"})
+    assert employee.status_code == 201, employee.text
+    assert _login(client, f"emp@{slug}.example.com", slug).status_code == 200

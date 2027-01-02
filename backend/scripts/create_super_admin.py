@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.core import clock  # noqa: E402
 from app.core.password_policy import check_password  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.database.session import SessionLocal  # noqa: E402
@@ -60,6 +61,7 @@ def main() -> int:
                 email=email,
                 password_hash=hash_password(password),
                 role=UserRole.SUPER_ADMIN,
+                email_verified_at=clock.utcnow(),
             )
         )
         db.commit()
