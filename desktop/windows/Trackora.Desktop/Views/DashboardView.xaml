@@ -1,501 +1,756 @@
 <UserControl x:Class="Trackora.Desktop.Views.DashboardView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Trackora.Desktop.Controls"
+             FontFamily="pack://application:,,,/Trackora;component/Resources/Fonts/#DM Sans"
+             Width="960" Height="{Binding CanvasHeight}">
+    <!--
+        Home screen drawn on the design's own canvas: 960 × 822 while working (blue), 960 × 920 on a break (red,
+        with the break-length buttons). Coordinates are the design's. Light or Dark is the employee's choice (▾ menu).
+        Tabs: Home, Time, Activity; the bell chip opens Tasks; Dashboard opens the web dashboard signed in (SSO).
+    -->
     <UserControl.Resources>
-        <Style x:Key="NavTabPill" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
-            <Setter Property="Padding" Value="12,5" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Background" Value="#CC1B1209" />
-            <Setter Property="BorderBrush" Value="#88F59E0B" />
-            <Setter Property="Foreground" Value="#FFFFFF" />
+        <SolidColorBrush x:Key="Ink20" Color="#201F20" Opacity="0.2" />
+        <SolidColorBrush x:Key="Glass10" Color="White" Opacity="0.1" />
+
+        <!-- 24 × 24 line icon (Lucide style, 1.5 px at 18 px) -->
+        <Style x:Key="Icon" TargetType="Path">
+            <Setter Property="StrokeThickness" Value="2" />
+            <Setter Property="StrokeStartLineCap" Value="Round" />
+            <Setter Property="StrokeEndLineCap" Value="Round" />
+            <Setter Property="StrokeLineJoin" Value="Round" />
         </Style>
-        <Style x:Key="ActiveTabPill" TargetType="Button" BasedOn="{StaticResource GoldActionPillButton}">
-            <Setter Property="Padding" Value="12,5" />
-            <Setter Property="FontSize" Value="12" />
+
+        <!-- Pill button with a fill and a content colour (design: #201F20 at 20–30 %, white text) -->
+        <Style x:Key="Pill" TargetType="Button">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{StaticResource Ink20}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="24">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.88" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bd" Property="Opacity" Value="0.45" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
-        <Style x:Key="LogsHighlightTabPill" TargetType="Button" BasedOn="{StaticResource NavTabPill}">
-            <Setter Property="Background" Value="#CC2E1754" />
-            <Setter Property="BorderBrush" Value="#C084FC" />
+
+        <!-- Bottom navigation: Tag = true marks the selected tab (white pill, accent text) -->
+        <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource Pill}">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Background">
+                <Setter.Value><SolidColorBrush Color="#201F20" Opacity="0.3" /></Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOnBreak}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource Ink20}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="White" />
+                    <Setter Property="Foreground" Value="{Binding AccentColor}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
-        <Style x:Key="HeaderActionPill" TargetType="Button" BasedOn="{StaticResource DarkPillButtonBase}">
-            <Setter Property="Padding" Value="11,4.5" />
-            <Setter Property="FontSize" Value="11.5" />
-            <Setter Property="Background" Value="#C822160C" />
-            <Setter Property="BorderBrush" Value="#88FDE68A" />
-            <Setter Property="Foreground" Value="#FFFBEB" />
+
+        <!-- Break length pill: Tag = true when chosen (white, red text) -->
+        <Style x:Key="BreakPill" TargetType="Button" BasedOn="{StaticResource Pill}">
+            <Setter Property="Height" Value="44" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="White" />
+                    <Setter Property="Foreground" Value="#FF0000" />
+                    <Setter Property="Height" Value="48" />
+                    <Setter Property="Margin" Value="0,-2,0,0" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
+
+        <!-- Small glass action button used inside tabs -->
+        <Style x:Key="GlassButton" TargetType="Button" BasedOn="{StaticResource Pill}">
+            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="16" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.85" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bd" Property="Opacity" Value="0.4" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Row in the ▾ menu -->
+        <Style x:Key="MenuRow" TargetType="Button">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="Transparent" CornerRadius="10" Padding="12,8">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="#26FFFFFF" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bd" Property="Opacity" Value="0.4" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#D9FFFFFF" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Margin" Value="0,5,14,5" />
+        </Style>
+        <Style x:Key="Value" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,5" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="PolicyHeading" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#111827" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Margin" Value="0,12,0,2" />
+        </Style>
+        <DataTemplate x:Key="Bullet">
+            <TextBlock Text="{Binding StringFormat='• {0}'}" Foreground="#374151" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
+        </DataTemplate>
+        <DropShadowEffect x:Key="Soft" BlurRadius="18" ShadowDepth="0" Opacity="0.22" Color="#000000" />
     </UserControl.Resources>
 
-    <Grid>
-        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Width="726">
-            <!-- 1. Live Tracking Status Pill -->
-            <Border HorizontalAlignment="Center" CornerRadius="14" Padding="13,4.5" BorderThickness="1.2" Margin="0,2,0,8">
+    <Canvas Width="960" Height="{Binding CanvasHeight}">
+        <!-- Exact design background (shape + glow), Light or Dark, blue working / red on break -->
+        <Image Width="960" Height="{Binding CanvasHeight}" Source="{Binding BackgroundSource}" Stretch="Fill" />
+
+        <!-- ===================== Header ===================== -->
+        <Canvas>
+            <Canvas.RenderTransform><TranslateTransform Y="{Binding HeaderOffset}" /></Canvas.RenderTransform>
+
+            <!-- Status chip: Tracking Active (green) / On break (red) -->
+            <Border Canvas.Left="436.5" Canvas.Top="54.5" Height="37" CornerRadius="18.5" BorderThickness="1" Padding="12,0,14,0">
                 <Border.Style>
                     <Style TargetType="Border">
-                        <Setter Property="Background" Value="#D81E293B" />
-                        <Setter Property="BorderBrush" Value="#94A3B8" />
+                        <Setter Property="Background"><Setter.Value><SolidColorBrush Color="#9CA3AF" Opacity="0.3" /></Setter.Value></Setter>
+                        <Setter Property="BorderBrush" Value="#9CA3AF" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding Monitor.ModeKind}" Value="active">
-                                <Setter Property="Background" Value="#D814532D" />
-                                <Setter Property="BorderBrush" Value="#4ADE80" />
+                            <DataTrigger Binding="{Binding StatusChipKind}" Value="active">
+                                <Setter Property="Background"><Setter.Value><SolidColorBrush Color="#33B400" Opacity="0.3" /></Setter.Value></Setter>
+                                <Setter Property="BorderBrush" Value="#33B400" />
                             </DataTrigger>
-                            <DataTrigger Binding="{Binding Monitor.ModeKind}" Value="paused">
-                                <Setter Property="Background" Value="#D87C2D12" />
-                                <Setter Property="BorderBrush" Value="#FB923C" />
+                            <DataTrigger Binding="{Binding StatusChipKind}" Value="break">
+                                <Setter Property="Background"><Setter.Value><SolidColorBrush Color="#FF3232" Opacity="0.3" /></Setter.Value></Setter>
+                                <Setter Property="BorderBrush" Value="#FF3232" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <StackPanel Orientation="Horizontal">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
                         <Ellipse.Style>
                             <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="#CBD5E1" />
+                                <Setter Property="Fill" Value="#9CA3AF" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Monitor.ModeKind}" Value="active">
-                                        <Setter Property="Fill" Value="#4ADE80" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding Monitor.ModeKind}" Value="paused">
-                                        <Setter Property="Fill" Value="#FB923C" />
-                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusChipKind}" Value="active"><Setter Property="Fill" Value="#33B400" /></DataTrigger>
+                                    <DataTrigger Binding="{Binding StatusChipKind}" Value="break"><Setter Property="Fill" Value="#FF3232" /></DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Ellipse.Style>
                     </Ellipse>
-                    <TextBlock Text="{Binding Monitor.ModeText}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="Bold" />
+                    <TextBlock Text="{Binding StatusChipText}" Foreground="White" FontSize="13" />
                 </StackPanel>
             </Border>
 
-            <!-- 2. Employee Identity + Quick Web/Logout Row -->
-            <Grid Width="540" HorizontalAlignment="Center" Margin="0,0,0,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Width="40" Height="40" CornerRadius="20" BorderThickness="1.5"
-                        BorderBrush="{StaticResource GoldBrightBrush}" Margin="0,0,10,0">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                            <GradientStop Color="#5C3D1C" Offset="0" />
-                            <GradientStop Color="#24160A" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                    <TextBlock Text="{Binding EmployeeInitials}" Foreground="{StaticResource GoldBrightBrush}"
-                               FontSize="15" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding EmployeeName}" Foreground="#FFFFFF" FontSize="16.5" FontWeight="Bold"
-                               TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding EmployeeSubtitle}" Foreground="{StaticResource WarmMutedBrush}"
-                               FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource HeaderActionPill}" Content="Dashboard ↗" Margin="0,0,6,0"
-                            Command="{Binding OpenDashboardCommand}"
-                            Visibility="{Binding HasWebApp, Converter={StaticResource BoolToVis}}" />
-                    <Button Style="{StaticResource HeaderActionPill}" Content="Logout"
-                            Command="{Binding LogoutCommand}" />
-                </StackPanel>
-            </Grid>
+            <!-- Minimise: right next to the bell / New task chip, on the same row (moves with it on a break) -->
+            <Button Canvas.Left="830" Canvas.Top="125.5" Width="36" Height="36" Cursor="Hand" Click="OnMinimize"
+                    IsEnabled="{Binding HasEnteredAttendance}" ToolTip="Minimise (available after you clock in)">
+                <Button.RenderTransform><TranslateTransform X="{Binding HeaderRightShift}" /></Button.RenderTransform>
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Ellipse x:Name="bd" Fill="{StaticResource Ink20}" />
+                            <Rectangle Width="18" Height="1.5" Fill="White" RadiusX="0.75" RadiusY="0.75" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Fill" Value="#59201F20" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
 
-            <!-- 3. Centerpiece 3-Column Hero: Info Card | Glowing Timer Circle | Activity Card -->
-            <Grid Width="696" HorizontalAlignment="Center" Margin="0,0,0,12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="212" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Left Glass Card -->
-                <Border Grid.Column="0" Style="{StaticResource GoldGlassCard}" VerticalAlignment="Center" Margin="0,0,12,0" Padding="14,11">
-                    <StackPanel>
-                        <TextBlock Text="Organization" Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding Organization}" Foreground="#FFFFFF" FontSize="13.5" FontWeight="Bold"
-                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,8" />
-                        <TextBlock Text="Today" Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding ShortTodayText}" Foreground="#FFFFFF" FontSize="13.5" FontWeight="Bold"
-                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,8" />
-                        <TextBlock Text="First Clock-in" Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding ClockInTimeText}" Foreground="{StaticResource GoldBrightBrush}"
-                                   FontSize="13.5" FontWeight="Bold" />
-                    </StackPanel>
-                </Border>
-
-                <!-- Center Glowing Golden Timer Ring (glow on background sibling so timer text stays razor crisp) -->
-                <Grid Grid.Column="1" Width="192" Height="192" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Border CornerRadius="96" BorderThickness="4.5" IsHitTestVisible="False">
-                        <Border.BorderBrush>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#FEF08A" Offset="0" />
-                                <GradientStop Color="#F59E0B" Offset="0.5" />
-                                <GradientStop Color="#EA580C" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.BorderBrush>
-                        <Border.Effect>
-                            <DropShadowEffect Color="#F59E0B" BlurRadius="30" ShadowDepth="0" Opacity="0.9" />
-                        </Border.Effect>
-                        <Border.Background>
-                            <RadialGradientBrush>
-                                <GradientStop Color="#3B240E" Offset="0" />
-                                <GradientStop Color="#1C1108" Offset="0.82" />
-                                <GradientStop Color="#120A04" Offset="1" />
-                            </RadialGradientBrush>
-                        </Border.Background>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12,0">
-                        <TextBlock Text="{Binding TimerHeading}" Foreground="{StaticResource GoldBrightBrush}"
-                                   FontSize="12.5" FontWeight="Bold" HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding WorkDuration}" Foreground="#FFFFFF" FontSize="31" FontWeight="Bold"
-                                   FontFamily="Consolas" HorizontalAlignment="Center" Margin="0,3,0,2" />
-                        <TextBlock Text="{Binding BreakAndSessionSummary}" Foreground="{StaticResource WarmMutedBrush}"
-                                   FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,8" />
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Border CornerRadius="9" Padding="8,2.5" Margin="0,0,5,0" BorderThickness="1">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="#CC334155" />
-                                        <Setter Property="BorderBrush" Value="#94A3B8" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding AttendanceBadgeKind}" Value="present">
-                                                <Setter Property="Background" Value="#CC15803D" />
-                                                <Setter Property="BorderBrush" Value="#4ADE80" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding AttendanceBadgeKind}" Value="late">
-                                                <Setter Property="Background" Value="#CCB45309" />
-                                                <Setter Property="BorderBrush" Value="#FBBF24" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock Text="{Binding AttendanceText}" Foreground="#FFFFFF" FontSize="10.5" FontWeight="Bold" />
-                            </Border>
-                            <Border CornerRadius="9" Padding="8,2.5" Background="#CC92400E" BorderBrush="#FBBF24" BorderThickness="1">
-                                <TextBlock Text="{Binding Monitor.StateText}" Foreground="#FEF08A" FontSize="10.5" FontWeight="Bold" />
-                            </Border>
-                        </StackPanel>
-                    </StackPanel>
+            <!-- Left side: avatar, name, ▾ -->
+            <Canvas>
+                <Canvas.RenderTransform><TranslateTransform X="{Binding HeaderLeftShift}" /></Canvas.RenderTransform>
+                <Grid Canvas.Left="140" Canvas.Top="114" Width="59" Height="59">
+                    <Ellipse Fill="White" Stroke="#D5D5D5" StrokeThickness="1.34" />
+                    <TextBlock Text="{Binding EmployeeInitials}" Foreground="{Binding AccentColor}" FontSize="21" FontWeight="Bold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
+                <StackPanel Canvas.Left="219" Canvas.Top="116" Width="250">
+                    <TextBlock Text="{Binding EmployeeName}" FontSize="21" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="White" />
+                                <Style.Triggers><DataTrigger Binding="{Binding IsDark}" Value="True"><Setter Property="Foreground" Value="#E5E2E1" /></DataTrigger></Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding EmployeeSubtitle}" FontSize="16" Margin="0,2,0,0" TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="White" />
+                                <Style.Triggers><DataTrigger Binding="{Binding IsDark}" Value="True"><Setter Property="Foreground" Value="#C7C6CB" /></DataTrigger></Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+                <Button x:Name="MenuButton" Canvas.Left="478" Canvas.Top="124.7" Width="37.6" Height="37.6" Cursor="Hand"
+                        Command="{Binding ToggleMenuCommand}" ToolTip="Menu">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Grid>
+                                <Ellipse x:Name="bd"><Ellipse.Fill><SolidColorBrush Color="#201F20" Opacity="0.14" /></Ellipse.Fill></Ellipse>
+                                <Path Data="M12,6 C12,6 7.6,12 6,12 C4.4,12 0,6 0,6" Stroke="White" StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-6,0,0" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Fill" Value="#47201F20" /></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </Canvas>
 
-                <!-- Right Glass Card -->
-                <Border Grid.Column="2" Style="{StaticResource GoldGlassCard}" VerticalAlignment="Center" Margin="12,0,0,0" Padding="14,11">
-                    <StackPanel>
-                        <TextBlock Text="Current Application" Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding Monitor.AppText}" Foreground="#FFFFFF" FontSize="13.5" FontWeight="Bold"
-                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,8" />
-                        <TextBlock Text="Department" Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding Department}" Foreground="#FFFFFF" FontSize="13.5" FontWeight="Bold"
-                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,8" />
-                        <TextBlock Text="Activity" Foreground="{StaticResource WarmMutedBrush}" FontSize="11.5" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding Monitor.StateText}" Foreground="#86EFAC" FontSize="13.5" FontWeight="Bold" />
+            <!-- Right side: New task -->
+            <Button Canvas.Left="682" Canvas.Top="121" Height="45" Width="138" Cursor="Hand" Command="{Binding SelectNotificationsCommand}" ToolTip="Your notifications">
+                <Button.RenderTransform><TranslateTransform X="{Binding HeaderRightShift}" /></Button.RenderTransform>
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" CornerRadius="22.5">
+                            <Border.Background><SolidColorBrush Color="#201F20" Opacity="0.16" /></Border.Background>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Viewbox Width="18" Height="18" Margin="0,0,9,0">
+                                    <Canvas Width="24" Height="24">
+                                        <Path x:Name="bellIcon" Style="{StaticResource Icon}" Stroke="White"
+                                              Data="M10.268,21 A2,2 0 0 0 13.732,21 M3.262,15.326 A1,1 0 0 0 4,17 H20 A1,1 0 0 0 20.74,15.327 C19.41,13.956 18,12.499 18,8 A6,6 0 0 0 6,8 C6,12.499 4.589,13.956 3.262,15.326" />
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock x:Name="bellText" Text="{Binding BellText}" Foreground="White" FontSize="16" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <!-- Something new (a new task, a decision, a comment): white chip so it is noticed -->
+                            <DataTrigger Binding="{Binding HasUnread}" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="White" />
+                                <Setter TargetName="bellIcon" Property="Stroke" Value="{Binding AccentColor}" />
+                                <Setter TargetName="bellText" Property="Foreground" Value="{Binding AccentColor}" />
+                                <Setter TargetName="bellText" Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.85" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+        </Canvas>
+
+        <!-- ===================== Middle (Home tab) ===================== -->
+        <Canvas Visibility="{Binding IsHomeTab, Converter={StaticResource BoolToVis}}">
+            <Canvas.RenderTransform><TranslateTransform Y="{Binding MiddleOffset}" /></Canvas.RenderTransform>
+
+            <TextBlock Canvas.Left="0" Canvas.Top="233" Width="960" TextAlignment="Center" Text="{Binding BigHeading}"
+                       FontSize="22" FontWeight="SemiBold" FontStyle="Italic">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="White" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsDark}" Value="True"><Setter Property="Foreground" Value="#C8A2A0" /></DataTrigger>
+                            <DataTrigger Binding="{Binding IsBreakOverdue}" Value="True"><Setter Property="Foreground" Value="#FFE600" /></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <c:SevenSegment Canvas.Left="169" Canvas.Top="287" DigitHeight="92" Text="{Binding BigClock}" Fill="White" />
+
+            <!-- Idle -->
+            <Border Canvas.Left="86.16" Canvas.Top="415.86" Width="220" Height="111" CornerRadius="55.5" Background="{StaticResource Glass10}"
+                    Visibility="{Binding IsOnBreak, Converter={StaticResource BoolToVis}}" />
+            <TextBlock Canvas.Left="86" Canvas.Top="430" Width="220" TextAlignment="Center" Text="Idle" FontSize="22" FontWeight="Bold" FontStyle="Italic" Foreground="#FF3232"
+                       ToolTip="Idle time today: no keyboard or mouse for 3 minutes plus the 30-second countdown" />
+            <c:SevenSegment Canvas.Left="130" Canvas.Top="474" DigitHeight="33" Text="{Binding IdleClock}" Fill="White" />
+
+            <!-- Centre: take a break / end break / clock in -->
+            <Button Canvas.Left="424.45" Canvas.Top="415.86" Width="111" Height="111" Cursor="Hand"
+                    Command="{Binding ToggleBreakCommand}" ToolTip="{Binding CenterTip}">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Ellipse x:Name="ring" Fill="{StaticResource Glass10}" />
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ring" Property="Fill" Value="#33FFFFFF" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+                <Grid>
+                    <!-- pause bars (design) -->
+                    <StackPanel Orientation="Horizontal">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers><DataTrigger Binding="{Binding CenterIcon}" Value="play"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Rectangle Width="14" Height="40" RadiusX="7" RadiusY="7" Stroke="White" StrokeThickness="3" />
+                        <Rectangle Width="14" Height="40" RadiusX="7" RadiusY="7" Stroke="White" StrokeThickness="3" Margin="6,0,0,0" />
                     </StackPanel>
-                </Border>
-            </Grid>
+                    <!-- play (clock in / end break) -->
+                    <Path Data="M0,0 L28,17 L0,34 Z" Stroke="White" StrokeThickness="3" StrokeLineJoin="Round" Margin="7,0,0,0">
+                        <Path.Style>
+                            <Style TargetType="Path">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers><DataTrigger Binding="{Binding CenterIcon}" Value="play"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                            </Style>
+                        </Path.Style>
+                    </Path>
+                </Grid>
+            </Button>
 
-            <!-- 4. Four Primary Action Pills -->
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
-                <Button Style="{StaticResource ClockInPillButton}" Content="▶  Clock In" MinWidth="128" Margin="0,0,10,0"
-                        Command="{Binding ClockInCommand}" />
-                <Button Style="{StaticResource BreakPillButton}" Content="☕  Start Break" MinWidth="128" Margin="0,0,10,0"
-                        Command="{Binding BreakStartCommand}" />
-                <Button Style="{StaticResource EndBreakPillButton}" Content="⏹  End Break" MinWidth="128" Margin="0,0,10,0"
-                        Command="{Binding BreakEndCommand}" />
-                <Button Style="{StaticResource ClockOutPillButton}" Content="↪  Clock Out" MinWidth="128"
-                        Command="{Binding ClockOutCommand}" />
-            </StackPanel>
+            <!-- Break -->
+            <Border Canvas.Left="653.84" Canvas.Top="415.86" Width="220" Height="110" CornerRadius="55" Background="{StaticResource Glass10}"
+                    Visibility="{Binding IsOnBreak, Converter={StaticResource BoolToVis}}" />
+            <TextBlock Canvas.Left="654" Canvas.Top="430" Width="220" TextAlignment="Center" Text="Break" FontSize="22" FontWeight="Bold" FontStyle="Italic" Foreground="#FFA600"
+                       ToolTip="Break time today" />
+            <c:SevenSegment Canvas.Left="696" Canvas.Top="474" DigitHeight="33" Text="{Binding BreakClock}" Fill="White" />
+        </Canvas>
 
-            <!-- Inline Error / Info / Policy Warning Strip -->
-            <Border Width="590" HorizontalAlignment="Center" Background="#557F1D1D" BorderBrush="#EF4444" BorderThickness="1"
-                    CornerRadius="10" Padding="10,5" Margin="0,0,0,6"
-                    Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="{Binding Error}" Foreground="#FECACA" FontSize="11" TextWrapping="Wrap" TextAlignment="Center" />
+        <!-- ===================== Break length (on a break, Home tab) ===================== -->
+        <Canvas Visibility="{Binding ShowBreakOptions, Converter={StaticResource BoolToVis}}">
+            <Button Canvas.Left="205.16" Canvas.Top="578.95" Width="135.57" Style="{StaticResource BreakPill}" Tag="{Binding Is15}" Command="{Binding Break15Command}"
+                    ToolTip="Plan a 15-minute break">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="18" Height="18" Margin="0,0,9,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M22,16.92 V19.92 A2,2 0 0 1 19.82,21.92 A19.79,19.79 0 0 1 11.19,18.85 A19.5,19.5 0 0 1 5.19,12.85 A19.79,19.79 0 0 1 2.12,4.18 A2,2 0 0 1 4.11,2 H7.11 A2,2 0 0 1 9.11,3.72 A12.84,12.84 0 0 0 9.81,6.53 A2,2 0 0 1 9.36,8.64 L8.09,9.91 A16,16 0 0 0 14.09,15.91 L15.36,14.64 A2,2 0 0 1 17.47,14.19 A12.84,12.84 0 0 0 20.28,14.89 A2,2 0 0 1 22,16.92 Z" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="15 mins" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Canvas.Left="360.73" Canvas.Top="578.95" Width="126.04" Style="{StaticResource BreakPill}" Tag="{Binding Is30}" Command="{Binding Break30Command}"
+                    ToolTip="Plan a 30-minute break">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="18" Height="18" Margin="0,0,9,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M17,8 H18 A4,4 0 1 1 18,16 H17 M3,8 H17 V17 A4,4 0 0 1 13,21 H7 A4,4 0 0 1 3,17 Z M6,2 V4 M10,2 V4 M14,2 V4" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="30 mins" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Canvas.Left="506.76" Canvas.Top="578.95" Width="116.04" Style="{StaticResource BreakPill}" Tag="{Binding Is60}" Command="{Binding Break60Command}"
+                    ToolTip="Plan a 1-hour break">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="18" Height="18" Margin="0,0,9,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,2 L13.7,4.3 A3,3 0 0 0 13.7,8.5 L15.5,10.3 A3,3 0 0 0 19.7,10.3 L22,8 M15,15 L3.3,3.3 A4.2,4.2 0 0 0 3.3,9.3 L10.6,16.6 C11.3,17.3 12.6,17.3 13.4,16.6 L15,15 L22,22 M2.1,21.8 L8.5,15.5 M19,5 L12,12" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="1 hour" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Canvas.Left="642.8" Canvas.Top="578.95" Width="112.04" Style="{StaticResource BreakPill}" Command="{Binding BreakEndCommand}"
+                    ToolTip="End the break and continue working">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="18" Height="18" Margin="0,0,9,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="White" Data="M9,21 H5 A2,2 0 0 1 3,19 V5 A2,2 0 0 1 5,3 H9 M16,17 L21,12 L16,7 M21,12 H9" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="Finish" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+        </Canvas>
+
+        <!-- ===================== Time / Activity / Tasks tabs ===================== -->
+        <Grid Canvas.Left="170" Canvas.Top="224" Width="620" Height="304">
+            <Grid.RenderTransform><TranslateTransform Y="{Binding MiddleOffset}" /></Grid.RenderTransform>
+
+            <!-- TIME -->
+            <Border Background="{StaticResource Glass10}" CornerRadius="28" Padding="26,18"
+                    Visibility="{Binding IsTimeTab, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="{Binding TodayText}" Foreground="White" FontSize="18" FontWeight="SemiBold" />
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource Label}" Text="Status" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Column="1" Text="{Binding StateText}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Column="2" Text="Attendance" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Column="3" Text="{Binding AttendanceText}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Row="1" Text="Clock in" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Row="1" Grid.Column="1" Text="{Binding ClockInTimeText}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Row="1" Grid.Column="2" Text="Clock out" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Row="1" Grid.Column="3" Text="{Binding ClockOutTimeText}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Row="2" Text="Worked" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Row="2" Grid.Column="1" Text="{Binding WorkDuration}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Row="2" Grid.Column="2" Text="Breaks" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Row="2" Grid.Column="3" Text="{Binding BreakDuration}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Row="3" Text="Session" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Row="3" Grid.Column="1" Text="{Binding SessionDuration}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Row="3" Grid.Column="2" Text="Department" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Row="3" Grid.Column="3" Text="{Binding Department}" />
+                    </Grid>
+                    <WrapPanel Margin="0,12,0,0">
+                        <Button Style="{StaticResource GlassButton}" Content="Clock in" Command="{Binding ClockInCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="Start break" Command="{Binding BreakStartCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="End break" Command="{Binding BreakEndCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="Clock out" Command="{Binding ClockOutCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="Attendance history ↗" Command="{Binding OpenAttendanceHistoryCommand}" />
+                    </WrapPanel>
+                </StackPanel>
             </Border>
-            <Border Width="590" HorizontalAlignment="Center" Background="#441E3A8A" BorderBrush="#60A5FA" BorderThickness="1"
-                    CornerRadius="10" Padding="10,5" Margin="0,0,0,6"
-                    Visibility="{Binding HasInfo, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="{Binding Info}" Foreground="#DBEAFE" FontSize="11" TextWrapping="Wrap" TextAlignment="Center" />
-            </Border>
-            <Border Width="590" HorizontalAlignment="Center" Background="#5592400E" BorderBrush="#F59E0B" BorderThickness="1"
-                    CornerRadius="10" Padding="10,5" Margin="0,0,0,6"
-                    Visibility="{Binding Monitor.NeedsPolicy, Converter={StaticResource BoolToVis}}">
+
+            <!-- ACTIVITY -->
+            <Border Background="{StaticResource Glass10}" CornerRadius="28" Padding="22,14"
+                    Visibility="{Binding IsActivityTab, Converter={StaticResource BoolToVis}}">
                 <DockPanel>
-                    <Button DockPanel.Dock="Right" Style="{StaticResource GoldActionPillButton}" Content="Accept Policy"
-                            Padding="10,3" FontSize="11" Command="{Binding Monitor.ShowInfoCommand}" />
-                    <TextBlock Text="Monitoring policy acceptance is required before activity recording starts."
-                               Foreground="#FDE68A" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <Grid DockPanel.Dock="Top">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource Label}" Text="Now" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Column="1" Text="{Binding Monitor.AppText}" />
+                        <TextBlock Style="{StaticResource Label}" Grid.Column="2" Text="Today" Margin="14,5,8,5" />
+                        <TextBlock Style="{StaticResource Value}" Grid.Column="3">
+                            <Run Text="{Binding TodayActiveText, Mode=OneWay}" /><Run Text=" active · " /><Run Text="{Binding TodayIdleText, Mode=OneWay}" /><Run Text=" idle" />
+                        </TextBlock>
+                    </Grid>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                        <Button Style="{StaticResource GlassButton}" Content="Refresh" Command="{Binding RefreshActivityCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="Full activity &amp; idle requests ↗" Command="{Binding OpenActivityWebCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="What is recorded" Command="{Binding Monitor.ShowInfoCommand}" />
+                    </WrapPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
+                        <StackPanel>
+                            <TextBlock Text="{Binding ActivityState}" Foreground="#E6FFFFFF" FontSize="13" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding TodayApps}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="14" Padding="12,8" Margin="0,0,0,6">
+                                            <Border.Background><SolidColorBrush Color="White" Opacity="0.1" /></Border.Background>
+                                            <StackPanel>
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Time}" Foreground="White" FontSize="13" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Name}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                                <ItemsControl ItemsSource="{Binding Websites}" Margin="14,3,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding StringFormat='↳  {0}'}" Foreground="#E6FFFFFF" FontSize="12.5" Margin="0,1" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding Monitor.IdleRuleText}" Foreground="#CCFFFFFF" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
 
-            <!-- 5. Navigation Tab Bar -->
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,8">
-                <Button Content="📅  Attendance" Margin="0,0,8,0" Command="{Binding SelectAttendanceCommand}">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource NavTabPill}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsAttendanceTab}" Value="True">
-                                    <Setter Property="Foreground" Value="#1C1206" />
-                                    <Setter Property="Background" Value="#FBBF24" />
-                                    <Setter Property="BorderBrush" Value="#FEF08A" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Content="☑  My Tasks" Margin="0,0,8,0" Command="{Binding SelectTasksCommand}">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource NavTabPill}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsTasksTab}" Value="True">
-                                    <Setter Property="Foreground" Value="#1C1206" />
-                                    <Setter Property="Background" Value="#FBBF24" />
-                                    <Setter Property="BorderBrush" Value="#FEF08A" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Content="📊  My Activity" Margin="0,0,8,0" Command="{Binding SelectActivityCommand}">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource NavTabPill}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsActivityTab}" Value="True">
-                                    <Setter Property="Foreground" Value="#1C1206" />
-                                    <Setter Property="Background" Value="#FBBF24" />
-                                    <Setter Property="BorderBrush" Value="#FEF08A" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Content="📈  My Logs ↗" Margin="0,0,8,0" Command="{Binding SelectLogsCommand}">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource LogsHighlightTabPill}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsLogsTab}" Value="True">
-                                    <Setter Property="Foreground" Value="#1C1206" />
-                                    <Setter Property="Background" Value="#FBBF24" />
-                                    <Setter Property="BorderBrush" Value="#FEF08A" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Content="🕒  Reports" Command="{Binding SelectReportsCommand}">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource NavTabPill}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsReportsTab}" Value="True">
-                                    <Setter Property="Foreground" Value="#1C1206" />
-                                    <Setter Property="Background" Value="#FBBF24" />
-                                    <Setter Property="BorderBrush" Value="#FEF08A" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-            </StackPanel>
+            <!-- NOTIFICATIONS (bell chip): opening one notification marks only that one read (10 → 9) -->
+            <Border Background="{StaticResource Glass10}" CornerRadius="28" Padding="22,14"
+                    Visibility="{Binding IsNotificationsTab, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                        <Button Style="{StaticResource GlassButton}" Content="Mark all as read" Command="{Binding MarkAllReadCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="My tasks" Command="{Binding SelectTasksCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="Open dashboard ↗" Command="{Binding OpenDashboardCommand}" />
+                    </WrapPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="No notifications yet." Foreground="#E6FFFFFF" FontSize="13.5"
+                                       Visibility="{Binding HasNoNotifications, Converter={StaticResource BoolToVis}}" />
+                            <ItemsControl ItemsSource="{Binding Notifications}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Command="{Binding OpenCommand}" Cursor="Hand" Margin="0,0,0,6" HorizontalContentAlignment="Stretch">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="bd" CornerRadius="14" Padding="12,8">
+                                                        <Border.Background><SolidColorBrush Color="White" Opacity="0.1" /></Border.Background>
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.8" /></Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding When}" Foreground="#D9FFFFFF" FontSize="11.5" Margin="10,2,0,0" />
+                                                <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Fill="#FF3232" Margin="0,6,8,0" VerticalAlignment="Top"
+                                                         Visibility="{Binding IsNew, Converter={StaticResource BoolToVis}}" />
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Title}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Message}" Foreground="#E6FFFFFF" FontSize="12.5" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
 
-            <!-- 6. Bottom Frosted Panel (chord-safe MaxWidth=576 inside circular arc) -->
-            <Border Width="576" Height="162" HorizontalAlignment="Center" Style="{StaticResource GoldGlassCard}" Padding="16,11" Margin="0,0,0,8">
-                <Grid>
-                    <!-- Tab A: Today's Attendance -->
-                    <StackPanel Visibility="{Binding IsAttendanceTab, Converter={StaticResource BoolToVis}}">
-                        <DockPanel Margin="0,0,0,8">
-                            <Border DockPanel.Dock="Right" CornerRadius="10" Padding="10,2.5" Background="#CC15803D" BorderBrush="#4ADE80" BorderThickness="1">
-                                <TextBlock Text="{Binding AttendanceText}" Foreground="#FFFFFF" FontSize="11.5" FontWeight="Bold" />
-                            </Border>
-                            <TextBlock Text="Today's Attendance" Foreground="#FFFFFF" FontSize="15" FontWeight="Bold" />
-                        </DockPanel>
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Border Grid.Column="0" Background="#A6100904" BorderBrush="#66FDE68A" BorderThickness="1" CornerRadius="9" Padding="9,6" Margin="0,0,6,0">
-                                <StackPanel>
-                                    <TextBlock Text="Date" Foreground="{StaticResource WarmMutedBrush}" FontSize="11" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding CardDateText}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="Bold" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="1" Background="#A6100904" BorderBrush="#66FDE68A" BorderThickness="1" CornerRadius="9" Padding="9,6" Margin="0,0,6,0">
-                                <StackPanel>
-                                    <TextBlock Text="Attendance" Foreground="{StaticResource WarmMutedBrush}" FontSize="11" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding AttendanceText}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="2" Background="#A6100904" BorderBrush="#66FDE68A" BorderThickness="1" CornerRadius="9" Padding="9,6" Margin="0,0,6,0">
-                                <StackPanel>
-                                    <TextBlock Text="Clock In" Foreground="{StaticResource WarmMutedBrush}" FontSize="11" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding ClockInTimeText}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="Bold" />
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="3" Background="#A6100904" BorderBrush="#66FDE68A" BorderThickness="1" CornerRadius="9" Padding="9,6">
-                                <StackPanel>
-                                    <TextBlock Text="Clock Out" Foreground="{StaticResource WarmMutedBrush}" FontSize="11" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding ClockOutTimeText}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="Bold" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="10" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Style="{StaticResource GoldActionPillButton}" Content="📅  Attendance Entry"
-                                    Command="{Binding AttendanceEntryCommand}" Padding="14,7" />
-                            <Button Grid.Column="2" Style="{StaticResource BreakPillButton}" Content="🕒  Attendance History  ›"
-                                    Command="{Binding OpenAttendanceHistoryCommand}" Padding="14,7" />
-                        </Grid>
-                    </StackPanel>
-
-                    <!-- Tab B: My Tasks -->
-                    <Grid Visibility="{Binding IsTasksTab, Converter={StaticResource BoolToVis}}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HeaderActionPill}" Content="Refresh"
-                                    Command="{Binding Tasks.RefreshCommand}" />
-                            <TextBlock Text="My Assigned Tasks" Foreground="#FFFFFF" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <TextBlock Grid.Row="1" Foreground="{StaticResource WarmMutedBrush}" FontSize="12.5" FontWeight="SemiBold"
-                                   Text="No tasks are assigned to you right now." VerticalAlignment="Center" HorizontalAlignment="Center"
-                                   Visibility="{Binding Tasks.IsEmpty, Converter={StaticResource BoolToVis}}" />
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <!-- TASKS (from the Notifications panel) -->
+            <Border Background="{StaticResource Glass10}" CornerRadius="28" Padding="22,14"
+                    Visibility="{Binding IsTasksTab, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                        <Button Style="{StaticResource GlassButton}" Content="Refresh" Command="{Binding Tasks.RefreshCommand}" />
+                        <Button Style="{StaticResource GlassButton}" Content="Open my tasks ↗" Command="{Binding OpenTasksWebCommand}" />
+                    </WrapPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Tasks.Error}" Foreground="#FFE4E4" FontSize="13" TextWrapping="Wrap"
+                                       Visibility="{Binding Tasks.HasError, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="No tasks assigned to you." Foreground="#E6FFFFFF" FontSize="13.5"
+                                       Visibility="{Binding Tasks.IsEmpty, Converter={StaticResource BoolToVis}}" />
                             <ItemsControl ItemsSource="{Binding Tasks.Items}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="#A6100904" BorderBrush="#55FDE68A" BorderThickness="1" CornerRadius="8" Padding="9,6" Margin="0,0,0,5">
+                                        <Border CornerRadius="14" Padding="12,8" Margin="0,0,0,6" Cursor="Hand"
+                                                ToolTip="Open this task (details, timer, comments)">
+                                            <Border.InputBindings>
+                                                <MouseBinding MouseAction="LeftClick" Command="{Binding OpenCommand}" />
+                                            </Border.InputBindings>
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsHighlighted}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="White" />
+                                                            <Setter Property="BorderThickness" Value="2" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Border.Background><SolidColorBrush Color="White" Opacity="0.1" /></Border.Background>
                                             <DockPanel>
-                                                <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" Foreground="{StaticResource GoldBrightBrush}"
-                                                           FontSize="11.5" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                                <Border DockPanel.Dock="Right" CornerRadius="10" Padding="9,3" VerticalAlignment="Center">
+                                                    <Border.Background><SolidColorBrush Color="#201F20" Opacity="0.2" /></Border.Background>
+                                                    <TextBlock Text="{Binding StatusText}" Foreground="White" FontSize="11.5" FontWeight="SemiBold" />
+                                                </Border>
                                                 <StackPanel>
-                                                    <TextBlock Text="{Binding Title}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding DueText}" Foreground="{StaticResource WarmMutedBrush}" FontSize="11" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Title}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Foreground="#D9FFFFFF" FontSize="12">
+                                                        <Run Text="{Binding Subtitle, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding DueText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding PriorityText, Mode=OneWay}" />
+                                                    </TextBlock>
                                                 </StackPanel>
                                             </DockPanel>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-
-                    <!-- Tab C: My Activity -->
-                    <StackPanel Visibility="{Binding IsActivityTab, Converter={StaticResource BoolToVis}}">
-                        <DockPanel Margin="0,0,0,8">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource HeaderActionPill}" Content="Refresh Status"
-                                    Command="{Binding RefreshCommand}" />
-                            <TextBlock Text="Live Activity Telemetry" Foreground="#FFFFFF" FontSize="14.5" FontWeight="Bold" />
-                        </DockPanel>
-                        <TextBlock Text="{Binding Monitor.Reason}" Foreground="{StaticResource GoldBrightBrush}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4" />
-                        <TextBlock Text="{Binding Monitor.UploadText}" Foreground="#FFFFFF" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <TextBlock Text="{Binding Monitor.IdleRuleText}" Foreground="{StaticResource WarmMutedBrush}" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    </StackPanel>
-
-                    <!-- Tab D: My Logs -->
-                    <StackPanel VerticalAlignment="Center" Visibility="{Binding IsLogsTab, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="My Activity Logs" Foreground="#FFFFFF" FontSize="15" FontWeight="Bold" Margin="0,0,0,6" />
-                        <TextBlock Text="{Binding Monitor.UploadText}" Foreground="{StaticResource WarmMutedBrush}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,12" />
-                        <Button Style="{StaticResource GoldActionPillButton}" HorizontalAlignment="Left" Content="Open Activity Logs in Browser ↗"
-                                Command="{Binding OpenLogsWebCommand}" />
-                    </StackPanel>
-
-                    <!-- Tab E: Reports -->
-                    <StackPanel VerticalAlignment="Center" Visibility="{Binding IsReportsTab, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="Daily Attendance &amp; Work Reports" Foreground="#FFFFFF" FontSize="15" FontWeight="Bold" Margin="0,0,0,6" />
-                        <TextBlock Text="{Binding BreakAndSessionSummary}" Foreground="{StaticResource WarmMutedBrush}" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,12" />
-                        <Button Style="{StaticResource GoldActionPillButton}" HorizontalAlignment="Left" Content="Open Detailed Reports ↗"
-                                Command="{Binding OpenReportsWebCommand}" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- 7. Info Banner (chord-safe MaxWidth=496) -->
-            <Border Width="496" HorizontalAlignment="Center" Background="#CC160D06" BorderBrush="#77F59E0B" BorderThickness="1"
-                    CornerRadius="12" Padding="12,6" Margin="0,0,0,8">
-                <TextBlock Text="{Binding ShortBannerText}" Foreground="#F5EAD8" FontWeight="SemiBold"
-                           FontSize="11" TextWrapping="Wrap" TextAlignment="Center" />
-            </Border>
-
-            <!-- 8. Footer Controls (chord-safe Width=410) -->
-            <Grid Width="410" HorizontalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <CheckBox Grid.Column="0" Content="Start automatically on Windows sign-in"
-                          IsChecked="{Binding StartWithWindows}"
-                          Foreground="#FFFFFF" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Style="{StaticResource HeaderActionPill}" Content="🛡 Monitoring Policy"
-                        Command="{Binding Monitor.ShowInfoCommand}" />
-            </Grid>
-        </StackPanel>
-
-        <!-- Monitoring Policy Modal Overlay (fits inside circular frame) -->
-        <Border Background="#EE120D08" CornerRadius="22" BorderBrush="#88F59E0B" BorderThickness="1.5"
-                Width="560" Height="540" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20"
-                Visibility="{Binding Monitor.IsInfoVisible, Converter={StaticResource BoolToVis}}">
-            <DockPanel>
-                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                    <Button DockPanel.Dock="Right" Style="{StaticResource HeaderActionPill}" Content="Close ✕"
-                            Command="{Binding Monitor.HideInfoCommand}" />
-                    <StackPanel>
-                        <TextBlock Text="{Binding Monitor.PolicyTitle}" Foreground="White" FontSize="16" FontWeight="Bold" />
-                        <TextBlock Text="{Binding Monitor.PolicyVersion}" Foreground="{StaticResource GoldBrightBrush}" FontSize="11" />
-                    </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
                 </DockPanel>
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="{Binding Monitor.PolicySummary}" Foreground="{StaticResource WarmTextBrush}"
-                                   FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" />
-                        <Border Style="{StaticResource GoldGlassCard}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="What Trackora records during an active work session" Foreground="{StaticResource GoldBrightBrush}"
-                                           FontWeight="SemiBold" FontSize="12.5" TextWrapping="Wrap" />
-                                <ItemsControl ItemsSource="{Binding Monitor.Collected}" Margin="0,6,0,0">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding StringFormat='• {0}'}" Foreground="{StaticResource WarmTextBrush}"
-                                                       FontSize="11.5" TextWrapping="Wrap" Margin="0,2" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ===================== Lower: notices, banner, navigation, brand ===================== -->
+        <Canvas>
+            <Canvas.RenderTransform><TranslateTransform Y="{Binding LowerOffset}" /></Canvas.RenderTransform>
+
+            <!-- Banner -->
+            <Border Canvas.Left="177.8" Canvas.Top="546.95" Width="604.4" Height="61.6" CornerRadius="30.8" Background="{StaticResource Glass10}" Padding="20,0,22,0">
+                <DockPanel VerticalAlignment="Center">
+                    <Viewbox Width="18" Height="18" Margin="0,0,14,0" VerticalAlignment="Center"><Canvas Width="24" Height="24">
+                        <Ellipse Width="20" Height="20" Canvas.Left="2" Canvas.Top="2" Stroke="White" StrokeThickness="2" />
+                        <Path Style="{StaticResource Icon}" Stroke="White" Data="M12,16 V12 M12,8 H12.01" />
+                    </Canvas></Viewbox>
+                    <Grid>
+                        <TextBlock Text="{Binding ShortBannerText}" Foreground="White" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" LineHeight="19" />
+                        <!-- a notice replaces the banner text while it is shown -->
+                        <Border Visibility="{Binding Monitor.NeedsPolicy, Converter={StaticResource BoolToVis}}" Background="Transparent">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource GlassButton}" Background="White" Foreground="{Binding AccentColor}" Margin="8,0,0,0"
+                                        Content="Review &amp; accept" Command="{Binding Monitor.ShowInfoCommand}" />
+                                <TextBlock Text="Please read and accept the updated monitoring policy. Nothing is recorded until you do."
+                                           Foreground="White" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </DockPanel>
                         </Border>
-                        <Border Style="{StaticResource GoldGlassCard}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="What Trackora never records" Foreground="{StaticResource GoldBrightBrush}"
-                                           FontWeight="SemiBold" FontSize="12.5" />
-                                <ItemsControl ItemsSource="{Binding Monitor.NotCollected}" Margin="0,6,0,0">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding StringFormat='• {0}'}" Foreground="{StaticResource WarmTextBrush}"
-                                                       FontSize="11.5" TextWrapping="Wrap" Margin="0,2" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource GoldGlassCard}">
-                            <StackPanel>
-                                <TextBlock Text="{Binding Monitor.AcceptedText}" Foreground="White" FontSize="12" TextWrapping="Wrap" />
-                                <TextBlock Text="{Binding Monitor.Message}" Foreground="#FCA5A5" FontSize="11"
-                                           TextWrapping="Wrap" Margin="0,6,0,0"
-                                           Visibility="{Binding Monitor.HasMessage, Converter={StaticResource BoolToVis}}" />
-                                <Button Content="I have read this and I accept" Style="{StaticResource GoldActionPillButton}"
-                                        HorizontalAlignment="Left" Margin="0,10,0,0"
-                                        Command="{Binding Monitor.AcceptPolicyCommand}"
-                                        Visibility="{Binding Monitor.CanAccept, Converter={StaticResource BoolToVis}}" />
-                            </StackPanel>
-                        </Border>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Error / info / idle-request messages: a small card floating above the banner -->
+            <StackPanel Canvas.Left="207" Width="546" Canvas.Top="500">
+                <Border CornerRadius="14" Padding="14,7" Margin="0,0,0,4" Background="#F2FFFFFF"
+                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Error}" Foreground="#B42318" FontSize="12.5" TextWrapping="Wrap" />
+                </Border>
+                <Border CornerRadius="14" Padding="14,7" Margin="0,0,0,4" Background="#F2FFFFFF"
+                        Visibility="{Binding HasInfo, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Info}" Foreground="#1D4ED8" FontSize="12.5" TextWrapping="Wrap" />
+                </Border>
+                <Border CornerRadius="14" Padding="14,7" Margin="0,0,0,4" Background="#F2FFFFFF"
+                        Visibility="{Binding Monitor.HasMessage, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding Monitor.Message}" Foreground="#1F2937" FontSize="12.5" TextWrapping="Wrap" />
+                </Border>
+                <StackPanel.RenderTransform><TranslateTransform Y="-20" /></StackPanel.RenderTransform>
+            </StackPanel>
+
+            <!-- Navigation -->
+            <Button Canvas.Left="246.64" Canvas.Top="639.06" Width="96.08" Style="{StaticResource Nav}" Tag="{Binding IsHomeTab}" Command="{Binding SelectHomeCommand}">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="22" Height="22" Margin="0,0,8,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M15,21 V13 A1,1 0 0 0 14,12 H10 A1,1 0 0 0 9,13 V21 M3,10 A2,2 0 0 1 3.709,8.472 L10.709,2.473 A2,2 0 0 1 13.291,2.473 L20.291,8.472 A2,2 0 0 1 21,10 V19 A2,2 0 0 1 19,21 H5 A2,2 0 0 1 3,19 Z" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="Home" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Canvas.Left="354.53" Canvas.Top="639.06" Width="88.08" Style="{StaticResource Nav}" Tag="{Binding IsTimeTab}" Command="{Binding SelectTimeCommand}">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="22" Height="22" Margin="0,0,8,0"><Canvas Width="24" Height="24">
+                        <Ellipse Canvas.Left="2" Canvas.Top="2" Width="20" Height="20" StrokeThickness="2"
+                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        <Path Style="{StaticResource Icon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="M9,12.5 L11,14.5 L15,10" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="Time" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Canvas.Left="454.42" Canvas.Top="639.06" Width="92.08" Style="{StaticResource Nav}" Tag="{Binding IsActivityTab}" Command="{Binding SelectActivityCommand}">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="22" Height="22" Margin="0,0,7,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="M22,12 H18 L15,21 L9,3 L6,12 H2" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="Activity" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Canvas.Left="558.31" Canvas.Top="639.06" Width="155.05" Style="{StaticResource Nav}" Command="{Binding OpenDashboardCommand}"
+                    ToolTip="Open your web dashboard (already signed in)">
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="22" Height="22" Margin="0,0,8,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="White"
+                              Data="M6.5,3 A3.5,3.5 0 1 1 6.5,10 A3.5,3.5 0 1 1 6.5,3 Z M17.5,3 A3.5,3.5 0 1 1 17.5,10 A3.5,3.5 0 1 1 17.5,3 Z M6.5,14 A3.5,3.5 0 1 1 6.5,21 A3.5,3.5 0 1 1 6.5,14 Z M17.5,14 A3.5,3.5 0 1 1 17.5,21 A3.5,3.5 0 1 1 17.5,14 Z" />
+                    </Canvas></Viewbox>
+                    <TextBlock Text="Dashboard" VerticalAlignment="Center" />
+                    <Viewbox Width="16" Height="16" Margin="10,0,0,0"><Canvas Width="24" Height="24">
+                        <Path Style="{StaticResource Icon}" Stroke="White" StrokeThickness="2.4" Data="M7,17 L17,7 M8,7 H17 V16" />
+                    </Canvas></Viewbox>
+                </StackPanel>
+            </Button>
+
+            <!-- Brand -->
+            <StackPanel Canvas.Left="0" Canvas.Top="712" Width="960">
+                <TextBlock Text="Trackora" Foreground="White" FontSize="27" FontWeight="Bold" HorizontalAlignment="Center" />
+                <TextBlock Text="Work · Track · Analyse" Foreground="White" FontSize="12.5" HorizontalAlignment="Center" Margin="0,-2,0,0" />
+            </StackPanel>
+        </Canvas>
+
+        <!-- ===================== ▾ menu ===================== -->
+        <Popup PlacementTarget="{Binding ElementName=MenuButton}" Placement="Bottom" VerticalOffset="10" HorizontalOffset="-110"
+               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" IsOpen="{Binding IsMenuOpen, Mode=TwoWay}">
+            <Border CornerRadius="18" Padding="8" Width="260" Background="#F2201F20" Effect="{StaticResource Soft}">
+                <StackPanel>
+                    <Button Style="{StaticResource MenuRow}" Content="{Binding MarkReadText}" Command="{Binding MarkAllReadCommand}" />
+                    <Button Style="{StaticResource MenuRow}" Content="Clock out" Command="{Binding ClockOutCommand}" />
+                    <Button Style="{StaticResource MenuRow}" Content="Refresh" Command="{Binding RefreshCommand}" />
+                    <Button Style="{StaticResource MenuRow}" Content="Monitoring information" Command="{Binding Monitor.ShowInfoCommand}" />
+                    <Button Style="{StaticResource MenuRow}" Content="Monitoring policy (web)" Command="{Binding OpenPolicyCommand}" />
+                    <Button Style="{StaticResource MenuRow}" Content="Hide to tray" Click="OnHideToTray" />
+                    <CheckBox x:Name="TopmostBox" Content="Keep on top" Foreground="White" FontSize="13.5" Margin="12,8" Checked="OnTopmostChanged" Unchecked="OnTopmostChanged" />
+                    <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}" Foreground="White" FontSize="13.5" Margin="12,6" />
+                    <TextBlock Text="Look" Foreground="#B3FFFFFF" FontSize="12" Margin="12,8,12,4" />
+                    <StackPanel Orientation="Horizontal" Margin="12,0,12,8">
+                        <Button Style="{StaticResource GlassButton}" Content="Light" Command="{Binding UseLightCommand}" Background="#33FFFFFF" />
+                        <Button Style="{StaticResource GlassButton}" Content="Dark" Command="{Binding UseDarkCommand}" Background="#33FFFFFF" />
                     </StackPanel>
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
-    </Grid>
+                    <Border Height="1" Background="#33FFFFFF" Margin="8,4" />
+                    <Button Style="{StaticResource MenuRow}" Content="Sign out" Command="{Binding LogoutCommand}" />
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- ===================== Monitoring policy (what is and is not recorded) ===================== -->
+        <Grid Width="960" Height="{Binding CanvasHeight}" Visibility="{Binding Monitor.IsInfoVisible, Converter={StaticResource BoolToVis}}">
+            <Rectangle Fill="#66000000" RadiusX="{Binding CornerRadius}" RadiusY="{Binding CornerRadius}" />
+            <Border Background="White" CornerRadius="24" Width="600" Margin="0,90,0,90" Padding="24,18" Effect="{StaticResource Soft}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top">
+                        <Button DockPanel.Dock="Right" Content="Close" Command="{Binding Monitor.HideInfoCommand}" Style="{StaticResource SecondaryButton}" Padding="12,4" />
+                        <StackPanel>
+                            <TextBlock Text="{Binding Monitor.PolicyTitle}" Foreground="#111827" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitor.PolicyVersion}" Foreground="#6B7280" FontSize="11.5" />
+                        </StackPanel>
+                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <TextBlock Text="{Binding Monitor.AcceptedText}" Foreground="#374151" FontSize="12" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Monitor.Message}" Foreground="#B42318" FontSize="11.5" TextWrapping="Wrap"
+                                   Visibility="{Binding Monitor.HasMessage, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="I have read this and accept" Command="{Binding Monitor.AcceptPolicyCommand}" Style="{StaticResource PrimaryButton}"
+                                Margin="0,8,0,0" HorizontalAlignment="Right" Padding="14,6"
+                                Visibility="{Binding Monitor.CanAccept, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Monitor.PolicySummary}" Foreground="#374151" FontSize="12.5" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitor.DirectMonitoringNotice}" Foreground="#B45309" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0" />
+                            <TextBlock Style="{StaticResource PolicyHeading}" Text="What is recorded" />
+                            <ItemsControl ItemsSource="{Binding Monitor.Collected}" ItemTemplate="{StaticResource Bullet}" />
+                            <TextBlock Style="{StaticResource PolicyHeading}" Text="What is never recorded" />
+                            <ItemsControl ItemsSource="{Binding Monitor.NotCollected}" ItemTemplate="{StaticResource Bullet}" />
+                            <TextBlock Style="{StaticResource PolicyHeading}" Text="Why" />
+                            <ItemsControl ItemsSource="{Binding Monitor.Purposes}" ItemTemplate="{StaticResource Bullet}" />
+                            <StackPanel Visibility="{Binding Monitor.HasScreenSharing, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Style="{StaticResource PolicyHeading}" Text="{Binding Monitor.ScreenSharingHeading}" />
+                                <ItemsControl ItemsSource="{Binding Monitor.ScreenSharing}" ItemTemplate="{StaticResource Bullet}" />
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding Monitor.HasAuditAndRetention, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Style="{StaticResource PolicyHeading}" Text="Audit and retention" />
+                                <ItemsControl ItemsSource="{Binding Monitor.AuditAndRetention}" ItemTemplate="{StaticResource Bullet}" />
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding Monitor.HasEmployeeRights, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Style="{StaticResource PolicyHeading}" Text="Your rights" />
+                                <ItemsControl ItemsSource="{Binding Monitor.EmployeeRights}" ItemTemplate="{StaticResource Bullet}" />
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding Monitor.HasSensitiveInformation, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Style="{StaticResource PolicyHeading}" Text="Sensitive information" />
+                                <ItemsControl ItemsSource="{Binding Monitor.SensitiveInformation}" ItemTemplate="{StaticResource Bullet}" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource PolicyHeading}" Text="Idle time" />
+                            <TextBlock Text="{Binding Monitor.IdleRuleText}" Foreground="#374151" FontSize="12" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Canvas>
 </UserControl>

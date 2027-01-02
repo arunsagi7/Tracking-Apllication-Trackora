@@ -106,7 +106,7 @@ namespace Trackora.Desktop.ViewModels
             $"After {FormatSpan(_tracker.IdleWarningThreshold)} without a key press, mouse click or scroll " +
             "(moving the pointer alone does not count), a " +
             $"{FormatSpan(_tracker.IdleCountdown)} on-screen countdown warns you before you are counted as idle. " +
-            "When you return you can keep that time as idle or mark it as work.";
+            "When you return you can keep that time as idle, or say you were working and give a reason for your admin to approve.";
 
         public int QueuedCount => _queue.Count;
         public string UploadText
@@ -164,6 +164,114 @@ namespace Trackora.Desktop.ViewModels
             _timer.Start();
             _ = ConfirmAsync();
         }
+
+        /// <summary>
+        /// Today's own totals from the server (active, idle, apps with websites). Uploads what is queued first so
+        /// the numbers include the last few minutes. Null when offline or not allowed (the Home tab keeps its last value).
+        /// </summary>
+        public async Task<MyActivitySummaryDto?> TryGetTodaySummaryAsync()
+        {
+            if (!_session.IsAuthenticated) return null;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                if (_queue.Count > 0) await _coordinator.FlushAsync(force: false, cts.Token);
+                return await _api.GetMyTodaySummaryAsync(cts.Token);
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug("Today's activity summary not available: {Error}", ex.GetType().Name);
+                return null;
+            }
+        }
+
+        /// <summary>My unread in-app notifications (task assigned, idle time approved/rejected, rework …). Null when offline.</summary>
+        public async Task<IReadOnlyList<NotificationDto>?> TryGetUnreadNotificationsAsync()
+        {
+            if (!_session.IsAuthenticated) return null;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                return await _api.GetMyUnreadNotificationsAsync(cts.Token);
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug("Notifications not available: {Error}", ex.GetType().Name);
+                return null;
+            }
+        }
+
+        public async Task<IReadOnlyList<NotificationDto>?> TryGetNotificationsAsync()
+        {
+            if (!_session.IsAuthenticated) return null;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                return await _api.GetMyNotificationsAsync(cts.Token);
+            }
+            catch (Exception ex) { _log.LogDebug("Notifications not available: {Error}", ex.GetType().Name); return null; }
+        }
+
+        public async Task<int?> TryGetUnreadNotificationCountAsync()
+        {
+            if (!_session.IsAuthenticated) return null;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                return await _api.GetUnreadNotificationCountAsync(cts.Token);
+            }
+            catch (Exception ex) { _log.LogDebug("Unread count not available: {Error}", ex.GetType().Name); return null; }
+        }
+
+        public async Task<bool> TryMarkNotificationReadAsync(Guid id)
+        {
+            if (!_session.IsAuthenticated) return false;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await _api.MarkNotificationReadAsync(id, cts.Token);
+                return true;
+            }
+            catch (Exception ex) { _log.LogDebug("Could not mark a notification read: {Error}", ex.GetType().Name); return false; }
+        }
+
+        public async Task<bool> TryMarkAllNotificationsReadAsync()
+        {
+            if (!_session.IsAuthenticated) return false;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await _api.MarkAllNotificationsReadAsync(cts.Token);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug("Could not mark notifications read: {Error}", ex.GetType().Name);
+                return false;
+            }
+        }
+
+        /// <summary>Shows a short message under the clocks and clears it after a few seconds.</summary>
+        private void Flash(string text)
+        {
+            Message = text;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+            timer.Tick += (_, _) => { timer.Stop(); if (Message == text) Message = null; };
+            timer.Start();
+        }
+
+        /// <summary>Idle time of the CURRENT away period not yet uploaded (0 when active).</summary>
+        public TimeSpan LiveIdle
+        {
+            get
+            {
+                if (_tracker.Mode != TrackingMode.Active || !_tracker.IsIdle || _tracker.LastInputAt is not { } last) return TimeSpan.Zero;
+                var span = DateTimeOffset.UtcNow - (last + _tracker.IdleThreshold);
+                return span > TimeSpan.Zero ? span : TimeSpan.Zero;
+            }
+        }
+
+        public bool IsIdleNow => _tracker.Mode == TrackingMode.Active && _tracker.IsIdle;
 
         /// <summary>Stops recording and tries once, briefly, to upload what is left (sign-out, exit).</summary>
         public async Task StopAndFlushAsync()
@@ -317,7 +425,7 @@ namespace Trackora.Desktop.ViewModels
                 await _coordinator.FlushAsync(force: true);   // make sure the idle segment is on the server first
                 await _api.RequestIdleAsWorkAsync(idleEventId, reason);
                 _log.LogInformation("Idle event {Id} sent for approval as work", idleEventId);
-                OnUi(() => Message = "Sent to your admin for approval. The time stays idle until they approve it.");
+                OnUi(() => Flash("Sent to your admin for approval. You will get a Windows notification when they decide."));
             }
             catch (Exception ex)
             {

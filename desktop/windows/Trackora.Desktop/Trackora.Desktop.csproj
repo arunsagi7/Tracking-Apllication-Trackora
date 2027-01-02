@@ -23,6 +23,11 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Resources\app-bg.png" />
+    <!-- Home screen: the exact Trackora backgrounds (rendered from the design) and the DM Sans typeface
+         (SIL Open Font License 1.1, see Resources/Fonts/DMSans-OFL.txt). -->
+    <Resource Include="Resources\Backgrounds\*.png" />
+    <Resource Include="Resources\Fonts\DMSans-*.ttf" />
+    <None Include="Resources\Fonts\DMSans-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <None Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -1,12 +1,17 @@
 using System;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using Trackora.Core.Abstractions;
+using Trackora.Core.Activity;
+using Trackora.Core.Display;
 using Trackora.Core.Models;
 using Trackora.Core.Rules;
 using Trackora.Core.Session;
 using Trackora.Desktop.Mvvm;
+using Trackora.Desktop.Services;
 
 namespace Trackora.Desktop.ViewModels
 {
@@ -35,10 +40,19 @@ namespace Trackora.Desktop.ViewModels
         private string _organization = "—", _today = "—", _stateKind = "idle";
         private string _shortToday = "—", _cardDate = "—", _clockInTime = "--", _clockOutTime = "--";
         private string _employeeInitials = "T", _employeeSubtitle = "—", _timerHeading = "Ready to Start";
-        private string _attendanceBadgeKind = "idle", _activeTab = "attendance";
+        private string _attendanceBadgeKind = "idle", _activeTab = "home";
         private bool _isTracking, _isBusy;
         private string? _error, _info;
         private bool _startWithWindows;
+        private bool _menuOpen;
+        private TimeSpan _serverIdle = TimeSpan.Zero;
+        private DateTime _lastSummary = DateTime.MinValue;
+        private bool _summaryLoading;
+        private string _activityState = "Loading today's activity…";
+        private static readonly TimeSpan SummaryEvery = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan NotificationsEvery = TimeSpan.FromSeconds(20);
+        private DateTime _lastNotifications = DateTime.MinValue;
+        private bool _notificationsLoading;
 
         public DashboardViewModel(IEmployeeProfileService profiles, ISessionStatusService statusService,
             IAttendanceService attendance, IStartupRegistration startup, ISessionState session,
@@ -48,7 +62,8 @@ namespace Trackora.Desktop.ViewModels
             _profiles = profiles; _statusService = statusService; _attendance = attendance;
             _startup = startup; _session = session; _policyUri = policyUri; _webAppUri = webAppUri; _logout = logout;
             _auth = auth;
-            Tasks = new MyTasksViewModel(myTasks);
+            Tasks = new MyTasksViewModel(myTasks, () => _session.Profile?.Id.ToString());
+            Tasks.OpenTask = id => OpenWebRouteAsync($"/me/tasks?task={id}");
             try { _startWithWindows = _startup.IsEnabled; } catch (Exception) { _startWithWindows = false; }
 
             ClockInCommand = new AsyncCommand(() => RunAsync(AttendanceAction.ClockIn), () => Can(AttendanceAction.ClockIn), OnError);
@@ -68,6 +83,27 @@ namespace Trackora.Desktop.ViewModels
             SelectActivityCommand = new RelayCommand(() => SetActiveTab("activity"));
             SelectLogsCommand = new RelayCommand(() => SetActiveTab("logs"));
             SelectReportsCommand = new RelayCommand(() => SetActiveTab("reports"));
+            SelectHomeCommand = new RelayCommand(() => SetActiveTab("home"));
+            SelectTimeCommand = new RelayCommand(() => SetActiveTab("time"));
+            ToggleBreakCommand = new AsyncCommand(ToggleBreakAsync, () => CenterAction is not null, OnError);
+            ToggleMenuCommand = new RelayCommand(() => IsMenuOpen = !IsMenuOpen);
+            CloseMenuCommand = new RelayCommand(() => IsMenuOpen = false);
+            UseLightCommand = new RelayCommand(() => SetAppearance(ThemeService.Light));
+            UseDarkCommand = new RelayCommand(() => SetAppearance(ThemeService.Dark));
+            Break15Command = new RelayCommand(() => SetBreakPlan(15));
+            Break30Command = new RelayCommand(() => SetBreakPlan(30));
+            Break60Command = new RelayCommand(() => SetBreakPlan(60));
+            _appearance = ThemeService.LoadAppearance();
+            _breakPlan = BreakCountdown.Normalize(ThemeService.LoadBreakPlan());
+            OpenActivityWebCommand = new AsyncCommand(() => OpenWebRouteAsync("/me/activity"), null, OnError);
+            OpenTasksWebCommand = new AsyncCommand(() => OpenWebRouteAsync("/me/tasks"), null, OnError);
+            MarkAllReadCommand = new AsyncCommand(MarkAllReadAsync, () => _unreadCount > 0, OnError);
+            SelectNotificationsCommand = new RelayCommand(() => SetActiveTab("notifications"));
+            RefreshActivityCommand = new AsyncCommand(() => LoadSummaryAsync(force: true), () => !_summaryLoading, OnError);
+            Tasks.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is nameof(MyTasksViewModel.NewTaskText)) OnPropertyChanged(nameof(NewTaskText));
+            };
 
             _tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _tick.Tick += (_, _) => OnTick();
@@ -90,6 +126,114 @@ namespace Trackora.Desktop.ViewModels
         public RelayCommand SelectActivityCommand { get; }
         public RelayCommand SelectLogsCommand { get; }
         public RelayCommand SelectReportsCommand { get; }
+        public RelayCommand SelectHomeCommand { get; }
+        public RelayCommand SelectTimeCommand { get; }
+        /// <summary>The round centre button: start a break while working, end it while on a break, clock in otherwise.</summary>
+        public AsyncCommand ToggleBreakCommand { get; }
+        public RelayCommand ToggleMenuCommand { get; }
+        public RelayCommand CloseMenuCommand { get; }
+        public RelayCommand UseLightCommand { get; }
+        public RelayCommand UseDarkCommand { get; }
+        public RelayCommand Break15Command { get; }
+        public RelayCommand Break30Command { get; }
+        public RelayCommand Break60Command { get; }
+        public AsyncCommand OpenActivityWebCommand { get; }
+        public AsyncCommand OpenTasksWebCommand { get; }
+        public AsyncCommand RefreshActivityCommand { get; }
+
+        // ---- redesigned home (digital clocks, Home / Time / Activity tabs, colour theme) ----------------------
+        public bool IsHomeTab => _activeTab == "home";
+        public bool IsTimeTab => _activeTab == "time";
+        public bool IsMenuOpen { get => _menuOpen; set => Set(ref _menuOpen, value); }
+        // ---- look: colour follows the state (blue working, red on break); Light or Dark is the employee's choice ----
+        private string _appearance;
+        private int _breakPlan;
+        private bool _breakOverNotified;
+        public bool IsDark => _appearance == ThemeService.Dark;
+        public bool IsLight => !IsDark;
+        public bool IsOnBreak => _session.Status?.State == WorkState.OnBreak;
+        /// <summary>Design canvas height: 822 normally, 920 on a break (room for the break-length buttons).</summary>
+        public double CanvasHeight => IsOnBreak ? 920 : 822;
+        public double CornerRadius => CanvasHeight / 2;
+        public string BackgroundSource =>
+            $"pack://application:,,,/Trackora;component/Resources/Backgrounds/bg_{(IsDark ? "dark" : "light")}_{(IsOnBreak ? "break" : "working")}.png";
+        /// <summary>Selected-pill text colour: design blue #257DFF while working, red #FF2428 on a break.</summary>
+        public string AccentColor => IsOnBreak ? "#FF2428" : "#257DFF";
+        public string StatusChipText => IsOnBreak ? "On break" : (Monitor?.ModeText ?? "Tracking Stopped");
+        public string StatusChipKind => IsOnBreak ? "break" : (Monitor?.ModeKind ?? "stopped");
+        public int BreakPlan => _breakPlan;
+        public bool Is15 => _breakPlan == 15;
+        public bool Is30 => _breakPlan == 30;
+        public bool Is60 => _breakPlan == 60;
+        /// <summary>"Working for" / "Break end in" / "Break over by" / "Ready to Start" …</summary>
+        public string BigHeading { get; private set; } = "Ready to Start";
+        public string BigClock { get; private set; } = "00:00:00";
+        public bool IsBreakOverdue { get; private set; }
+        // Position shifts between the working (822 tall) and on-break (920 tall) designs.
+        public double HeaderOffset => IsOnBreak ? 10 : 0;
+        public double HeaderLeftShift => IsOnBreak ? 12 : 0;
+        public double HeaderRightShift => IsOnBreak ? -12 : 0;
+        public double MiddleOffset => IsOnBreak ? 20 : 0;
+        public double LowerOffset => IsOnBreak ? 98 : 0;
+        public bool ShowBreakOptions => IsOnBreak && IsHomeTab;
+
+        public string WorkClock { get; private set; } = "00:00:00";
+        public string BreakClock { get; private set; } = "00:00";
+        public string BreakClockUnit { get; private set; } = "min : sec";
+        public string IdleClock { get; private set; } = "00:00";
+        public string IdleClockUnit { get; private set; } = "min : sec";
+        public bool IsIdleNow => Monitor?.IsIdleNow == true;
+
+        /// <summary>"pause" (working: tap to take a break), "play" (on a break: tap to resume work, or clock in), "none".</summary>
+        public string CenterIcon => CenterAction switch
+        {
+            AttendanceAction.BreakStart => "pause",                                // working: tap to take a break
+            AttendanceAction.BreakEnd or AttendanceAction.ClockIn => "play",       // on a break: tap to resume work; or clock in
+            _ => "none",
+        };
+        public string CenterTip => CenterAction switch
+        {
+            AttendanceAction.BreakStart => "Take a break",
+            AttendanceAction.BreakEnd => "End break and continue working",
+            AttendanceAction.ClockIn => "Clock in",
+            _ => "Nothing to do right now",
+        };
+        public string NewTaskText => Tasks.NewTaskText;
+        /// <summary>The bell chip: "3 new" while there are unread notifications.</summary>
+        public string BellText => _unreadCount > 0 ? $"{_unreadCount} new" : "Notifications";
+        public bool IsNotificationsTab => _activeTab == "notifications";
+        public ObservableCollection<NotificationRow> Notifications { get; } = new();
+        public bool HasNoNotifications => Notifications.Count == 0;
+        public RelayCommand SelectNotificationsCommand { get; private set; } = null!;
+
+        /// <summary>A new notification from the admin side (task assigned, idle time approved/rejected, rework, comment …).
+        /// The view shows it as a Windows notification.</summary>
+        public event EventHandler<NotificationDto>? NotificationArrived;
+
+        private int _unreadCount;
+        /// <summary>Unread notifications (shown as a red count on the Trackora taskbar icon).</summary>
+        public int UnreadCount
+        {
+            get => _unreadCount;
+            private set { if (Set(ref _unreadCount, value)) { OnPropertyChanged(nameof(MarkReadText)); OnPropertyChanged(nameof(BellText)); OnPropertyChanged(nameof(HasUnread)); } }
+        }
+        /// <summary>True while something new is waiting (a new task, a decision, a comment...): the bell chip turns white.</summary>
+        public bool HasUnread => _unreadCount > 0;
+        public string MarkReadText => _unreadCount > 0 ? $"Mark {_unreadCount} notification{(_unreadCount == 1 ? "" : "s")} as read" : "No unread notifications";
+        public AsyncCommand MarkAllReadCommand { get; private set; } = null!;
+
+        public ObservableCollection<TodayAppRow> TodayApps { get; } = new();
+        public string ActivityState { get => _activityState; private set => Set(ref _activityState, value); }
+        public bool HasTodayApps => TodayApps.Count > 0;
+        public string TodayActiveText { get; private set; } = "—";
+        public string TodayIdleText { get; private set; } = "—";
+
+        private AttendanceAction? CenterAction =>
+            _isBusy ? null
+            : ActionGuard.CanExecute(_session.Status, AttendanceAction.BreakStart) ? AttendanceAction.BreakStart
+            : ActionGuard.CanExecute(_session.Status, AttendanceAction.BreakEnd) ? AttendanceAction.BreakEnd
+            : ActionGuard.CanExecute(_session.Status, AttendanceAction.ClockIn) ? AttendanceAction.ClockIn
+            : null;
 
         /// <summary>True when a web dashboard URL is configured, so the "Open my dashboard" button is shown.</summary>
         public bool HasWebApp => _webAppUri is not null;
@@ -148,7 +292,7 @@ namespace Trackora.Desktop.ViewModels
         public bool NotTracking => !_isTracking;
         public bool HasEnteredAttendance => ActionGuard.HasEnteredAttendance(_session.Status);
         public string ShortBannerText => IsTracking
-            ? "Work session active. Trackora records active/idle time and app usage. Nothing is recorded after you clock out."
+            ? "Work session active. Trackora records active/idle time, apps and website domains, and your screen while the red Recording badge shows. Nothing is recorded on breaks or after you clock out."
             : "Attendance not entered yet. Click Clock In to start tracking — Minimize and Close unlock once you clock in.";
         public bool IsBusy { get => _isBusy; private set => Set(ref _isBusy, value); }
 
@@ -340,6 +484,8 @@ namespace Trackora.Desktop.ViewModels
         {
             if (_session.Status is null) return;
             UpdateDurations();
+            if (_session.IsAuthenticated && DateTime.UtcNow - _lastSummary > SummaryEvery) _ = LoadSummaryAsync(force: false);
+            if (_session.IsAuthenticated && DateTime.UtcNow - _lastNotifications > NotificationsEvery) _ = CheckNotificationsAsync();
             if (!_isBusy && DateTime.UtcNow - _lastSync > ResyncEvery)
             {
                 _lastSync = DateTime.UtcNow; // avoid piling up retries while offline
@@ -354,6 +500,228 @@ namespace Trackora.Desktop.ViewModels
             BreakDuration = LiveDurations.Format(brk);
             SessionDuration = LiveDurations.Format(session);
             OnPropertyChanged(nameof(BreakAndSessionSummary));
+            UpdateClocks(work, brk);
+        }
+
+        private void UpdateClocks(TimeSpan work, TimeSpan brk)
+        {
+            var idle = _serverIdle + (Monitor?.LiveIdle ?? TimeSpan.Zero);
+            WorkClock = ClockText.Long(work);
+            if (IsOnBreak)
+            {
+                var current = TimeSpan.FromSeconds(_session.Status?.ActiveBreak?.Seconds ?? 0) + _session.SinceStatus;
+                var (heading, clock, overdue) = BreakCountdown.Compute(_breakPlan, current);
+                BigHeading = heading;
+                BigClock = ClockText.Long(clock);
+                IsBreakOverdue = overdue;
+                if (overdue && !_breakOverNotified)
+                {
+                    _breakOverNotified = true;
+                    Info = $"Your {_breakPlan}-minute break is over. Press Finish when you are back at work.";
+                }
+            }
+            else
+            {
+                BigHeading = TimerHeading;
+                BigClock = WorkClock;
+                IsBreakOverdue = false;
+                _breakOverNotified = false;
+            }
+            OnPropertyChanged(nameof(BigHeading));
+            OnPropertyChanged(nameof(BigClock));
+            OnPropertyChanged(nameof(IsBreakOverdue));
+            OnPropertyChanged(nameof(StatusChipText));
+            OnPropertyChanged(nameof(StatusChipKind));
+            BreakClock = ClockText.Short(brk);
+            BreakClockUnit = ClockText.ShortUnit(brk);
+            IdleClock = ClockText.Short(idle);
+            IdleClockUnit = ClockText.ShortUnit(idle);
+            OnPropertyChanged(nameof(WorkClock));
+            OnPropertyChanged(nameof(BreakClock));
+            OnPropertyChanged(nameof(BreakClockUnit));
+            OnPropertyChanged(nameof(IdleClock));
+            OnPropertyChanged(nameof(IdleClockUnit));
+            OnPropertyChanged(nameof(IsIdleNow));
+        }
+
+        private async Task ToggleBreakAsync()
+        {
+            if (CenterAction is { } action) await RunAsync(action);
+        }
+
+        private void SetAppearance(string appearance)
+        {
+            _appearance = appearance;
+            ThemeService.SaveAppearance(appearance);
+            IsMenuOpen = false;
+            OnPropertyChanged(nameof(IsDark));
+            OnPropertyChanged(nameof(IsLight));
+            OnPropertyChanged(nameof(BackgroundSource));
+        }
+
+        private void SetBreakPlan(int minutes)
+        {
+            _breakPlan = BreakCountdown.Normalize(minutes);
+            ThemeService.SaveBreakPlan(_breakPlan);
+            _breakOverNotified = false;
+            OnPropertyChanged(nameof(BreakPlan));
+            OnPropertyChanged(nameof(Is15));
+            OnPropertyChanged(nameof(Is30));
+            OnPropertyChanged(nameof(Is60));
+            UpdateDurations();
+        }
+
+        /// <summary>Everything that depends on working vs on-break (canvas size, background, accent, chip).</summary>
+        private void RaiseLook()
+        {
+            OnPropertyChanged(nameof(IsOnBreak));
+            OnPropertyChanged(nameof(CanvasHeight));
+            OnPropertyChanged(nameof(CornerRadius));
+            OnPropertyChanged(nameof(BackgroundSource));
+            OnPropertyChanged(nameof(AccentColor));
+            OnPropertyChanged(nameof(StatusChipText));
+            OnPropertyChanged(nameof(StatusChipKind));
+            OnPropertyChanged(nameof(HeaderOffset));
+            OnPropertyChanged(nameof(HeaderLeftShift));
+            OnPropertyChanged(nameof(HeaderRightShift));
+            OnPropertyChanged(nameof(MiddleOffset));
+            OnPropertyChanged(nameof(LowerOffset));
+            OnPropertyChanged(nameof(ShowBreakOptions));
+        }
+
+        /// <summary>Pops up each new notification once (also ones that arrived while the app was closed).</summary>
+        private async Task CheckNotificationsAsync()
+        {
+            if (_notificationsLoading || Monitor is null) return;
+            var key = _session.User?.Id.ToString();
+            if (key is null) return;
+            _notificationsLoading = true;
+            _lastNotifications = DateTime.UtcNow;
+            try
+            {
+                var unread = await Monitor.TryGetUnreadNotificationsAsync();
+                if (unread is null) return;
+                UnreadCount = await Monitor.TryGetUnreadNotificationCountAsync() ?? unread.Count;
+                MarkAllReadCommand.RaiseCanExecuteChanged();
+                var seen = NotificationFeed.Deserialize(TaskSnapshotStore.Load(key, "notifications"));
+                var fresh = NotificationFeed.New(seen, unread);
+                TaskSnapshotStore.Save(key, NotificationFeed.Serialize(NotificationFeed.Merge(seen, unread)), "notifications");
+                // Windows shows one tray notification at a time, so several at once become one summary.
+                if (fresh.Count == 1) NotificationArrived?.Invoke(this, fresh[0]);
+                else if (fresh.Count > 1)
+                {
+                    var latest = fresh[^1];
+                    var titles = string.Join(" · ", fresh.TakeLast(4).Select(n => n.Title));
+                    NotificationArrived?.Invoke(this, latest with { Title = $"{fresh.Count} new updates", Message = titles });
+                }
+                if (fresh.Any(n => n.EventType.StartsWith("TASK", StringComparison.Ordinal))) Tasks.RefreshCommand.Execute(null);
+                if (fresh.Any(n => n.ActionUrl.StartsWith("/me/activity", StringComparison.Ordinal))) _ = LoadSummaryAsync(force: true);
+                if (fresh.Count > 0 && IsNotificationsTab) _ = OpenNotificationsAsync(); // panel open: show the new ones too
+            }
+            finally
+            {
+                _notificationsLoading = false;
+            }
+        }
+
+        /// <summary>Loads the Notifications panel. Nothing is marked read here: each one is read when it is opened.</summary>
+        private async Task OpenNotificationsAsync()
+        {
+            if (Monitor is null) return;
+            var list = await Monitor.TryGetNotificationsAsync();
+            if (list is null) return;
+            var now = DateTimeOffset.UtcNow;
+            Notifications.Clear();
+            foreach (var n in list)
+            {
+                NotificationRow? row = null;
+                row = new NotificationRow(n, now, () => _ = OpenNotificationAsync(n, row!));
+                Notifications.Add(row);
+            }
+            OnPropertyChanged(nameof(HasNoNotifications));
+            var count = await Monitor.TryGetUnreadNotificationCountAsync();
+            if (count is { } c) { UnreadCount = c; MarkAllReadCommand.RaiseCanExecuteChanged(); }
+        }
+
+        /// <summary>Opening one notification marks only that one read (10 unread → 9), then goes where it points.</summary>
+        private async Task OpenNotificationAsync(NotificationDto n, NotificationRow row)
+        {
+            if (row.IsNew && Monitor is not null && await Monitor.TryMarkNotificationReadAsync(n.Id))
+            {
+                row.IsNew = false;
+                UnreadCount = Math.Max(0, UnreadCount - 1);
+                MarkAllReadCommand.RaiseCanExecuteChanged();
+            }
+            var url = n.ActionUrl ?? string.Empty;
+            if (n.EventType.StartsWith("TASK", StringComparison.Ordinal) || url.StartsWith("/me/tasks", StringComparison.Ordinal))
+            {
+                // Go to that task, not just the task list: show the Tasks tab with this task outlined.
+                SetActiveTab("tasks");
+                if (TaskIdFrom(url) is { } taskId) Tasks.Highlight(taskId);
+            }
+            else if (url.StartsWith("/me/activity", StringComparison.Ordinal)) SetActiveTab("activity");
+            else if (url.StartsWith("/", StringComparison.Ordinal)) await OpenWebRouteAsync(url);
+        }
+
+        /// <summary>The task id in a notification link such as "/me/tasks?task=&lt;id&gt;", if there is one.</summary>
+        internal static Guid? TaskIdFrom(string url)
+        {
+            var at = url.IndexOf("task=", StringComparison.Ordinal);
+            if (at < 0) return null;
+            var value = url[(at + 5)..];
+            var end = value.IndexOf('&');
+            if (end >= 0) value = value[..end];
+            return Guid.TryParse(value, out var id) ? id : null;
+        }
+
+        /// <summary>Called when the employee clicks a Windows notification.</summary>
+        public void ShowNotifications() => SetActiveTab("notifications");
+
+        private async Task MarkAllReadAsync()
+        {
+            if (Monitor is null) return;
+            IsMenuOpen = false;
+            if (await Monitor.TryMarkAllNotificationsReadAsync())
+            {
+                foreach (var row in Notifications) row.IsNew = false;
+                UnreadCount = 0;
+                MarkAllReadCommand.RaiseCanExecuteChanged();
+            }
+            else Error = "Could not mark your notifications as read. Please try again.";
+        }
+
+        /// <summary>Today's own idle total and apps (with the websites used in each browser), from the server.</summary>
+        private async Task LoadSummaryAsync(bool force)
+        {
+            if (_summaryLoading || Monitor is null) return;
+            if (!force && DateTime.UtcNow - _lastSummary < SummaryEvery) return;
+            _summaryLoading = true;
+            _lastSummary = DateTime.UtcNow;
+            RefreshActivityCommand.RaiseCanExecuteChanged();
+            try
+            {
+                var summary = await Monitor.TryGetTodaySummaryAsync();
+                if (summary is null)
+                {
+                    if (TodayApps.Count == 0) ActivityState = "Today's activity is not available right now.";
+                    return;
+                }
+                _serverIdle = TimeSpan.FromSeconds(summary.TotalIdleSeconds);
+                TodayActiveText = ClockText.Compact(TimeSpan.FromSeconds(summary.TotalActiveSeconds));
+                TodayIdleText = ClockText.Compact(TimeSpan.FromSeconds(summary.TotalIdleSeconds));
+                OnPropertyChanged(nameof(TodayActiveText));
+                OnPropertyChanged(nameof(TodayIdleText));
+                TodayApps.Clear();
+                foreach (var app in summary.Apps.Take(8)) TodayApps.Add(new TodayAppRow(app));
+                ActivityState = TodayApps.Count == 0 ? "No application time recorded today yet." : string.Empty;
+                OnPropertyChanged(nameof(HasTodayApps));
+                UpdateDurations();
+            }
+            finally
+            {
+                _summaryLoading = false;
+                RefreshActivityCommand.RaiseCanExecuteChanged();
+            }
         }
 
         private void SetActiveTab(string tab)
@@ -365,6 +733,13 @@ namespace Trackora.Desktop.ViewModels
             OnPropertyChanged(nameof(IsActivityTab));
             OnPropertyChanged(nameof(IsLogsTab));
             OnPropertyChanged(nameof(IsReportsTab));
+            OnPropertyChanged(nameof(IsHomeTab));
+            OnPropertyChanged(nameof(IsTimeTab));
+            OnPropertyChanged(nameof(ShowBreakOptions));
+            OnPropertyChanged(nameof(IsNotificationsTab));
+            IsMenuOpen = false;
+            if (tab == "activity") _ = LoadSummaryAsync(force: true);
+            if (tab == "notifications") _ = OpenNotificationsAsync();
         }
 
         private async Task EnterAttendanceAsync()
@@ -402,7 +777,7 @@ namespace Trackora.Desktop.ViewModels
                 StateKind = s.State == WorkState.Working ? "working" : s.State == WorkState.OnBreak ? "break" : "idle";
                 TimerHeading = s.State switch
                 {
-                    WorkState.Working => "Working Today",
+                    WorkState.Working => "Working for",
                     WorkState.OnBreak => "On Break",
                     WorkState.ClockedOut => "Clocked Out",
                     _ => "Ready to Start",
@@ -421,6 +796,7 @@ namespace Trackora.Desktop.ViewModels
                 IsTracking = ActionGuard.IsTrackingActive(s);
                 UpdateDurations();
             }
+            RaiseLook();
             OnPropertyChanged(nameof(TrayText));
             OnPropertyChanged(nameof(IsWorkSessionActive));
             OnPropertyChanged(nameof(HasEnteredAttendance));
@@ -463,6 +839,9 @@ namespace Trackora.Desktop.ViewModels
             BreakEndCommand.RaiseCanExecuteChanged();
             RefreshCommand.RaiseCanExecuteChanged();
             AttendanceEntryCommand.RaiseCanExecuteChanged();
+            ToggleBreakCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(CenterIcon));
+            OnPropertyChanged(nameof(CenterTip));
         }
 
         private void OnError(Exception ex)
@@ -517,5 +896,44 @@ namespace Trackora.Desktop.ViewModels
             try { Process.Start(new ProcessStartInfo(target.ToString()) { UseShellExecute = true }); }
             catch (Exception) { Error = "Could not open the web dashboard."; }
         }
+    }
+
+    /// <summary>One application of today for the Activity tab, with the websites used in it when it is a browser.</summary>
+    public sealed class TodayAppRow
+    {
+        public TodayAppRow(MyAppUsageDto app)
+        {
+            Name = AppNames.Display(app.AppName);
+            Time = ClockText.Compact(TimeSpan.FromSeconds(app.TotalSeconds));
+            Websites = (app.Websites ?? new()).Take(5)
+                .Select(w => $"{w.Domain}  {ClockText.Compact(TimeSpan.FromSeconds(w.TotalSeconds))}").ToList();
+        }
+
+        public string Name { get; }
+        public string Time { get; }
+        public System.Collections.Generic.IReadOnlyList<string> Websites { get; }
+        public bool HasWebsites => Websites.Count > 0;
+    }
+
+    /// <summary>One notification in the desktop Notifications panel.</summary>
+    public sealed class NotificationRow : ObservableObject
+    {
+        private bool _isNew;
+
+        public NotificationRow(NotificationDto n, DateTimeOffset now, Action open)
+        {
+            Title = n.Title;
+            Message = n.Message;
+            When = ClockText.Ago(n.CreatedAt, now);
+            _isNew = !n.IsRead;
+            OpenCommand = new RelayCommand(open);
+        }
+
+        public string Title { get; }
+        public string Message { get; }
+        public string When { get; }
+        /// <summary>Unread (red dot). Becomes false when the employee opens it.</summary>
+        public bool IsNew { get => _isNew; set => Set(ref _isNew, value); }
+        public RelayCommand OpenCommand { get; }
     }
 }
