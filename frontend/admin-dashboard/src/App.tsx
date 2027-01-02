@@ -60,6 +60,10 @@ const MeetingRoomPage = lazy(() => import('@/pages/Rooms/MeetingRoomPage'))
 const OfficePage = lazy(() => import('@/pages/Rooms/OfficePage'))
 const MembersPage = lazy(() => import('@/pages/Rooms/MembersPage'))
 const GuestJoinPage = lazy(() => import('@/pages/Rooms/GuestJoinPage'))
+const PublicTalentApplicationPage = lazy(() => import('@/pages/TalentProfiles/PublicTalentApplicationPage'))
+const RecruitmentLayout = lazy(() => import('@/layouts/RecruitmentLayout').then((m) => ({ default: m.RecruitmentLayout })))
+const RecruitmentOverviewPage = lazy(() => import('@/pages/TalentProfiles/RecruitmentOverviewPage'))
+const RecruitmentSectionPage = lazy(() => import('@/pages/TalentProfiles/RecruitmentSectionPage'))
 
 export default function App() {
   const initializeAuth = useAuthStore((s) => s.initializeAuth)
@@ -75,6 +79,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/guest/join" element={<GuestJoinPage />} />
+        <Route path="/apply/:organizationSlug" element={<PublicTalentApplicationPage />} />
         <Route element={<PublicRoute />}>
           <Route path="/login" element={<LoginPage />} />
         </Route>
@@ -127,7 +132,21 @@ export default function App() {
           </Route>
           <Route path="/live-monitoring" element={<LiveMonitoringPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
-          <Route path="/talent-profiles" element={<TalentProfilesPage />} />
+          <Route path="/talent-profiles" element={<Navigate to="/job-applications/applications" replace />} />
+          <Route path="/job-applications" element={<RecruitmentLayout />}>
+            <Route index element={<RecruitmentOverviewPage />} />
+            <Route path="applications" element={<TalentProfilesPage />} />
+            <Route path="openings" element={<RecruitmentSectionPage />} />
+            <Route path="pipeline" element={<RecruitmentSectionPage />} />
+            <Route path="interviews" element={<RecruitmentSectionPage />} />
+            <Route path="assessments" element={<RecruitmentSectionPage />} />
+            <Route path="offers" element={<RecruitmentSectionPage />} />
+            <Route path="onboarding" element={<RecruitmentSectionPage />} />
+            <Route path="discovery" element={<RecruitmentSectionPage />} />
+            <Route path="talent-pool" element={<RecruitmentSectionPage />} />
+            <Route path="analytics" element={<RecruitmentSectionPage />} />
+            <Route path="settings" element={<RecruitmentSectionPage />} />
+          </Route>
           <Route path="/employees/:id" element={<EmployeeProfilePage />} />
           <Route path="/departments" element={<DepartmentsPage />} />
           <Route path="/screenshots" element={<ScreenshotsPage />} />

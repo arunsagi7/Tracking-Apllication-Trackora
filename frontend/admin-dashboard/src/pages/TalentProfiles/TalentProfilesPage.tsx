@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { ArrowLeft, BriefcaseBusiness, Check, ChevronLeft, ChevronRight, Download, FileText, Plus, Search, Trash2, Upload, UserRound } from 'lucide-react'
+import { ArrowLeft, BriefcaseBusiness, Check, ChevronLeft, ChevronRight, Copy, Download, FileText, Plus, Search, Trash2, Upload, UserRound } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { PageHeader } from '@/components/common/PageHeader'
-import { talentProfileService, type TalentProfile, type TalentProfileAttachment } from '@/services/talentProfileService'
+import { talentProfileService, type TalentProfile, type TalentProfileAttachment, type RecruitmentDetails } from '@/services/talentProfileService'
+import { useAuthStore } from '@/stores/authStore'
 import { toUserMessage } from '@/utils/apiError'
 
 type Field = { id: string; label: string; type?: 'textarea' | 'select' | 'number' | 'date' | 'email' | 'url' | 'tel' | 'file'; options?: string[]; required?: boolean }
@@ -38,16 +39,25 @@ const chipGroups: Record<number, { id: string; title: string; items: string[]; m
 }
 const questions = ['If we gave you ₹10 lakh and a team of five, what would you build?','If you were CEO for a day, what would you change?','Invent your own designation.','What is your unfair advantage?','What is your craziest experiment?','Tell us about a problem you solved.','What would you build even if nobody paid you?','What could you become world-class at?','What problem in the world would you solve?','Surprise us with something not on your résumé.']
 const inputClass = 'mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100'
+const displayLabel = (key: string) => key.replace(/^(education|employment)(\d+)_/, (_, kind: string, index: string) => `${kind} ${Number(index) + 1} `).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase())
 
-export default function TalentProfilesPage() {
+interface TalentProfilesPageProps { publicMode?: boolean; organizationSlug?: string }
+
+export default function TalentProfilesPage({ publicMode = false, organizationSlug = '' }: TalentProfilesPageProps) {
+  const user = useAuthStore((s) => s.user)
   const [items, setItems] = useState<TalentProfile[]>([])
-  const [profileId, setProfileId] = useState<string | null>(null)
-  const [editorOpen, setEditorOpen] = useState(false)
+  const [viewing, setViewing] = useState<TalentProfile | null>(null)
+  const [profileId, setProfileId] = useState<string | null>(() => publicMode ? sessionStorage.getItem(`trackora-public-application:${organizationSlug}:id`) : null)
+  const [applicationToken, setApplicationToken] = useState<string | null>(() => publicMode ? sessionStorage.getItem(`trackora-public-application:${organizationSlug}:token`) : null)
+  const [editorOpen, setEditorOpen] = useState(publicMode)
+  const [organizationName, setOrganizationName] = useState('BillionTalent')
+  const [publicCompleted, setPublicCompleted] = useState(false)
   const [level, setLevel] = useState(1)
   const [done, setDone] = useState(0)
   const [values, setValues] = useState<Record<string,string>>({})
   const [chips, setChips] = useState<Record<string,string[]>>({})
   const [records, setRecords] = useState({ education: 1, employment: 1 })
+  const [recruitment, setRecruitment] = useState<RecruitmentDetails>({ stage: 'New application', owner: '', next: '', due: '', score: '', interview: '', offer: '', joining: '', pool: false, notes: [] })
   const [attachments, setAttachments] = useState<TalentProfileAttachment[]>([])
   const [search, setSearch] = useState('')
   const [notice, setNotice] = useState('')
@@ -55,15 +65,61 @@ export default function TalentProfilesPage() {
   const [error, setError] = useState('')
 
   const refresh = async () => { try { setItems(await talentProfileService.list(search)) } catch (e) { setError(toUserMessage(e)) } }
-  useEffect(() => { void refresh() }, [search])
-  const clearForm = () => { setProfileId(null); setEditorOpen(true); setLevel(1); setDone(0); setValues({}); setChips({}); setRecords({ education:1, employment:1 }); setAttachments([]); setError(''); setNotice('') }
-  const load = (p: TalentProfile) => { setProfileId(p.id); setEditorOpen(true); setLevel(Math.min(3,p.completed_level + 1)); setDone(p.completed_level); setValues(p.data.values ?? {}); setChips(p.data.chips ?? {}); setRecords(p.data.records ?? {education:1,employment:1}); setAttachments([]); void talentProfileService.attachments(p.id).then(setAttachments).catch(e=>setError(toUserMessage(e))); setError(''); setNotice('') }
-  const payload = (status: 'DRAFT'|'SUBMITTED', completed = done) => ({ data: { values, chips, records }, completed_level: completed, status })
+  useEffect(() => { if (!publicMode) void refresh() }, [search, publicMode])
+  useEffect(() => {
+    if (!publicMode || !organizationSlug) return
+    void talentProfileService.publicOrganization(organizationSlug).then((org) => setOrganizationName(org.name)).catch((e: unknown) => setError(toUserMessage(e)))
+    if (!profileId || !applicationToken) return
+    void Promise.all([talentProfileService.getPublic(profileId, applicationToken), talentProfileService.publicAttachments(profileId, applicationToken)])
+      .then(([profile, files]) => {
+        setValues(profile.data.values ?? {})
+        setChips(profile.data.chips ?? {})
+        setRecords(profile.data.records ?? { education: 1, employment: 1 })
+        setDone(profile.completed_level)
+        setLevel(Math.min(3, profile.completed_level + 1))
+        setAttachments(files)
+        if (profile.completed_level >= 3) {
+          setPublicCompleted(true)
+          setEditorOpen(false)
+        }
+      })
+      .catch((e: unknown) => setError(toUserMessage(e)))
+    // This restores a student's in-progress application once when the public link opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicMode, organizationSlug])
+  const clearForm = () => { setProfileId(null); setEditorOpen(true); setLevel(1); setDone(0); setValues({}); setChips({}); setRecords({ education:1, employment:1 }); setRecruitment({ stage: 'New application', owner: '', next: '', due: '', score: '', interview: '', offer: '', joining: '', pool: false, notes: [] }); setAttachments([]); setError(''); setNotice('') }
+  const viewCandidate = (profile: TalentProfile) => {
+    setViewing(profile)
+    setProfileId(profile.id)
+    setAttachments([])
+    setError('')
+    void talentProfileService.attachments(profile.id).then(setAttachments).catch((e: unknown) => setError(toUserMessage(e)))
+  }
+  const payload = (status: 'DRAFT'|'SUBMITTED', completed = done) => ({ data: { values, chips, records, recruitment }, completed_level: completed, status })
   const save = async (status: 'DRAFT'|'SUBMITTED', completed = done) => {
     setBusy(true); setError('')
     try {
-      const p = profileId ? await talentProfileService.update(profileId,payload(status,completed)) : await talentProfileService.create(payload(status,completed))
-      setProfileId(p.id); setDone(p.completed_level); await refresh(); setNotice(status === 'SUBMITTED' ? 'Candidate profile submitted.' : 'Draft saved.')
+      let profile: TalentProfile
+      if (publicMode) {
+        const input = { data: { values, chips, records }, completed_level: completed }
+        if (profileId && applicationToken) {
+          profile = await talentProfileService.updatePublic(profileId, applicationToken, input)
+        } else if (profileId) {
+          throw new Error('This application session has expired. Reopen the application link to start again.')
+        } else {
+          const created = await talentProfileService.createPublic(organizationSlug, input)
+          profile = created.profile
+          setApplicationToken(created.application_token)
+          sessionStorage.setItem(`trackora-public-application:${organizationSlug}:id`, profile.id)
+          sessionStorage.setItem(`trackora-public-application:${organizationSlug}:token`, created.application_token)
+        }
+      } else {
+        profile = profileId ? await talentProfileService.update(profileId,payload(status,completed)) : await talentProfileService.create(payload(status,completed))
+      }
+      setProfileId(profile.id)
+      setDone(profile.completed_level)
+      if (!publicMode) await refresh()
+      setNotice(publicMode ? (status === 'SUBMITTED' ? 'Your application is complete. Thank you for applying.' : 'Application saved. Continue to add more to your profile.') : status === 'SUBMITTED' ? 'Candidate profile submitted.' : 'Draft saved.')
       return true
     } catch (e) { setError(toUserMessage(e)); return false } finally { setBusy(false) }
   }
@@ -76,9 +132,20 @@ export default function TalentProfilesPage() {
     setBusy(true); setError(''); setNotice('')
     try {
       let id = profileId
+      let token = applicationToken
       if (!id) {
-        const profile = await talentProfileService.create(payload('DRAFT', done))
-        id = profile.id
+        const input = { data: { values, chips, records }, completed_level: Math.max(1, done) }
+        if (publicMode) {
+          const created = await talentProfileService.createPublic(organizationSlug, input)
+          id = created.profile.id
+          token = created.application_token
+          setApplicationToken(token)
+          sessionStorage.setItem(`trackora-public-application:${organizationSlug}:id`, id)
+          sessionStorage.setItem(`trackora-public-application:${organizationSlug}:token`, token)
+        } else {
+          const profile = await talentProfileService.create(payload('DRAFT', done))
+          id = profile.id
+        }
         setProfileId(id)
       }
       const contentBase64 = await new Promise<string>((resolve, reject) => {
@@ -90,14 +157,19 @@ export default function TalentProfilesPage() {
         }
         reader.readAsDataURL(file)
       })
-      const saved = await talentProfileService.uploadResume(id, file.name, contentBase64)
+      const saved = publicMode && token
+        ? await talentProfileService.uploadPublicResume(id, token, file.name, contentBase64)
+        : !publicMode
+          ? await talentProfileService.uploadResume(id, file.name, contentBase64)
+          : await Promise.reject(new Error('Save the application details before uploading a résumé.'))
       setAttachments([saved])
       setNotice('Résumé uploaded and encrypted for private storage.')
-      await refresh()
+      if (!publicMode) await refresh()
+      else if (token) setAttachments(await talentProfileService.publicAttachments(id, token))
     } catch (e) { setError(toUserMessage(e)) } finally { setBusy(false) }
   }
   const downloadResume = async (attachment: TalentProfileAttachment) => {
-    if (!profileId) return
+    if (!profileId || publicMode) return
     try {
       const blob = await talentProfileService.downloadAttachment(profileId, attachment.id)
       const url = URL.createObjectURL(blob)
@@ -109,7 +181,7 @@ export default function TalentProfilesPage() {
     } catch (e) { setError(toUserMessage(e)) }
   }
   const removeResume = async (attachment: TalentProfileAttachment) => {
-    if (!profileId) return
+    if (!profileId || publicMode) return
     try {
       await talentProfileService.deleteAttachment(profileId, attachment.id)
       setAttachments((current) => current.filter((item) => item.id !== attachment.id))
@@ -117,18 +189,40 @@ export default function TalentProfilesPage() {
     } catch (e) { setError(toUserMessage(e)) }
   }
   const renderField = (field: Field) => <label key={field.id} className={`block text-sm font-medium text-ink ${field.type === 'textarea' ? 'md:col-span-2' : ''}`}>{field.label}{field.required && ' *'}
-    {field.id === 'pool' ? <span className="mt-2 flex items-center gap-2"><input type="checkbox" checked={values[field.id] === 'true'} onChange={(e) => setValue(field.id,String(e.target.checked))} required className="h-4 w-4 accent-brand-600"/>Yes, keep me in mind for future opportunities.</span> : field.type === 'file' ? <div className="mt-2 space-y-2"><label className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink-muted hover:border-brand-500 hover:bg-brand-50"><Upload size={17}/><span>Choose résumé (PDF, DOC, DOCX; up to 10 MB)</span><input className="sr-only" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={(e)=>{const file=e.target.files?.[0];if(file)void uploadResume(file);e.currentTarget.value=''}}/></label>{attachments.map((attachment)=><div key={attachment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-slate-50 px-3 py-2"><span className="truncate text-sm">{attachment.filename}<span className="ml-2 text-xs text-ink-muted">{(attachment.size_bytes/1024/1024).toFixed(2)} MB</span></span><span className="flex gap-2"><Button type="button" onClick={()=>void downloadResume(attachment)}><Download size={15}/> Download</Button><Button type="button" onClick={()=>void removeResume(attachment)}><Trash2 size={15}/> Remove</Button></span></div>)}</div> : field.type === 'textarea' ? <textarea className={inputClass} rows={3} value={values[field.id] ?? ''} onChange={(e) => setValue(field.id,e.target.value)} required={field.required}/> : field.type === 'select' ? <select className={inputClass} value={values[field.id] ?? ''} onChange={(e) => setValue(field.id,e.target.value)} required={field.required}><option value="">Select</option>{field.options?.map(o => <option key={o}>{o}</option>)}</select> : <input className={inputClass} type={field.type ?? 'text'} min={field.type === 'number' ? 0 : undefined} value={values[field.id] ?? ''} onChange={(e) => setValue(field.id,e.target.value)} required={field.required}/>}</label>
+    {field.id === 'pool' ? <span className="mt-2 flex items-center gap-2"><input type="checkbox" checked={values[field.id] === 'true'} onChange={(e) => setValue(field.id,String(e.target.checked))} required className="h-4 w-4 accent-brand-600"/>Yes, keep me in mind for future opportunities.</span> : field.type === 'file' ? <div className="mt-2 space-y-2"><label className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink-muted hover:border-brand-500 hover:bg-brand-50"><Upload size={17}/><span>Choose résumé (PDF, DOC, DOCX; up to 10 MB)</span><input className="sr-only" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={(e)=>{const file=e.target.files?.[0];if(file)void uploadResume(file);e.currentTarget.value=''}}/></label>{attachments.map((attachment)=><div key={attachment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-slate-50 px-3 py-2"><span className="truncate text-sm">{attachment.filename}<span className="ml-2 text-xs text-ink-muted">{(attachment.size_bytes/1024/1024).toFixed(2)} MB</span></span>{publicMode ? <span className="text-xs font-medium text-emerald-700">Attached securely</span> : <span className="flex gap-2"><Button type="button" onClick={()=>void downloadResume(attachment)}><Download size={15}/> Download</Button><Button type="button" onClick={()=>void removeResume(attachment)}><Trash2 size={15}/> Remove</Button></span>}</div>)}</div> : field.type === 'textarea' ? <textarea className={inputClass} rows={3} value={values[field.id] ?? ''} onChange={(e) => setValue(field.id,e.target.value)} required={field.required}/> : field.type === 'select' ? <select className={inputClass} value={values[field.id] ?? ''} onChange={(e) => setValue(field.id,e.target.value)} required={field.required}><option value="">Select</option>{field.options?.map(o => <option key={o}>{o}</option>)}</select> : <input className={inputClass} type={field.type ?? 'text'} min={field.type === 'number' ? 0 : undefined} value={values[field.id] ?? ''} onChange={(e) => setValue(field.id,e.target.value)} required={field.required}/>}</label>
   const saveAndNext = async (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const next = Math.max(done,level); if (await save('DRAFT',next)) { if(level < 3) setLevel(level+1); else setNotice('Profile complete and saved as a draft.') } }
-  const finish = async () => { const complete = Math.max(done,level); if(await save('SUBMITTED',complete)) { setNotice('Candidate profile submitted and saved.'); setLevel(1) } }
+  const finish = async () => {
+    const complete = Math.max(done,level)
+    if (await save('SUBMITTED',complete)) {
+      if (publicMode) {
+        sessionStorage.removeItem(`trackora-public-application:${organizationSlug}:id`)
+        sessionStorage.removeItem(`trackora-public-application:${organizationSlug}:token`)
+        setApplicationToken(null)
+        setPublicCompleted(true)
+        setEditorOpen(false)
+      } else setNotice('Candidate profile submitted and saved.')
+    }
+  }
+  const copyApplicationLink = async () => {
+    const link = `${window.location.origin}/apply/${user?.organization.slug ?? ''}`
+    try { await navigator.clipboard.writeText(link); setNotice('Public application link copied.') }
+    catch { window.prompt('Copy this public application link:', link) }
+  }
 
   return <div className="space-y-6">
-    <PageHeader title="Billion Talent Profile" description="Build and manage candidate profiles across the application, professional profile, and talent discovery steps." actions={editorOpen ? <Button onClick={()=>{setEditorOpen(false);setNotice('')}}><ArrowLeft size={16}/> Candidate list</Button> : <Button variant="primary" onClick={clearForm}><Plus size={16}/> New profile</Button>} />
+    <PageHeader title={publicMode ? `Apply to ${organizationName}` : viewing ? 'Application details' : 'All applications'} description={publicMode ? 'Share your experience, skills, and résumé with our hiring team.' : viewing ? 'Submitted candidate information, provided as a read-only application record.' : 'Review candidate applications and open full profiles.'} actions={publicMode ? undefined : viewing ? <Button onClick={()=>{setViewing(null);setProfileId(null);setAttachments([])}}><ArrowLeft size={16}/> All applications</Button> : editorOpen ? <Button onClick={()=>{setEditorOpen(false);setNotice('')}}><ArrowLeft size={16}/> Candidate list</Button> : <div className="flex flex-wrap gap-2"><Button onClick={()=>void copyApplicationLink()}><Copy size={16}/> Copy public application link</Button><Button variant="primary" onClick={clearForm}><Plus size={16}/> Add candidate</Button></div>} />
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
     {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
-    {!editorOpen && <Card className="p-5 sm:p-6"><div className="mb-4 flex items-center gap-2"><Search size={17} className="text-ink-muted"/><input className={inputClass+' mt-0 max-w-sm'} placeholder="Search candidates by name or email" value={search} onChange={(e)=>setSearch(e.target.value)}/></div>
-      {items.length ? <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-line text-xs uppercase text-ink-muted"><tr><th className="px-3 py-3">Candidate</th><th className="px-3 py-3">Role</th><th className="px-3 py-3">Progress</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Updated</th><th/></tr></thead><tbody>{items.map(p=><tr key={p.id} className="border-b border-line last:border-0"><td className="px-3 py-3 font-medium">{p.data.values?.name || 'New candidate'}<div className="text-xs font-normal text-ink-muted">{p.data.values?.email || 'No email yet'}</div></td><td className="px-3 py-3">{p.data.values?.role || '—'}</td><td className="px-3 py-3">{p.completed_level}/3</td><td className="px-3 py-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs">{p.status}</span></td><td className="px-3 py-3">{new Date(p.updated_at).toLocaleDateString()}</td><td className="px-3 py-3"><div className="flex justify-end gap-2"><Button onClick={()=>load(p)}>Edit</Button><Button aria-label="Delete profile" onClick={async()=>{if(window.confirm('Delete this candidate profile?')){await talentProfileService.delete(p.id); await refresh()}}}><Trash2 size={15}/></Button></div></td></tr>)}</tbody></table></div> : <div className="py-12 text-center text-sm text-ink-muted"><UserRound className="mx-auto mb-2"/>No talent profiles yet. Select New profile to begin.</div>}
+    {!publicMode && !editorOpen && !viewing && <Card className="p-5 sm:p-6"><div className="mb-4 flex items-center gap-2"><Search size={17} className="text-ink-muted"/><input className={inputClass+' mt-0 max-w-sm'} placeholder="Search candidates by name or email" value={search} onChange={(e)=>setSearch(e.target.value)}/></div>
+      {items.length ? <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-line text-xs uppercase text-ink-muted"><tr><th className="px-3 py-3">Candidate</th><th className="px-3 py-3">Role</th><th className="px-3 py-3">Progress</th><th className="px-3 py-3">Hiring stage</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Updated</th><th/></tr></thead><tbody>{items.map(p=><tr key={p.id} className="border-b border-line last:border-0"><td className="px-3 py-3 font-medium">{p.data.values?.name || 'New candidate'}<div className="text-xs font-normal text-ink-muted">{p.data.values?.email || 'No email yet'}</div></td><td className="px-3 py-3">{p.data.values?.role || '—'}</td><td className="px-3 py-3">{p.completed_level}/3</td><td className="px-3 py-3">{p.data.recruitment?.stage || 'New application'}</td><td className="px-3 py-3"><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs">{p.status}</span></td><td className="px-3 py-3">{new Date(p.updated_at).toLocaleDateString()}</td><td className="px-3 py-3 text-right"><Button onClick={()=>viewCandidate(p)}>View</Button></td></tr>)}</tbody></table></div> : <div className="py-12 text-center text-sm text-ink-muted"><UserRound className="mx-auto mb-2"/>No applications yet. Share your public application link to receive candidates.</div>}
     </Card>}
-    {(!profileId && items.length === 0) && null}
+    {viewing && <div className="space-y-5">
+      <Card className="p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-ink">{viewing.data.values?.name || 'Candidate application'}</h2><p className="mt-1 text-sm text-ink-muted">{viewing.data.values?.role || 'Open to opportunities'} · Level {viewing.completed_level} of 3 · {viewing.status}</p></div><span className="rounded-full bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700">{viewing.data.recruitment?.stage || 'New application'}</span></div></Card>
+      <Card className="p-5 sm:p-6"><h3 className="mb-4 font-semibold text-ink">Candidate details</h3><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(viewing.data.values ?? {}).filter(([,value])=>value !== '' && value !== null && value !== undefined && value !== 'false').map(([key,value])=><div key={key} className="min-w-0 rounded-lg bg-slate-50 p-3"><span className="block text-xs font-medium text-ink-muted">{key.startsWith('q') && /^q\d+$/.test(key) ? `Challenge response ${Number(key.slice(1))+1}` : displayLabel(key)}</span><span className="mt-1 block whitespace-pre-wrap break-words text-sm text-ink">{value}</span></div>)}</div></Card>
+      {Object.entries(viewing.data.chips ?? {}).filter(([,selected])=>selected.length>0).map(([group,selected])=><Card key={group} className="p-5 sm:p-6"><h3 className="mb-3 font-semibold text-ink">{displayLabel(group.replace(/^skill_/,''))}</h3><div className="flex flex-wrap gap-2">{selected.map((item)=><span key={item} className="rounded-full bg-brand-50 px-3 py-1.5 text-sm text-brand-700">{item}</span>)}</div></Card>)}
+      <Card className="p-5 sm:p-6"><h3 className="mb-3 font-semibold text-ink">Recruitment tracking</h3><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(viewing.data.recruitment ?? {}).filter(([key,value])=>key!=='notes' && value!=='' && value!==undefined && value!==false).map(([key,value])=><div key={key} className="rounded-lg bg-slate-50 p-3"><span className="block text-xs text-ink-muted">{displayLabel(key)}</span><span className="mt-1 block text-sm text-ink">{String(value)}</span></div>)}</div></Card>
+      <Card className="p-5 sm:p-6"><h3 className="mb-3 font-semibold text-ink">Résumé attachment</h3>{attachments.length ? attachments.map((attachment)=><div key={attachment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3"><div><b className="text-sm text-ink">{attachment.filename}</b><p className="mt-1 text-xs text-ink-muted">{(attachment.size_bytes/1024/1024).toFixed(2)} MB</p></div><Button onClick={()=>void downloadResume(attachment)}><Download size={15}/> Download résumé</Button></div>) : <p className="text-sm text-ink-muted">No résumé attachment provided.</p>}</Card>
+    </div>}
     {editorOpen && <form onSubmit={saveAndNext} className="space-y-5">
       <div className="grid gap-2 md:grid-cols-3">{['Get Hired','Get Known','Get Discovered'].map((title,i)=><button key={title} type="button" disabled={i+1>done+1} onClick={()=>setLevel(i+1)} className={`rounded-xl border p-4 text-left ${level===i+1?'border-brand-600 bg-brand-50':'border-line bg-white'} disabled:opacity-40`}><span className="text-xs text-ink-muted">LEVEL 0{i+1} {done>=i+1?'✓':''}</span><b className="mt-1 block">{title}</b><small className="text-ink-muted">{['Quick Apply','Professional Profile','Beyond the Résumé'][i]}</small></button>)}</div>
       <div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-brand-600 transition-all" style={{width:`${done/3*100}%`}}/></div>
@@ -139,8 +233,9 @@ export default function TalentProfilesPage() {
         <Card className="p-5 sm:p-6"><h2 className="mb-4 text-lg font-semibold">Professional skills, tools, and preferences</h2><div className="grid gap-4 md:grid-cols-2">{fieldSets[2].slice(4).map(renderField)}</div></Card>
       </>}
       {level===3 && <>{groups.map(group=><Card key={group.id} className="p-5 sm:p-6"><h2 className="mb-3 text-lg font-semibold">{group.title}</h2><div className="flex flex-wrap gap-2">{group.items.map(item=>{const selected=chips[group.id]??[];const active=selected.includes(item);return <button key={item} type="button" aria-pressed={active} onClick={()=>setChips({...chips,[group.id]:active?selected.filter(x=>x!==item):selected.length<(group.max??99)?[...selected,item]:selected})} className={`rounded-full border px-3 py-1.5 text-sm ${active?'border-brand-600 bg-brand-50 text-brand-700':'border-line text-ink-muted'}`}>{active&&<Check size={13} className="mr-1 inline"/>}{item}</button>})}</div></Card>)}<Card className="p-5 sm:p-6"><h2 className="mb-4 text-lg font-semibold">How you work and what you care about</h2><div className="grid gap-4 md:grid-cols-2">{fieldSets[3].slice(2,14).map(renderField)}</div></Card><Card className="p-5 sm:p-6"><h2 className="mb-4 text-lg font-semibold">Pick your challenge</h2><div className="space-y-3">{questions.map((q,i)=><label key={q} className="block rounded-xl border border-line p-4 text-sm font-medium">{q}<textarea className={inputClass} rows={2} value={values[`q${i}`]??''} onChange={e=>setValue(`q${i}`,e.target.value)}/></label>)}</div></Card><Card className="p-5 sm:p-6"><h2 className="mb-4 text-lg font-semibold">The stage is yours</h2><p className="mb-3 text-sm text-ink-muted">Do not share confidential or proprietary information.</p><div className="grid gap-4 md:grid-cols-2">{fieldSets[3].slice(14).map(renderField)}</div></Card></>}
-      <div className="flex flex-wrap items-center justify-between gap-3">{level>1&&<Button onClick={()=>setLevel(level-1)}><ChevronLeft size={16}/> Previous level</Button>}<div className="ml-auto flex flex-wrap gap-2">{level===1&&<Button disabled={busy} onClick={()=>void finish()}>Submit basic application</Button>}{level<3?<Button variant="primary" type="submit" disabled={busy}>Save & continue <ChevronRight size={16}/></Button>:<Button variant="primary" disabled={busy} onClick={()=>void finish()}>Complete profile <Check size={16}/></Button>}</div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">{level>1&&<Button onClick={()=>setLevel(level-1)}><ChevronLeft size={16}/> Previous level</Button>}<div className="ml-auto flex flex-wrap gap-2">{!publicMode&&level===1&&<Button disabled={busy} onClick={()=>void finish()}>Submit basic application</Button>}{level<3?<Button variant="primary" type="submit" disabled={busy}>{publicMode&&level===1?'Apply & continue':'Save & continue'} <ChevronRight size={16}/></Button>:<Button variant="primary" disabled={busy} onClick={()=>void finish()}>{publicMode?'Submit application':'Complete profile'} <Check size={16}/></Button>}</div></div>
     </form>}
-    {!editorOpen && <Card className="p-5 sm:p-6"><div className="flex items-start gap-3 text-sm text-ink-muted"><BriefcaseBusiness size={18} className="mt-0.5 shrink-0"/>Candidate information is saved to this organization’s Trackora database and visible to administrators. Candidate profiles are organization scoped.</div></Card>}
+    {publicMode && publicCompleted && <Card className="p-8 text-center"><div className="mx-auto flex max-w-xl flex-col items-center"><span className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"><Check size={24}/></span><h2 className="text-xl font-semibold text-ink">Application received</h2><p className="mt-2 text-sm text-ink-muted">Thank you for applying to {organizationName}. Your profile and résumé have been shared with the hiring team.</p></div></Card>}
+    {!publicMode && !editorOpen && !viewing && <Card className="p-5 sm:p-6"><div className="flex items-start gap-3 text-sm text-ink-muted"><BriefcaseBusiness size={18} className="mt-0.5 shrink-0"/>Candidate information is saved to this organization’s Trackora database and visible to administrators. Share the public application link with students so they can apply without signing in.</div></Card>}
   </div>
 }

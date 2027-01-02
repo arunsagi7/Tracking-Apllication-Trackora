@@ -38,6 +38,15 @@ def rate_limit_register(request: Request, db: DbDep) -> None:
     )
 
 
+def rate_limit_public_talent_application(request: Request, db: DbDep) -> None:
+    """Limit anonymous job application creation and edits by client IP."""
+    RateLimiter(db).enforce(
+        RateRule("public_talent_application", 30, timedelta(hours=1)),
+        subject=client_ip(request),
+        fail_open=False,
+    )
+
+
 def rate_limit_activity(user: Annotated[User, Depends(require_authenticated_user)], db: DbDep) -> None:
     s = get_settings()
     RateLimiter(db).enforce(
