@@ -20,6 +20,8 @@ most 1 GB and 7 days).
 ## Setup
 1. In MEGA, open **Object storage**, create a bucket (for example `trackora-recordings`) and an access key. Keep the
    bucket private.
+   **Shortcut on Windows:** `powershell -ExecutionPolicy Bypass -File scripts\setup-recording-storage.ps1` asks for the
+   keys (hidden), tests a real upload, and copies the Railway variables to the clipboard. Then go on with step 3.
 2. Put these in `backend/.env` (or the Railway variables). Use the endpoint and region shown for your bucket:
 
        S3_ENDPOINT_URL=https://s3.ap-tokyo-1.megas4.com
