@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.exceptions import BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password
 from app.models.department import Department
@@ -106,6 +107,8 @@ class EmployeeService:
             email=data.email,
             password_hash=hash_password(data.password.get_secret_value()) if data.password else None,
             role=data.role,
+            # Created by an administrator, who vouches for the address (as on the Admins page).
+            email_verified_at=clock.utcnow(),
         )
         profile_data = self._profile_data(data.profile_data, data.date_of_joining)
         fields = data.model_dump(exclude={"email", "role", "password", "profile_data", "aadhar_document", "pan_document"})

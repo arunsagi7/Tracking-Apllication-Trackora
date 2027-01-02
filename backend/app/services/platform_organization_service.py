@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core import clock
+from app.core.exceptions import BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password
 from app.models.attendance import Attendance, BreakSession, OrganizationAttendanceSettings, WorkSession
 from app.models.department import Department
@@ -396,6 +397,9 @@ class PlatformOrganizationService:
                 # organization level. Creating the user disabled meant activating the organization later left
                 # the admin locked out for good.
                 is_active=True,
+                # The platform owner vouches for this address and hands over the temporary password, as on the
+                # Admins page. Without this, REQUIRE_EMAIL_VERIFICATION locks the new admin out.
+                email_verified_at=clock.utcnow(),
             )
             self.db.add(user)
             self.db.flush()
