@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
@@ -29,10 +31,14 @@ class StorageError(AppError):
 
 
 def _cipher() -> AESGCM:
+    return AESGCM(_master_key())
+
+
+def _master_key() -> bytes:
     settings = get_settings()
     key = settings.SCREENSHOT_ENCRYPTION_KEY
     if key is not None:
-        return AESGCM(base64.b64decode(key.get_secret_value()))
+        return base64.b64decode(key.get_secret_value())
     if settings.ENVIRONMENT not in ("development", "testing") or settings.storage_configured:
         raise StorageError("Encrypted object storage is not configured on this server")
 
@@ -51,7 +57,7 @@ def _cipher() -> AESGCM:
             key_bytes = key_path.read_bytes()
     if len(key_bytes) != 32:
         raise StorageError("Local object storage key is invalid; restore its 32-byte key or remove local development objects")
-    return AESGCM(key_bytes)
+    return key_bytes
 
 
 def _local_object_path(object_key: str) -> Path:
@@ -141,3 +147,68 @@ def delete(object_key: str) -> None:
         _local_object_path(object_key).unlink(missing_ok=True)
         return
     _call("delete_object", Key=object_key)
+
+
+# ---- recordings: encrypted on the employee's computer and uploaded straight to the storage --------------------
+#
+# Video is far too large to pass through this server for every employee. The desktop app gets a key that opens ONE
+# object and a short-lived address that accepts ONE upload; it never sees the master key or the storage credentials.
+
+def object_secret(object_key: str) -> bytes:
+    """The 256-bit key of one recording, derived from the master key. It opens that recording and nothing else."""
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                info=b"trackora-recording:" + object_key.encode()).derive(_master_key())
+
+
+def presigned_put(object_key: str, seconds: int) -> str | None:
+    """An address that accepts one upload of this object. None = local development storage (send it to the API)."""
+    if _use_local_storage():
+        return None
+    return _client().generate_presigned_url(
+        "put_object", Params={"Bucket": get_settings().S3_SCREENSHOT_BUCKET, "Key": object_key}, ExpiresIn=seconds)
+
+
+def put_encrypted(object_key: str, blob: bytes) -> None:
+    """Local development only: store an already encrypted recording."""
+    if not _use_local_storage():
+        raise StorageError("Recordings are uploaded directly to the storage on this server")
+    target = _local_object_path(object_key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(blob)
+
+
+def size(object_key: str) -> int | None:
+    """Stored bytes, or None when the object does not exist."""
+    if _use_local_storage():
+        path = _local_object_path(object_key)
+        return path.stat().st_size if path.is_file() else None
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        head = _client().head_object(Bucket=get_settings().S3_SCREENSHOT_BUCKET, Key=object_key)
+    except ClientError as exc:
+        if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+            return None
+        raise StorageError("The storage did not answer the size request") from exc
+    except BotoCoreError as exc:
+        raise StorageError("The storage could not be reached") from exc
+    return int(head["ContentLength"])
+
+
+def get_recording(object_key: str) -> bytes:
+    if _use_local_storage():
+        try:
+            blob = _local_object_path(object_key).read_bytes()
+        except FileNotFoundError as exc:
+            raise StorageError("The stored recording was not found") from exc
+    else:
+        from botocore.exceptions import BotoCoreError
+
+        try:
+            blob = _call("get_object", Key=object_key)["Body"].read()
+        except BotoCoreError as exc:
+            raise StorageError("The recording could not be downloaded") from exc
+    try:
+        return AESGCM(object_secret(object_key)).decrypt(blob[:_NONCE_BYTES], blob[_NONCE_BYTES:], object_key.encode())
+    except (InvalidTag, ValueError) as exc:
+        raise StorageError("This recording could not be opened (it was changed, or the encryption key is different)") from exc

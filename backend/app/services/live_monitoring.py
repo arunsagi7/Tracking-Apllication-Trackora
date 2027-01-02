@@ -43,11 +43,21 @@ def screenshots_on(db: Session, organization_id: uuid.UUID) -> bool:
     return db.scalar(select(Organization.slug).where(Organization.id == organization_id)) in slugs
 
 
+def recordings_on(db: Session, organization_id: uuid.UUID) -> bool:
+    """Screen recording is switched on for this organization (it still needs the employee's acceptance)."""
+    slugs = get_settings().recording_org_slugs
+    if not slugs:
+        return False
+    return db.scalar(select(Organization.slug).where(Organization.id == organization_id)) in slugs
+
+
 def _version(db: Session, organization_id: uuid.UUID, auth: LiveMonitoringAuthorization | None) -> str:
     version = auth.policy_version if auth is not None else policy.POLICY_VERSION
     if screenshots_on(db, organization_id):
         s = get_settings()
         version = policy.with_screenshots(version, s.SCREENSHOT_INTERVAL_MINUTES, s.SCREENSHOT_RETENTION_DAYS)
+    if recordings_on(db, organization_id):
+        version = policy.with_recording(version, get_settings().RECORDING_RETENTION_DAYS)
     return version
 
 
@@ -98,6 +108,19 @@ def direct_state(db: Session, organization_id: uuid.UUID, now: datetime) -> Dire
 def policy_texts(version: str) -> dict:
     """The wording of a policy version, as shown to employees."""
     s = get_settings()
+    if policy.covers_recording(version):
+        texts = policy_texts(policy.without_recording(version))
+        return {
+            **texts,
+            "summary": texts["summary"] + policy.RECORDING_SUMMARY,
+            "collected": [policy.RECORDING_COLLECTED, *(c for c in texts["collected"] if "not stored" not in c)],
+            "not_collected": policy.RECORDING_NOT_COLLECTED,
+            "screen_sharing": [*(c for c in texts["screen_sharing"] if "not recorded" not in c),
+                               policy.RECORDING_LIVE_VIEW_LINE],
+            "audit_and_retention": [*policy.recording_retention(s.RECORDING_RETENTION_DAYS),
+                                    *texts["audit_and_retention"]],
+            "sensitive_information": [*policy.RECORDING_SENSITIVE, *texts["sensitive_information"]],
+        }
     if policy.covers_screenshots(version):
         texts = policy_texts(policy.base_version(version))
         return {

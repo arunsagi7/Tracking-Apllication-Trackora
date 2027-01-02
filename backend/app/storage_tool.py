@@ -2,7 +2,7 @@
 
     python -m app.storage_tool gen-key   a new SCREENSHOT_ENCRYPTION_KEY
     python -m app.storage_tool check     write, read back and delete one small test file
-    python -m app.storage_tool purge     delete every screenshot past its retention period (for a daily cron job)
+    python -m app.storage_tool purge     delete every screenshot and recording past its retention period (for a daily cron job)
 """
 
 import base64
@@ -42,6 +42,14 @@ def main(argv: list[str]) -> int:
         while removed := purge_expired(db, 500):
             total += removed
     print(f"Deleted {total} expired screenshot(s).")
+
+    from app.services.recording_service import purge_expired as purge_recordings
+
+    total = 0
+    with SessionLocal() as db:
+        while removed := purge_recordings(db, 500):
+            total += removed
+    print(f"Deleted {total} expired recording(s).")
     return 0
 
 

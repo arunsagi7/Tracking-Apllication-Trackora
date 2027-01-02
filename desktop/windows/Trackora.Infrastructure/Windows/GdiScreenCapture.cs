@@ -5,8 +5,8 @@ namespace Trackora.Infrastructure.Windows;
 
 /// <summary>
 /// Captures the primary screen with the standard Windows GDI API (BitBlt into a DIB section), including the mouse
-/// pointer. Wider screens are scaled down to <see cref="MaxWidth"/>. Only used while a direct view is live and its
-/// red notice is visible; nothing is written to disk.
+/// pointer. Wider screens are scaled down to <see cref="MaxWidth"/>. Only used while a direct view or a disclosed
+/// session recording runs and its notice is visible; nothing is written to disk here.
 /// </summary>
 public sealed class GdiScreenCapture : IScreenFrameSource
 {
@@ -15,7 +15,7 @@ public sealed class GdiScreenCapture : IScreenFrameSource
     private readonly int _srcX, _srcY, _srcW, _srcH;
     private IntPtr _screenDc, _memDc, _bitmap, _oldBitmap, _bits;
 
-    public GdiScreenCapture()
+    public GdiScreenCapture(int maxWidth = MaxWidth)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Screen capture needs Windows.");
         var dc = GetDC(IntPtr.Zero);
@@ -28,7 +28,7 @@ public sealed class GdiScreenCapture : IScreenFrameSource
         if (_srcW <= 0 || _srcH <= 0) { _srcW = GetSystemMetrics(SM_CXSCREEN); _srcH = GetSystemMetrics(SM_CYSCREEN); }
         if (_srcW <= 0 || _srcH <= 0) throw new InvalidOperationException("No primary screen.");
 
-        var scale = _srcW > MaxWidth ? (double)MaxWidth / _srcW : 1.0;
+        var scale = _srcW > maxWidth ? (double)maxWidth / _srcW : 1.0;
         Width = Math.Max(2, (int)(_srcW * scale) & ~1);   // even sizes for the video encoder
         Height = Math.Max(2, (int)(_srcH * scale) & ~1);
     }

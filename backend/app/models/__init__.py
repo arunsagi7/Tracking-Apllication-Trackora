@@ -33,6 +33,7 @@ from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
 from app.models.screen_share import (
     DesktopPresence, LiveMonitoringAuthorization, ScreenShareAuditEvent, ScreenShareRequest,
 )
+from app.models.recording import Recording, RecordingAccessEvent
 from app.models.screenshot import Screenshot, ScreenshotAccessEvent
 from app.models.security import EmailVerificationToken, LoginAttempt, MfaRecoveryCode, MfaResetAuditEvent, PasswordResetToken, RateLimitEvent, RefreshToken, RevokedAccessToken, SsoHandoffCode
 from app.models.user import User
@@ -40,7 +41,7 @@ from app.models.talent_profile import TalentProfile, TalentProfileAttachment
 
 __all__ = [
     "TalentProfile", "TalentProfileAttachment", "ActivityState", "ActivityStateEvent", "ActivityReclassificationEvent", "AnalyticsSettings", "ApplicationCategory", "ApplicationIcon", "ApplicationUsageEvent", "MonitoringPolicyAcceptance",
-    "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest", "Screenshot", "ScreenshotAccessEvent",
+    "DesktopPresence", "LiveMonitoringAuthorization", "ScreenShareAuditEvent", "ScreenShareRequest", "Recording", "RecordingAccessEvent", "Screenshot", "ScreenshotAccessEvent",
     "Attendance", "AttendanceStatus", "BreakSession", "Department", "Employee", "EmploymentStatus", "LoginAttempt", "Organization", "OrganizationAttendanceSettings",
     "EmployeeCtc", "EmployeeDocument", "OrganizationStructureOption", "LeaveRequest", "LeaveStatus", "LeaveType", "Task", "RecurringTaskDefinition", "TaskPriority", "TaskQuality", "TaskStatus", "TaskProject", "TaskProjectMode", "TaskRequest", "TaskRequestAttachment", "TaskRequestAttachmentKind", "TaskRequestRound", "TaskRequestStatus", "TaskAssignment", "InterTeamWorkflow", "InterTeamStatus", "AdopsFlow", "AdopsFlowStatus", "InterTeamCounter", "TaskWorkSchedule", "RecurringKpiTarget", "WeeklyKpiOverride", "Notification", "NotificationEventType", "PauseType", "TaskPauseLog", "TimerSession", "TaskAttachment", "TaskActivityAction", "TaskActivityLog", "CorrectionStatus", "TaskCorrectionRequest", "EmailVerificationToken", "MfaRecoveryCode", "MfaResetAuditEvent", "PasswordResetToken", "RateLimitEvent", "RefreshToken", "RevokedAccessToken", "SsoHandoffCode", "GuestAccessGrant", "GuestRoomAccessRequest", "Room", "RoomAllowedMember", "RoomJoinRequest", "RoomKnockRequest", "RoomLock", "RoomType", "ChatMessage", "Presence", "PresenceStatus", "SessionStatus", "User", "UserRole", "WorkSession",
 ]

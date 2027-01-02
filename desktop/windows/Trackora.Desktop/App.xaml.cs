@@ -12,6 +12,9 @@ using Trackora.Infrastructure.Activity;
 using Trackora.Infrastructure.Windows;
 using Trackora.Core.Session;
 using Trackora.Core.ScreenShare;
+using Trackora.Core.Recording;
+using Trackora.Desktop.Recording;
+using Trackora.Infrastructure.Recording;
 using Trackora.Desktop.ScreenShare;
 using Trackora.Desktop.Services;
 using Trackora.Desktop.ViewModels;
@@ -36,6 +39,8 @@ namespace Trackora.Desktop
         private MainWindow? _window;
         private MainViewModel? _main;
         private ILogger<App>? _log;
+        private RecordingCoordinator? _recording;
+        private System.Windows.Threading.DispatcherTimer? _recordingTimer;
         private bool _exiting;
         private bool _trayHintShown;
 
@@ -47,6 +52,12 @@ namespace Trackora.Desktop
             if (e.Args.Any(a => string.Equals(a, "--screen-share-selftest", StringComparison.OrdinalIgnoreCase)))
             {
                 _ = RunScreenShareSelfTestAsync(); // separate check; signs in to nothing and sends nothing
+                return;
+            }
+
+            if (e.Args.Any(a => string.Equals(a, "--recording-selftest", StringComparison.OrdinalIgnoreCase)))
+            {
+                _ = RunRecordingSelfTestAsync(); // separate check; signs in to nothing and sends nothing
                 return;
             }
 
@@ -101,6 +112,16 @@ namespace Trackora.Desktop
                 var listener = new Thread(WaitForShowRequests) { IsBackground = true, Name = "TrackoraShowListener" };
                 listener.Start();
 
+                // Work-session recording: off unless the server allows it for this employee (see Trackora.Core/Recording).
+                _recording = _services.GetRequiredService<RecordingCoordinator>();
+                _recordingTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                _recordingTimer.Tick += async (_, _) =>
+                {
+                    try { await _recording.TickAsync(); _ = UploadRecordingsAsync(); }
+                    catch (Exception ex) { _log?.LogWarning("Screen recording step failed: {Error}", ex.GetType().Name); }
+                };
+                _recordingTimer.Start();
+
                 _ = InitializeAsync();
             }
             catch (Exception ex)
@@ -108,6 +129,13 @@ namespace Trackora.Desktop
                 _log?.LogError(ex, "Fatal error initializing UI or services");
                 throw;
             }
+        }
+
+        private async Task UploadRecordingsAsync()
+        {
+            // Off the UI thread: reading, encrypting and sending a segment must not make the window stutter.
+            try { await Task.Run(() => _recording!.UploadAsync()); }
+            catch (Exception ex) { _log?.LogWarning("Recording upload failed: {Error}", ex.GetType().Name); }
         }
 
         private async Task InitializeAsync()
@@ -193,9 +221,32 @@ namespace Trackora.Desktop
                 sp.GetRequiredService<ISessionState>(), sp.GetRequiredService<ITimeSource>(),
                 sp.GetRequiredService<IDirectScreenPublisher>(), sp.GetRequiredService<IDirectViewIndicator>()));
             sc.AddSingleton<ScreenShareViewModel>();
+            // Work-session screen recording (disclosed in the policy; the server decides). Video goes encrypted to the storage.
+            sc.AddSingleton<IRecordingIndicator>(_ => new RecordingIndicator());
+            sc.AddSingleton<IRecordingApi>(sp => new RecordingApi(sp.GetRequiredService<IApiClient>(),
+                new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(10) }));
+            sc.AddSingleton<IRecordingQueue>(sp => new FileRecordingQueue(
+                System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Trackora", "recordings"),
+                sp.GetRequiredService<ILogger<FileRecordingQueue>>()));
+            sc.AddSingleton<ISegmentRecorder>(sp => NewSegmentRecorder(sp.GetRequiredService<ILogger<SegmentRecorder>>()));
+            sc.AddSingleton(sp =>
+            {
+                var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                var log = sp.GetRequiredService<ILogger<RecordingCoordinator>>();
+                return new RecordingCoordinator(
+                    sp.GetRequiredService<ISessionState>(), sp.GetRequiredService<IRecordingApi>(),
+                    sp.GetRequiredService<ISegmentRecorder>(), sp.GetRequiredService<IRecordingIndicator>(),
+                    sp.GetRequiredService<IRecordingQueue>(), sp.GetRequiredService<ITimeSource>(),
+                    action => ui.BeginInvoke(action), sp.GetRequiredService<ServerAlignedTime>().Sync,
+                    message => log.LogInformation("{Message}", message));
+            });
             sc.AddSingleton<MainViewModel>();
             return sc.BuildServiceProvider();
         }
+
+        private static SegmentRecorder NewSegmentRecorder(ILogger? log) => new(
+            maxWidth => new GdiScreenCapture(maxWidth),
+            (width, height, o) => new MediaFoundationVideoSink(width, height, o.Fps, o.BitrateKbps), log);
 
         private void WaitForShowRequests()
         {
@@ -245,6 +296,9 @@ namespace Trackora.Desktop
             _exiting = true;
             try { if (_main is not null) await Task.WhenAny(_main.StopScreenShareAsync(), Task.Delay(3000)); }
             catch (Exception) { /* the server also ends it when heartbeats stop */ }
+            _recordingTimer?.Stop();
+            try { if (_recording is not null) await Task.WhenAny(_recording.StopAsync(), Task.Delay(5000)); }
+            catch (Exception) { /* at most the last segment is lost */ }
             // Task.Run keeps the wait off the UI thread's synchronization context (no deadlock).
             try { if (_main is not null) Task.Run(() => _main.StopTrackingAsync()).Wait(TimeSpan.FromSeconds(6)); }
             catch (Exception) { /* whatever is left stays queued on disk */ }
@@ -280,6 +334,39 @@ namespace Trackora.Desktop
             }
             catch (Exception) { /* still shown below */ }
             MessageBox.Show(report + "\n\nSaved to " + path, "Trackora screen-sharing self-test");
+            Shutdown();
+        }
+
+        /// <summary>
+        /// "Trackora.exe --recording-selftest": records this screen for 5 seconds, with the badge, to
+        /// %LOCALAPPDATA%\Trackora\recording-selftest.mp4 and sends it nowhere. Use it to check the encoder on a new PC.
+        /// </summary>
+        private async Task RunRecordingSelfTestAsync()
+        {
+            var folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Trackora");
+            var path = System.IO.Path.Combine(folder, "recording-selftest.mp4");
+            string report;
+            var indicator = new RecordingIndicator();
+            try
+            {
+                var visible = indicator.Show();
+                await Task.Delay(600);
+                var options = new RecordingStatusDto(true, "OK", Guid.Empty, 300, 5, 300, 1280, DateTimeOffset.UtcNow);
+                var segment = NewSegmentRecorder(null).Start(options, () => indicator.IsVisibleToEmployee)
+                              ?? throw new InvalidOperationException("The screen could not be captured.");
+                await Task.Delay(5000);
+                var video = await segment.FinishAsync();
+                if (video is null) report = $"FAILED: no video (badge visible: {visible}, reason: {segment.EndedReason ?? "no frames"}).";
+                else
+                {
+                    System.IO.Directory.CreateDirectory(folder);
+                    await System.IO.File.WriteAllBytesAsync(path, video);
+                    report = $"OK: {segment.Captured.TotalSeconds:F1} seconds, {video.Length / 1024} KB. Play this file to check it, then delete it:\n{path}";
+                }
+            }
+            catch (Exception ex) { report = $"FAILED: {ex.Message}"; }
+            indicator.Close();
+            MessageBox.Show(report, "Trackora recording self-test");
             Shutdown();
         }
 
